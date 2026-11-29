@@ -12,6 +12,10 @@ export interface Model {
   contextWindow: number | null;
   /** The Xueness profile id the composer selects this model by. */
   profileId: string;
+  /** Supported multimodal input kinds ("image", "pdf", "video"). */
+  capabilities?: string[];
+  /** Supported reasoning effort levels for composer & roleplay presets. */
+  reasoningLevels?: string[];
 }
 
 type Dict = Record<string, unknown>;
@@ -55,11 +59,64 @@ function supportsTextOutput(row: Dict): boolean {
   return kinds.length === 0 || kinds.some((kind) => kind.toLowerCase() === "text");
 }
 
+const VALID_LEVELS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+function bareModelId(modelId: string): string {
+  const slash = modelId.indexOf("/");
+  return (slash >= 0 ? modelId.slice(slash + 1) : modelId).trim().toLowerCase();
+}
+
+/** Infer multimodal input capabilities from gateway modalities or well-known Magpie model families. */
+export function inferMagpieCapabilities(modelId: string, row?: Dict): string[] {
+  const caps = new Set<string>();
+  const modalities = row && typeof row["modalities"] === "object" && row["modalities"] !== null
+    ? (row["modalities"] as Dict)["input"]
+    : undefined;
+  const inputs = Array.isArray(modalities) ? modalities
+    : row && Array.isArray(row["input_modalities"]) ? row["input_modalities"]
+    : row && Array.isArray(row["inputs"]) ? row["inputs"]
+    : row && Array.isArray(row["capabilities"]) ? row["capabilities"] : null;
+  if (inputs) {
+    for (const item of inputs) {
+      if (typeof item !== "string") continue;
+      const kind = item.trim().toLowerCase();
+      if (kind === "image" || kind === "vision") caps.add("image");
+      else if (kind === "pdf" || kind === "document" || kind === "file") caps.add("pdf");
+      else if (kind === "video") caps.add("video");
+    }
+  }
+  const bare = bareModelId(modelId);
+  if (isGroupId(modelId)) {
+    caps.add("image");
+  } else if (/^(gemini-(?:1\.5|2|3|4)|claude-(?:3|4|5|sonnet|opus|haiku)|gpt-4o|gpt-4\.1|gpt-5|o3|o4|pixtral|qwen2?(?:\.5)?-vl|grok-(?:2-vision|3|4))/u.test(bare)) {
+    caps.add("image");
+    if (bare.startsWith("gemini-") || bare.startsWith("claude-")) caps.add("pdf");
+  }
+  return [...caps].sort();
+}
+
+/** Infer supported reasoning effort levels for Magpie-routed thinking models and routing groups. */
+export function inferMagpieReasoningLevels(modelId: string, row?: Dict): string[] {
+  const explicit = row && (Array.isArray(row["reasoning_levels"]) ? row["reasoning_levels"] : Array.isArray(row["thinking_levels"]) ? row["thinking_levels"] : null);
+  if (explicit) {
+    const clean = explicit.filter((item): item is string => typeof item === "string" && VALID_LEVELS.has(item));
+    if (clean.length > 0) return [...new Set(clean)];
+  }
+  if (isGroupId(modelId)) return ["minimal", "low", "medium", "high"];
+  const bare = bareModelId(modelId);
+  if (/^gemini-(?:2\.5|3|4)/u.test(bare)) return ["minimal", "low", "medium", "high"];
+  if (/^claude-(?:3[-.]7|4|5|opus|sonnet)/u.test(bare)) return ["low", "medium", "high"];
+  if (/^(?:o1|o3|o4|gpt-5|gpt-oss|deepseek-(?:r1|reasoner)|qwq)/u.test(bare)) return ["low", "medium", "high"];
+  return [];
+}
+
 function toModel(row: Dict): Model | null {
   const id = text(row["id"]);
   if (id === null) return null;
   const group = isGroupId(id);
   if (!group && !supportsTextOutput(row)) return null;
+  const capabilities = inferMagpieCapabilities(id, row);
+  const reasoningLevels = inferMagpieReasoningLevels(id, row);
   return {
     id,
     name: text(row["display_name"]) ?? id,
@@ -67,6 +124,8 @@ function toModel(row: Dict): Model | null {
     group,
     contextWindow: positive(row["context_window"]) ?? positive(row["context_length"]) ?? positive(row["max_input_tokens"]),
     profileId: profileIdFor(id),
+    ...(capabilities.length > 0 ? { capabilities } : {}),
+    ...(reasoningLevels.length > 0 ? { reasoningLevels } : {}),
   };
 }
 

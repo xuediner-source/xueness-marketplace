@@ -305,7 +305,7 @@ export function createMagpie(options: MagpieOptions) {
       const full = await web("POST", "/api/provider/save", payload, SLOW_MS);
       const fresh = dicts(full["providers"]).find((row) => !before.has(row["id"]));
       if (fresh === undefined) throw new MagpieError(502, "magpie 没有返回新的供应商");
-      void readModels(false).catch(() => undefined);
+      await readModels(false).catch(() => undefined);
       return { provider: providerView(fresh, full, await quotasSoft(8000)) };
     },
     providerAction: async (id: string, action: ProviderAction) => {
@@ -320,24 +320,27 @@ export function createMagpie(options: MagpieOptions) {
       }
       if (action === "refresh-models") {
         const answer = await web("POST", "/api/provider/models", { id }, SLOW_MS);
-        void readModels(false).catch(() => undefined);
+        await readModels(false).catch(() => undefined);
         const raw = answer["provider"];
         return { ok: true, provider: isDict(raw) ? providerView(raw, {}, []) : null, message: `${num(answer["count"]) ?? 0} 个模型` };
       }
       const path = action === "enable" ? "on" : action === "disable" ? "off" : "delete";
       const full = await web("POST", `/api/provider/${path}`, { id });
-      void readModels(false).catch(() => undefined);
+      await readModels(false).catch(() => undefined);
       return { ok: true, ...await afterChange(id, full) };
     },
     addKey: async (id: string, apiKey: string, label: string | undefined) => {
       await requireProvider(id);
       const full = await web("POST", "/api/keys/add", { id, key: apiKey, name: label ?? "" }, SLOW_MS);
+      await readModels(false).catch(() => undefined);
       return afterChange(id, full);
     },
     removeKey: async (id: string, keyId: string) => {
       const raw = await requireProvider(id);
       if (!dicts(raw["keyList"]).some((key) => key["id"] === keyId)) throw new MagpieError(404, "没有这个密钥");
-      return afterChange(id, await web("POST", "/api/keys/remove", { id, ref: keyId }));
+      const full = await web("POST", "/api/keys/remove", { id, ref: keyId });
+      await readModels(false).catch(() => undefined);
+      return afterChange(id, full);
     },
     accounts: async () => {
       const [full, quotas] = await Promise.all([state(), quotasSoft(8000)]);
@@ -349,6 +352,7 @@ export function createMagpie(options: MagpieOptions) {
       if (who === null || !current.some((row) => row["id"] === id)) throw new MagpieError(404, "没有这个账号");
       const verb = action === "enable" ? "on" : action === "disable" ? "off" : action;
       const full = await web("POST", `/api/login/${verb}`, { agent: who.agent, user: who.user }, SLOW_MS);
+      await readModels(false).catch(() => undefined);
       return { accounts: normalizeAccounts(dicts(full["providers"]), await quotasSoft(8000)) };
     },
     signinAgents: async () => { await ensure(); return { agents: SIGNIN_AGENTS }; },
@@ -356,7 +360,14 @@ export function createMagpie(options: MagpieOptions) {
       if (!SIGNIN_AGENTS.some((row) => row.id === agent)) throw new MagpieError(400, "不支持的登录对象");
       return normalizeSignIn(await web("POST", "/api/signin", { agent, linkOnly: true }, SLOW_MS));
     },
-    signinStatus: async (id: string) => (await signinOf(id)) ?? missing(new MagpieError(502, "", null, 404), "没有这个登录会话"),
+    signinStatus: async (id: string) => {
+      const found = await signinOf(id);
+      if (found === null) return missing(new MagpieError(502, "", null, 404), "没有这个登录会话");
+      if (found["state"] === "succeeded" || found["state"] === "done" || found["state"] === "completed") {
+        await readModels(false).catch(() => undefined);
+      }
+      return found;
+    },
     signinCancel: async (id: string) => {
       const before = await signinOf(id);
       if (before === null) throw new MagpieError(404, "没有这个登录会话");
@@ -366,7 +377,10 @@ export function createMagpie(options: MagpieOptions) {
     signinCallback: async (id: string, url: string) => {
       try { await web("POST", `/api/signin/${encodeURIComponent(id)}/callback`, { url }); }
       catch (error) { missing(error, "没有这个登录会话"); }
-      return (await signinOf(id)) ?? missing(new MagpieError(502, "", null, 404), "没有这个登录会话");
+      const found = await signinOf(id);
+      if (found === null) return missing(new MagpieError(502, "", null, 404), "没有这个登录会话");
+      await readModels(false).catch(() => undefined);
+      return found;
     },
     quotas: async () => ({ quotas: (await quotasRaw()).map(normalizeQuota) }),
     groups: async () => ({ groups: (await groupsRaw()).map(normalizeGroup) }),
@@ -377,7 +391,9 @@ export function createMagpie(options: MagpieOptions) {
       const body = { id, name: input.name, members: input.members, routing: input.mode === "smart" ? "" : input.mode };
       const full = await web("POST", "/api/groups/save", body);
       if (input.enabled === false) await web("POST", "/api/groups/switch", { id, on: false });
-      return { group: groupFrom(input.enabled === false ? await web("GET", "/api/groups") : full, id) };
+      const group = groupFrom(input.enabled === false ? await web("GET", "/api/groups") : full, id);
+      await readModels(false).catch(() => undefined);
+      return { group };
     },
     updateGroup: async (id: string, input: GroupInput) => {
       const raw = (await groupsRaw()).find((row) => row["id"] === id);
@@ -389,11 +405,14 @@ export function createMagpie(options: MagpieOptions) {
       if (input.members !== undefined) body["members"] = input.members;
       await web("POST", "/api/groups/save", body);
       if (input.enabled !== undefined && input.enabled !== (raw["disabled"] !== true)) await web("POST", "/api/groups/switch", { id, on: input.enabled });
-      return { group: groupFrom(await web("GET", "/api/groups"), id) };
+      const group = groupFrom(await web("GET", "/api/groups"), id);
+      await readModels(false).catch(() => undefined);
+      return { group };
     },
     deleteGroup: async (id: string) => {
       if (!(await groupsRaw()).some((row) => row["id"] === id)) throw new MagpieError(404, "没有这个路由组");
       await web("POST", "/api/groups/delete", { id });
+      await readModels(false).catch(() => undefined);
       return { ok: true };
     },
     models: async () => ({ models: await readModels(true) }),

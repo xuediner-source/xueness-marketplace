@@ -29,7 +29,7 @@ export class MagpieProvider implements ChatProvider {
   readonly hostAdapter = true;
   readonly protocol = "openai";
   readonly model: string;
-  readonly capabilities: ReadonlySet<string> = new Set<string>();
+  readonly capabilities: ReadonlySet<string>;
   readonly runtimeProfile = "standard";
   readonly contextWindow: number;
   readonly maxOutputTokens: number = ADAPTER_OUTPUT_CAP;
@@ -38,21 +38,26 @@ export class MagpieProvider implements ChatProvider {
   private readonly gateway: GatewayAccess;
   private readonly reasoningEffort: string | null;
 
-  constructor(gateway: GatewayAccess, model: string, contextWindow: number, reasoningEffort: string | null = null) {
+  constructor(gateway: GatewayAccess, model: string, contextWindow: number, reasoningEffort: string | null = null, capabilities: Iterable<string> = []) {
     this.gateway = gateway;
     this.model = model;
     this.contextWindow = contextWindow;
     this.reasoningEffort = reasoningEffort;
+    this.capabilities = new Set(capabilities);
   }
 
   /** A client bound to the running gateway; magpie starts on first use. */
-  private async client(): Promise<OpenAICompatible> {
+  private async client(options: ProviderCallOptions = {}): Promise<OpenAICompatible> {
     await this.gateway.ensure();
-    const capped = this.maxOutputTokens < ADAPTER_OUTPUT_CAP ? this.maxOutputTokens : null;
+    const defaultCap = this.maxOutputTokens < ADAPTER_OUTPUT_CAP ? this.maxOutputTokens : null;
+    const capped = typeof options.maxOutputTokens === "number" && Number.isInteger(options.maxOutputTokens) && options.maxOutputTokens >= 128
+      ? Math.min(options.maxOutputTokens, ADAPTER_OUTPUT_CAP)
+      : defaultCap;
+    const effort = options.reasoningEffort !== undefined ? options.reasoningEffort : this.reasoningEffort;
     const client = new OpenAICompatible({
       base: this.gateway.gatewayUrl, model: this.model, key: GATEWAY_TOKEN, allowLoopbackHttp: true,
       runtimeProfile: "standard", toolCalling: "native", maxOutputTokens: capped,
-      capabilities: [], reasoningEffort: this.reasoningEffort,
+      capabilities: this.capabilities, reasoningEffort: effort,
     });
     // The run loop's deadline belongs to the outer adapter; the inner client is
     // rebuilt per request and would otherwise lose it.
@@ -61,10 +66,12 @@ export class MagpieProvider implements ChatProvider {
   }
 
   async complete(messages: Dict[], tools: Dict[], options: ProviderCallOptions = {}): Promise<Dict> {
-    return (await this.client()).complete(messages, tools, options);
+    const callOptions = tools.length === 0 ? { ...options, omitEmptyTools: true } : options;
+    return (await this.client(callOptions)).complete(messages, tools, callOptions);
   }
 
   async stream(messages: Dict[], tools: Dict[], observers: StreamObservers = {}, options: ProviderCallOptions = {}): Promise<Dict> {
-    return (await this.client()).stream(messages, tools, observers, options);
+    const callOptions = tools.length === 0 ? { ...options, omitEmptyTools: true } : options;
+    return (await this.client(callOptions)).stream(messages, tools, observers, callOptions);
   }
 }

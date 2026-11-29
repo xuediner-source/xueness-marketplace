@@ -1,13 +1,16 @@
 /** Small pieces the Tavern views share. */
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ImagePlus, X } from 'lucide-react';
-import { avatarFromImage, type Library } from './api';
+import { avatarFromImage, type Library, type MagpieStatus, type ProviderOption } from './api';
 import { useTr } from './i18n';
 
 export type ViewProps = {
   library: Library; busy: boolean;
   /** The item to select first, such as the one just imported. */
   focus?: string | null;
+  providers?: readonly ProviderOption[];
+  magpieStatus?: MagpieStatus | null;
+  onMagpieSynced?(providers: ProviderOption[], status?: MagpieStatus | null): void;
   setLibrary(library: Library): void;
   /** Run a change with the busy state, error display and a final library. */
   run(task: () => Promise<void>): Promise<void>;

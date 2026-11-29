@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, SlidersHorizontal, Star, Trash2 } from 'lucide-react';
 import { useLocale } from '@xueness/host';
-import { failed, remove, savePreset, saveSettings, type Preset, type SectionId } from './api';
+import { failed, remove, savePreset, saveSettings, type Preset, type PresetSampling, type RoleplayReasoningEffort, type SectionId } from './api';
 import { useTr } from './i18n';
 import { ConfirmButton, Count, Empty, NumberField, Toggle, type ViewProps } from './shared';
 
@@ -54,6 +54,16 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
     return { ...current, sections };
   });
   const world = (patch: Partial<Preset['worldInfo']>) => setDraft(current => ({ ...current, worldInfo: { ...current.worldInfo, ...patch } }));
+  const patchSampling = (patch: Partial<PresetSampling>) => setDraft(current => {
+    const next: PresetSampling = { ...(current.sampling ?? {}), ...patch };
+    for (const key of Object.keys(next) as (keyof PresetSampling)[]) {
+      if (next[key] === null || next[key] === undefined) delete next[key];
+    }
+    const copy = { ...current };
+    if (Object.keys(next).length > 0) copy.sampling = next;
+    else delete copy.sampling;
+    return copy;
+  });
 
   if (!library.presets.length) return <Empty icon={<SlidersHorizontal size={20} />} title={t('在左侧选择一个预设。')} />;
   return <div className="xn-tavern-split">
@@ -81,7 +91,81 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
         </div>
       </header>
       {readOnly && <p className="xn-tavern-note">{t('内置预设不能直接修改，复制后编辑。')}</p>}
-      <p className="xn-tavern-note">{t('采样参数（温度等）由模型连接决定；导入时会忽略。')}</p>
+
+      <section className="xn-tavern-card">
+        <header>
+          <h4>{t('模型生成与思考控制')}</h4>
+          <span className="xn-tavern-muted">{t('针对 Magpie 路由的推理模型（Gemini / Claude / GPT 等），调低思考强度可显著加快角色首字响应。留空则跟随模型默认。')}</span>
+        </header>
+        <div className="xn-tavern-grid">
+          <label className="xn-tavern-field">
+            <span>{t('思考强度')}</span>
+            <select
+              value={draft.sampling?.reasoningEffort ?? ''}
+              disabled={readOnly}
+              onChange={event => patchSampling({ reasoningEffort: (event.currentTarget.value || null) as RoleplayReasoningEffort | null })}
+            >
+              <option value="">{t('跟随会话默认')}</option>
+              <option value="minimal">{t('极速响应 (minimal)')}</option>
+              <option value="low">{t('轻量思考 · 推荐 (low)')}</option>
+              <option value="medium">{t('均衡思考 (medium)')}</option>
+              <option value="high">{t('深度推演 (high)')}</option>
+              <option value="none">{t('关闭思考 (none)')}</option>
+            </select>
+          </label>
+          <label className="xn-tavern-field">
+            <span>{t('温度 (Temperature)')}</span>
+            <input
+              type="number"
+              min={0}
+              max={2}
+              step={0.05}
+              placeholder={t('默认')}
+              value={draft.sampling?.temperature ?? ''}
+              disabled={readOnly}
+              onChange={event => {
+                const raw = event.currentTarget.value.trim();
+                const n = Number(raw);
+                patchSampling({ temperature: raw === '' || !Number.isFinite(n) ? null : Math.max(0, Math.min(2, n)) });
+              }}
+            />
+          </label>
+          <label className="xn-tavern-field">
+            <span>Top P</span>
+            <input
+              type="number"
+              min={0.05}
+              max={1}
+              step={0.05}
+              placeholder={t('默认')}
+              value={draft.sampling?.topP ?? ''}
+              disabled={readOnly}
+              onChange={event => {
+                const raw = event.currentTarget.value.trim();
+                const n = Number(raw);
+                patchSampling({ topP: raw === '' || !Number.isFinite(n) ? null : Math.max(0.05, Math.min(1, n)) });
+              }}
+            />
+          </label>
+          <label className="xn-tavern-field">
+            <span>{t('回复上限 (Max Tokens)')}</span>
+            <input
+              type="number"
+              min={128}
+              max={32768}
+              step={128}
+              placeholder={t('不限')}
+              value={draft.sampling?.maxOutputTokens ?? ''}
+              disabled={readOnly}
+              onChange={event => {
+                const raw = event.currentTarget.value.trim();
+                const n = Number(raw);
+                patchSampling({ maxOutputTokens: raw === '' || !Number.isFinite(n) ? null : Math.max(128, Math.min(32768, Math.round(n))) });
+              }}
+            />
+          </label>
+        </div>
+      </section>
 
       <section className="xn-tavern-card">
         <h4>{t('主提示')}</h4>

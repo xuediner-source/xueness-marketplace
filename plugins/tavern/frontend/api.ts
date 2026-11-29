@@ -21,14 +21,40 @@ export type Character = {
 export type BookRow = { id: string; name: string; description: string; entries: number; constant: number; disabled: number; fileName: string; updatedAt?: string };
 export type WorldBook = { id: string; name: string; description: string; entries: BookEntry[] };
 export type WorldInfoSettings = { scanDepth: number; budgetChars: number; recursive: boolean; maxRecursion: number; caseSensitive: boolean; matchWholeWords: boolean; includeCharacterBook: boolean };
+export type RoleplayReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high';
+export type PresetSampling = {
+  temperature?: number | null;
+  topP?: number | null;
+  maxOutputTokens?: number | null;
+  reasoningEffort?: RoleplayReasoningEffort | null;
+};
 export type Preset = {
   id: string; name: string; builtin?: boolean; mainPrompt: string; sections: { id: SectionId; enabled: boolean }[];
   preferCardSystemPrompt: boolean; postHistory: string; preferCardPostHistory: boolean; authorNote: { text: string; depth: number };
-  worldInfo: WorldInfoSettings; greetingInHistory: boolean; noTools: boolean; updatedAt: string;
+  worldInfo: WorldInfoSettings; sampling?: PresetSampling; greetingInHistory: boolean; noTools: boolean; updatedAt: string;
 };
 export type Persona = { id: string; name: string; description: string; updatedAt: string; avatar?: string; characterIds?: string[] };
-export type Settings = { activePresetId: string; activePersonaId: string | null; globalWorldbooks: string[] };
-export type Playthrough = { id: string; title: string; characterId: string; greeting: number; presetId: string; personaId: string | null; worldbooks: string[]; sessionId: string | null; createdAt: string; lastUsedAt: string };
+export type Settings = { activePresetId: string; activePersonaId: string | null; globalWorldbooks: string[]; defaultModelId?: string };
+export type Playthrough = {
+  id: string; title: string; characterId: string; greeting: number; presetId: string; personaId: string | null;
+  worldbooks: string[]; sessionId: string | null; createdAt: string; lastUsedAt: string; modelId?: string;
+};
+export type ProviderOption = {
+  id: string;
+  name: string;
+  model: string;
+  protocol?: string;
+  source?: string;
+  subscriptionId?: string;
+  contextWindow?: number;
+  reasoningLevels?: string[];
+  capabilities?: string[];
+};
+export type MagpieStatus = {
+  state: 'stopped' | 'starting' | 'running' | 'error';
+  gatewayUrl?: string;
+  error?: string | null;
+};
 export type Library = {
   characters: CharacterRow[]; worldbooks: BookRow[]; presets: Preset[]; personas: Persona[]; settings: Settings; playthroughs: Playthrough[];
   limits: { cardBytes: number; items: number };
@@ -56,11 +82,55 @@ export const savePreset = (preset: Partial<Preset>) => post<Changed | Failure>(`
 export const importPreset = (json: string, name: string) => post<Changed | Failure>(`${API}/presets/import`, { json, name });
 export const savePersona = (persona: Partial<Persona>) => post<Changed | Failure>(`${API}/personas`, { persona });
 export const saveSettings = (settings: Partial<Settings>) => post<Changed | Failure>(`${API}/settings`, settings);
-export const startPlaythrough = (input: { characterId: string; greeting: number; presetId: string; personaId: string | null; worldbooks: string[] }) =>
+export const startPlaythrough = (input: { characterId: string; greeting: number; presetId: string; personaId: string | null; worldbooks: string[]; modelId?: string | null }) =>
   post<Changed | Failure>(`${API}/playthroughs`, input);
 export const renamePlaythrough = (id: string, title: string) => post<Changed | Failure>(`${API}/playthroughs/${encodeURIComponent(id)}`, { title });
-export const updatePlaythrough = (id: string, patch: Partial<Pick<Playthrough, 'title' | 'presetId' | 'personaId' | 'worldbooks' | 'greeting'>>) =>
+export const updatePlaythrough = (id: string, patch: Partial< Omit<Pick<Playthrough, 'title' | 'presetId' | 'personaId' | 'worldbooks' | 'greeting'>, never> & { modelId?: string | null } >) =>
   post<Changed | Failure>(`${API}/playthroughs/${encodeURIComponent(id)}`, patch);
+
+/** Read configured & Magpie model profiles exposed by `/api/providers`. */
+export const loadProviderOptions = (): Promise<ProviderOption[]> =>
+  get<{ providers?: ProviderOption[] }>('/api/providers')
+    .then(res => Array.isArray(res?.providers) ? res.providers : [])
+    .catch(() => []);
+
+/** Read Magpie status when the Magpie plugin is enabled; returns null when disabled/uninstalled. */
+export const loadMagpieStatus = (): Promise<MagpieStatus | null> =>
+  get<MagpieStatus>('/api/magpie/status').catch(() => null);
+
+/** Wake Magpie up, refresh its gateway model cache, and return the updated provider list + status. */
+export async function wakeAndRefreshMagpieModels(): Promise<{ providers: ProviderOption[]; status: MagpieStatus | null }> {
+  const status = await post<MagpieStatus>('/api/magpie/start', {});
+  await get('/api/magpie/models');
+  const providers = await loadProviderOptions();
+  return { providers, status };
+}
+
+/** Rank Magpie models for roleplay failover (Claude prose + Gemini long-context first). */
+export function recommendedRoleplayMembers(providers: readonly ProviderOption[]): string[] {
+  const candidates = providers.filter(item => item.subscriptionId === 'magpie' && !item.model.startsWith('group/') && !item.model.startsWith('auto/'));
+  const score = (model: string): number => {
+    const lower = model.toLowerCase();
+    if (/claude-.*(?:opus|sonnet)/.test(lower)) return 0;
+    if (/gemini-(?:4|3|2\.5)-.*(?:pro|argon|neon|carbon)/.test(lower)) return 1;
+    if (/gemini-(?:4|3|2\.5)/.test(lower)) return 2;
+    if (/claude|gpt-5|gpt-4o|gpt-4\.1|deepseek/.test(lower)) return 3;
+    return 4;
+  };
+  return [...new Set([...candidates].sort((a, b) => score(a.model) - score(b.model) || (b.contextWindow ?? 0) - (a.contextWindow ?? 0)).map(item => item.model))].slice(0, 6);
+}
+
+/** Create a smart quota-aware Magpie routing group tailored for Tavern roleplay failover. */
+export async function createTavernMagpieGroup(members: string[]): Promise<{ groupId: string; providers: ProviderOption[] }> {
+  const created = await post<{ group: { id: string } }>('/api/magpie/groups', {
+    name: 'Tavern Roleplay',
+    mode: 'smart',
+    members,
+    enabled: true,
+  });
+  const providers = await loadProviderOptions();
+  return { groupId: created.group.id, providers };
+}
 export const createCharacter = (character: Partial<CharacterDraft>) => post<Changed | Failure>(`${API}/characters`, { character });
 export const updateCharacter = (id: string, character: Partial<CharacterDraft>) => post<Changed | Failure>(`${API}/characters/${encodeURIComponent(id)}`, { character });
 export const createBook = (name: string) => post<Changed | Failure>(`${API}/worldbooks`, { create: { name } });

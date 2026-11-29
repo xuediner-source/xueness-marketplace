@@ -9,9 +9,9 @@
  * not the gateway's concern.
  */
 import { PyValueError } from "@xueness/contracts";
-import type { ChatProvider } from "@xueness/providers";
+import { REASONING_EFFORTS, type ChatProvider } from "@xueness/providers";
 import { readModelsCache, writeModelsCache, type Layout } from "./layout.ts";
-import type { Model } from "./models.ts";
+import { inferMagpieCapabilities, inferMagpieReasoningLevels, type Model } from "./models.ts";
 import { MagpieProvider, type GatewayAccess } from "./provider.ts";
 
 type Dict = Record<string, unknown>;
@@ -45,13 +45,15 @@ export interface ProfilesOptions {
 }
 
 function publicRecord(gatewayUrl: string, model: Model): Dict {
+  const capabilities = model.capabilities ?? inferMagpieCapabilities(model.id);
+  const reasoningLevels = model.reasoningLevels ?? inferMagpieReasoningLevels(model.id);
   return {
     // A valid Xueness profile id (see `profileIdFor`); `model` keeps magpie's real id for requests.
     id: model.profileId, name: `Magpie · ${model.name}`, baseUrl: gatewayUrl, model: model.id,
     // "subscription" is the composer's marker for account-backed external
     // profiles: read-only in provider settings, listed after saved ones.
     source: "subscription", subscriptionId: SUPPLIER, hasKey: true, protocol: "openai",
-    capabilities: [], reasoningLevels: [], runtimeProfile: "standard",
+    capabilities, reasoningLevels, runtimeProfile: "standard",
     contextWindow: model.contextWindow ?? DEFAULT_CONTEXT, maxOutputTokens: MAX_OUTPUT, toolCalling: "native",
   };
 }
@@ -85,8 +87,13 @@ export function createProfiles(store: ModelStore, options: ProfilesOptions): Mag
       if (typeof record["id"] !== "string" || !record["id"].startsWith(PROFILE_PREFIX) || model === "") throw new PyValueError("unknown magpie model");
       const profile = selection.runtimeProfile ?? null;
       if (profile !== null && profile !== "standard") throw new PyValueError("magpie models require the standard runtime profile");
+      const effort = selection.reasoningEffort ?? null;
+      if (effort !== null && !REASONING_EFFORTS.has(effort)) throw new PyValueError("invalid reasoning effort");
       const window = typeof record["contextWindow"] === "number" ? record["contextWindow"] : DEFAULT_CONTEXT;
-      return new MagpieProvider(options.gateway, model, window, selection.reasoningEffort ?? null);
+      const capabilities = Array.isArray(record["capabilities"])
+        ? record["capabilities"].filter((item): item is string => typeof item === "string")
+        : inferMagpieCapabilities(model);
+      return new MagpieProvider(options.gateway, model, window, effort, capabilities);
     },
     supplier: (record) => record["subscriptionId"] === SUPPLIER
       ? { supplierId: `subscription:${SUPPLIER}`, supplierName: "Magpie", supplierNameEn: "Magpie" }

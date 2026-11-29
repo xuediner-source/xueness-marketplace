@@ -42,6 +42,7 @@ const isObject = (value: unknown): value is Row => typeof value === "object" && 
 const refuse = (code: string, message: string): Reply => [200, { ok: false, error: { code, message } }];
 const clip = (text: string, max: number): string => text.length > max ? text.slice(0, max) + "…" : text;
 const ids = (value: unknown): string[] => Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string"))].slice(0, 16) : [];
+const validModelId = (value: unknown): string | null => typeof value === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value : null;
 
 const characterSummary = (item: Character, playthroughs: readonly Playthrough[]) => {
   const own = playthroughs.filter(row => row.characterId === item.id);
@@ -178,10 +179,12 @@ export function createTavernHttp(options: TavernHttpOptions) {
           if (store.full("playthroughs")) return refuse("library_full", "too many playthroughs; remove some first");
           const count = store.list<Playthrough>("playthroughs").filter(row => row.characterId === context.character.id).length;
           const stamp = now();
+          const modelId = validModelId(body.modelId) ?? normalizeSettings(store.settings()).defaultModelId;
           const playthrough: Playthrough = {
             id: newId("pt"), title: typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 80) : `${context.character.name} #${count + 1}`,
             characterId: context.character.id, greeting: Math.max(0, Math.trunc(Number(body.greeting) || 0)), presetId: context.preset.id,
             personaId: context.persona?.id ?? null, worldbooks: ids(body.worldbooks), sessionId: null, createdAt: stamp, lastUsedAt: stamp,
+            ...(modelId ? { modelId } : {}),
           };
           store.put("playthroughs", playthrough);
           return ok({ playthrough });
@@ -201,6 +204,14 @@ export function createTavernHttp(options: TavernHttpOptions) {
           }
           if (body.worldbooks !== undefined) next.worldbooks = ids(body.worldbooks).filter(book => store.get<WorldBook>("worldbooks", book) !== null);
           if (body.greeting !== undefined) next.greeting = Math.max(0, Math.trunc(Number(body.greeting) || 0));
+          if (body.modelId !== undefined) {
+            if (body.modelId === null || body.modelId === "") delete next.modelId;
+            else {
+              const chosenModel = validModelId(body.modelId);
+              if (!chosenModel) return refuse("invalid", "invalid model id");
+              next.modelId = chosenModel;
+            }
+          }
           store.put("playthroughs", next);
           return ok({ playthrough: next });
         }

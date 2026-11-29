@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { BookOpen, FileJson, TriangleAlert, Upload, UserRound, X } from 'lucide-react';
-import { avatarFromPng, cardJsonFromPng, failed, importBook, importCharacter, importPreset, loadLibrary, type Library } from './api';
+import { avatarFromPng, cardJsonFromPng, failed, importBook, importCharacter, importPreset, loadLibrary, loadMagpieStatus, loadProviderOptions, type Library, type MagpieStatus, type ProviderOption } from './api';
 import { useTr } from './i18n';
 import { CharactersView, type StartProps } from './CharactersView';
 import { WorldbooksView } from './WorldbooksView';
@@ -37,6 +37,8 @@ async function readCard(file: File): Promise<{ card: string; avatar?: string }> 
 export function TavernPanel(props: StartProps) {
   const { t, tf } = useTr();
   const [library, setLibrary] = useState<Library | null>(null);
+  const [providers, setProviders] = useState<ProviderOption[]>([]);
+  const [magpieStatus, setMagpieStatus] = useState<MagpieStatus | null>(null);
   const [tab, setTab] = useState<Tab>('characters');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -58,7 +60,13 @@ export function TavernPanel(props: StartProps) {
   };
   useEffect(() => {
     alive.current = true;
-    void run(async () => { const result = await loadLibrary(); if (alive.current) setLibrary(result); });
+    void run(async () => {
+      const [result, loadedProviders, status] = await Promise.all([loadLibrary(), loadProviderOptions(), loadMagpieStatus()]);
+      if (!alive.current) return;
+      setLibrary(result);
+      setProviders(loadedProviders);
+      setMagpieStatus(status);
+    });
     return () => { alive.current = false; };
   }, []);
 
@@ -81,7 +89,11 @@ export function TavernPanel(props: StartProps) {
   const picker = (ref: RefObject<HTMLInputElement | null>, kind: 'characters' | 'worldbooks' | 'presets', accept: string) =>
     <input ref={ref} type="file" accept={accept} multiple hidden onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; if (files.length) void importFiles(kind, files); }} />;
 
-  const view: ViewProps | null = library && { library, busy, focus, setLibrary, run, explain, notify: setNotice };
+  const onMagpieSynced = (nextProviders: ProviderOption[], nextStatus?: MagpieStatus | null) => {
+    setProviders(nextProviders);
+    if (nextStatus !== undefined) setMagpieStatus(nextStatus);
+  };
+  const view: ViewProps | null = library && { library, busy, focus, providers, magpieStatus, onMagpieSynced, setLibrary, run, explain, notify: setNotice };
   const counts: Record<Tab, number> = { characters: library?.characters.length ?? 0, worldbooks: library?.worldbooks.length ?? 0, presets: library?.presets.length ?? 0, personas: library?.personas.length ?? 0 };
 
   // Without a way to start a chat of its own this is the Settings entry, which has its own title.

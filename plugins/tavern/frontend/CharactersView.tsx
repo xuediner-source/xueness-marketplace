@@ -6,15 +6,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, Eye, LayoutGrid, List, MessageSquarePlus, Pencil, Play, Plus, Search, Settings2, Star, Trash2, UserRound } from 'lucide-react';
 import { useLocale } from '@xueness/host';
-import { brief, cardJson, cardPng, failed, loadCharacter, preview, remove, saveFile, startPlaythrough, updateCharacter, updatePlaythrough, type Character, type CharacterRow, type Library, type Playthrough, type Preview } from './api';
+import { brief, cardJson, cardPng, failed, loadCharacter, preview, remove, saveFile, saveSettings, startPlaythrough, updateCharacter, updatePlaythrough, type Character, type CharacterRow, type Library, type Playthrough, type Preview } from './api';
 import { age, useTr } from './i18n';
 import { CharacterEditor } from './CharacterEditor';
+import { findModelLabel, ModelPicker } from './ModelPicker';
 import { Avatar, ConfirmButton, Count, Cover, Empty, Prose, estimateTokens, fillNames, remembered, type ViewProps } from './shared';
 
 export type StartProps = {
   onStart(text: string): void;
-  onStartSession?(text: string, ref: { plugin: 'tavern'; id: string }): Promise<boolean>;
-  onOpenSession?(id: string): void;
+  onStartSession?(text: string, ref: { plugin: 'tavern'; id: string }, modelId?: string | null): Promise<boolean>;
+  onOpenSession?(id: string, modelId?: string | null): void;
   onOpenPanel?(): void;
 };
 type Sort = 'played' | 'name' | 'imported' | 'edited';
@@ -132,7 +133,7 @@ function EditExisting({ row, onDone, ...props }: ViewProps & { row: CharacterRow
   return character ? <CharacterEditor character={character} {...props} onDone={onDone} /> : <Empty title={t('正在读取…')} />;
 }
 
-function CharacterDetail({ row, library, busy, run, setLibrary, explain, notify, onStart, onStartSession, onOpenSession, onOpenPanel, locale, onEdit, onFavorite, onBack }: ViewProps & StartProps & {
+function CharacterDetail({ row, library, busy, providers = [], magpieStatus = null, onMagpieSynced, run, setLibrary, explain, notify, onStart, onStartSession, onOpenSession, onOpenPanel, locale, onEdit, onFavorite, onBack }: ViewProps & StartProps & {
   row: CharacterRow; locale: 'zh' | 'en'; onEdit(): void; onFavorite(): void; onBack?: () => void;
 }) {
   const { t, tf } = useTr();
@@ -140,6 +141,7 @@ function CharacterDetail({ row, library, busy, run, setLibrary, explain, notify,
   const [greeting, setGreeting] = useState(0);
   const [presetId, setPresetId] = useState(library.settings.activePresetId);
   const [personaId, setPersonaId] = useState<string | null>(personaFor(library, row.id));
+  const [modelId, setModelId] = useState<string | null>(library.settings.defaultModelId ?? null);
   const [books, setBooks] = useState<string[]>([]);
   const [firstLine, setFirstLine] = useState('');
   const [shown, setShown] = useState<Preview | null>(null);
@@ -151,19 +153,23 @@ function CharacterDetail({ row, library, busy, run, setLibrary, explain, notify,
     return () => { alive = false; };
   }, [row.id, row.updatedAt]);
   const fullGreetings = character ? [character.firstMessage, ...character.alternateGreetings].filter(text => text.trim()) : row.greetings;
-  const global = library.settings.globalWorldbooks;
   const playthroughs = library.playthroughs.filter(item => item.characterId === row.id);
   const latest = playthroughs.find(item => item.sessionId);
   const name = (id: string | null) => library.personas.find(item => item.id === id)?.name;
   const userName = name(personaId) ?? 'User';
-  const request = { characterId: row.id, greeting, presetId, personaId, worldbooks: books };
+  const request = { characterId: row.id, greeting, presetId, personaId, worldbooks: books, modelId };
+
+  const selectModel = (nextModelId: string | null) => {
+    setModelId(nextModelId);
+    void saveSettings({ defaultModelId: nextModelId ?? '' }).then(res => { if (!failed(res)) setLibrary(res); }).catch(() => undefined);
+  };
 
   const start = () => run(async () => {
     const result = await startPlaythrough(request);
     if (failed(result)) { explain(result); return; }
     setLibrary(result);
     let started = false;
-    try { started = await onStartSession!(firstLine.trim() || t('（故事开始）'), { plugin: 'tavern', id: result.playthrough!.id }); }
+    try { started = await onStartSession!(firstLine.trim() || t('（故事开始）'), { plugin: 'tavern', id: result.playthrough!.id }, modelId); }
     finally {
       // A refused chat (no model, for one) is explained by the workbench; it leaves no empty playthrough behind.
       if (!started) { const cleaned = await remove('playthroughs', result.playthrough!.id).catch(() => null); if (cleaned && !failed(cleaned)) setLibrary(cleaned); }
@@ -204,7 +210,7 @@ function CharacterDetail({ row, library, busy, run, setLibrary, explain, notify,
             card?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
             card?.querySelector<HTMLElement>('textarea')?.focus({ preventScroll: true });
           }}><MessageSquarePlus size={14} aria-hidden="true" />{t('开始新对话')}</button>}
-          {latest && onOpenSession && <button type="button" className="xn-tavern-button" onClick={() => onOpenSession(latest.sessionId!)}><Play size={14} aria-hidden="true" />{t('继续上次')}</button>}
+          {latest && onOpenSession && <button type="button" className="xn-tavern-button" onClick={() => onOpenSession(latest.sessionId!, latest.modelId ?? null)}><Play size={14} aria-hidden="true" />{t('继续上次')}</button>}
           <button type="button" className="xn-tavern-button" disabled={busy} onClick={onEdit}><Pencil size={14} aria-hidden="true" />{t('编辑')}</button>
           <button type="button" className="xn-tavern-button" aria-pressed={!!row.favorite} disabled={busy} onClick={onFavorite}><Star size={14} aria-hidden="true" fill={row.favorite ? 'currentColor' : 'none'} />{row.favorite ? t('已收藏') : t('收藏')}</button>
           <span className="xn-tavern-menu">
@@ -245,6 +251,7 @@ function CharacterDetail({ row, library, busy, run, setLibrary, explain, notify,
             {library.presets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select></label>
       </div>
+      <ModelPicker value={modelId} providers={providers} magpieStatus={magpieStatus} disabled={busy} onChange={selectModel} onMagpieSynced={onMagpieSynced} notify={notify} explain={explain} />
       {library.worldbooks.length > 0 && <BookChips library={library} chosen={books} onChange={setBooks} />}
       {onStartSession ? <>
         <label className="xn-tavern-field"><span>{t('你的第一句话')}</span>
@@ -264,7 +271,7 @@ function CharacterDetail({ row, library, busy, run, setLibrary, explain, notify,
 
     {playthroughs.length > 0 && <section className="xn-tavern-card">
       <h4>{tf('存档 · {0}', [playthroughs.length])}</h4>
-      <ul className="xn-tavern-plays">{playthroughs.map(item => <PlaythroughRow key={item.id} item={item} library={library} greetings={fullGreetings} locale={locale} busy={busy} run={run} setLibrary={setLibrary} explain={explain} onOpenSession={onOpenSession} />)}</ul>
+      <ul className="xn-tavern-plays">{playthroughs.map(item => <PlaythroughRow key={item.id} item={item} library={library} providers={providers} magpieStatus={magpieStatus} greetings={fullGreetings} locale={locale} busy={busy} run={run} setLibrary={setLibrary} explain={explain} onOpenSession={onOpenSession} />)}</ul>
     </section>}
 
     {character && definition.length > 0 && <details className="xn-tavern-card xn-tavern-definition">
@@ -286,11 +293,12 @@ function BookChips({ library, chosen, onChange }: { library: Library; chosen: st
 }
 
 /** One playthrough: open it, rename it, or change what its next requests are built from. */
-function PlaythroughRow({ item, library, greetings, locale, busy, run, setLibrary, explain, onOpenSession }: Pick<ViewProps, 'busy' | 'run' | 'setLibrary' | 'explain'> & { item: Playthrough; library: Library; greetings: string[]; locale: 'zh' | 'en'; onOpenSession?(id: string): void }) {
+function PlaythroughRow({ item, library, providers, magpieStatus, greetings, locale, busy, run, setLibrary, explain, onOpenSession }: Pick<ViewProps, 'busy' | 'run' | 'setLibrary' | 'explain' | 'providers' | 'magpieStatus'> & { item: Playthrough; library: Library; greetings: string[]; locale: 'zh' | 'en'; onOpenSession?(id: string, modelId?: string | null): void }) {
   const { t, tf } = useTr();
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState({ title: item.title, presetId: item.presetId, personaId: item.personaId, worldbooks: item.worldbooks, greeting: item.greeting });
+  const [draft, setDraft] = useState({ title: item.title, presetId: item.presetId, personaId: item.personaId, worldbooks: item.worldbooks, greeting: item.greeting, modelId: item.modelId ?? null });
   const name = (id: string | null) => library.personas.find(persona => persona.id === id)?.name;
+  const modelLabel = findModelLabel(providers, item.modelId);
   const save = () => run(async () => {
     const result = await updatePlaythrough(item.id, { ...draft, title: draft.title.trim() || item.title });
     if (failed(result)) explain(result); else { setLibrary(result); setOpen(false); }
@@ -299,9 +307,9 @@ function PlaythroughRow({ item, library, greetings, locale, busy, run, setLibrar
   return <li className="xn-tavern-play" data-open={open || undefined}>
     <div className="xn-tavern-play__row">
       <span className="xn-tavern-row__text"><strong>{item.title}</strong>
-        <small>{[name(item.personaId), library.presets.find(preset => preset.id === item.presetId)?.name, item.worldbooks.length ? tf('世界书 {0} 本', [item.worldbooks.length]) : '', tf('最后使用 {0}', [age(item.lastUsedAt, locale)])].filter(Boolean).join(' · ')}</small></span>
+        <small>{[modelLabel, name(item.personaId), library.presets.find(preset => preset.id === item.presetId)?.name, item.worldbooks.length ? tf('世界书 {0} 本', [item.worldbooks.length]) : '', tf('最后使用 {0}', [age(item.lastUsedAt, locale)])].filter(Boolean).join(' · ')}</small></span>
       <button type="button" className="xn-tavern-icon" aria-expanded={open} aria-label={t('存档设置')} title={t('存档设置')} onClick={() => setOpen(value => !value)}><Settings2 size={15} aria-hidden="true" /></button>
-      <button type="button" className="xn-tavern-button" disabled={!item.sessionId || !onOpenSession} onClick={() => item.sessionId && onOpenSession?.(item.sessionId)}>{item.sessionId ? t('打开') : t('尚未开始')}</button>
+      <button type="button" className="xn-tavern-button" disabled={!item.sessionId || !onOpenSession} onClick={() => item.sessionId && onOpenSession?.(item.sessionId, item.modelId ?? null)}>{item.sessionId ? t('打开') : t('尚未开始')}</button>
       <ConfirmButton label={t('删除存档')} confirm={t('确认删除')} quiet icon={<Trash2 size={14} aria-hidden="true" />} disabled={busy} onConfirm={() => void forget()} />
     </div>
     {open && <div className="xn-tavern-play__settings">
@@ -321,6 +329,7 @@ function PlaythroughRow({ item, library, greetings, locale, busy, run, setLibrar
             {greetings.map((text, index) => <option key={index} value={index}>{`${index + 1}. ${text.replace(/\s+/g, ' ').slice(0, 28)}`}</option>)}
           </select></label>}
       </div>
+      <ModelPicker compact value={draft.modelId} providers={providers ?? []} magpieStatus={magpieStatus ?? null} disabled={busy} onChange={modelId => setDraft(current => ({ ...current, modelId }))} />
       {library.worldbooks.length > 0 && <BookChips library={library} chosen={draft.worldbooks} onChange={worldbooks => setDraft(current => ({ ...current, worldbooks }))} />}
       <footer><button type="button" className="xn-tavern-button" onClick={() => setOpen(false)}>{t('取消')}</button>
         <button type="button" className="xn-tavern-button xn-tavern-button--primary" disabled={busy} onClick={() => void save()}>{t('保存')}</button></footer>

@@ -94,6 +94,10 @@
 .xn-tavern-field { display: grid; gap: 6px; min-width: 0; }
 .xn-tavern-field > span { color: var(--fg-muted); font-size: 12px; }
 .xn-tavern-field--number { grid-template-columns: 1fr 96px; align-items: center; }
+.xn-tavern-model-picker__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; color: var(--fg-muted); font-size: 12px; }
+.xn-tavern-model-picker__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.xn-tavern-model-picker__controls > select { flex: 1 1 240px; }
+.xn-tavern-model-picker__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .xn-tavern-start__grid, .xn-tavern-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .xn-tavern-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; cursor: pointer; }
 .xn-tavern-toggle > input { margin-top: 2px; }

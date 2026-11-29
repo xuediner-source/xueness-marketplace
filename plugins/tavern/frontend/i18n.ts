@@ -73,6 +73,30 @@ const EN: Record<string, string> = {
   '删除人设': 'Delete persona', '头像': 'Picture', '你在故事里是谁：年龄、外貌、身份、和角色的关系。会写进每轮请求。': 'Who you are in the story: age, looks, role, how you know the character. Sent with every request.',
   '绑定角色': 'Bound characters', '和这些角色开始对话时默认用这个人设': 'Chats with these characters start with this persona', '在左侧选择一个人设。': 'Choose a persona on the left.',
   '拖动或用箭头调整；越靠前越早发给模型。取消勾选的段落不发送。': 'Drag or use the arrows; earlier sections are sent first. Unchecked sections are not sent.', '删除预设': 'Delete preset',
+  // Tavern 2.2: Magpie model & routing group controls + roleplay sampling & reasoning
+  '对话模型 / 路由组': 'Model / Routing group',
+  '跟随当前会话默认模型': 'Use active session model',
+  'Magpie 待机（对话时自动启动）': 'Magpie standby (auto-starts on chat)',
+  'Magpie 路由组（自动防限流切换）': 'Magpie routing groups (auto failover)',
+  'Magpie 模型': 'Magpie models',
+  '已保存模型连接': 'Saved model profiles',
+  '刷新 Magpie': 'Refresh Magpie',
+  '唤醒 Magpie': 'Wake Magpie',
+  '创建防限流路由组': 'Create failover group',
+  '启动 Magpie 网关并同步最新订阅/路由组模型': 'Start Magpie gateway and sync latest subscription & routing-group models',
+  '将多个 Magpie 模型组合为智能路由组，单个账号限流时自动无缝切换': 'Group Magpie models into a smart failover route when one hits a rate limit',
+  '模型生成与思考控制': 'Generation & thinking controls',
+  '针对 Magpie 路由的推理模型（Gemini / Claude / GPT 等），调低思考强度可显著加快角色首字响应。留空则跟随模型默认。': 'For Magpie-routed thinking models (Gemini, Claude, GPT, etc.), lowering thinking effort speeds up first-token roleplay replies. Leave empty for model defaults.',
+  '思考强度': 'Thinking effort',
+  '跟随会话默认': 'Session default',
+  '极速响应 (minimal)': 'Minimal (fastest)',
+  '轻量思考 · 推荐 (low)': 'Low · recommended (low)',
+  '均衡思考 (medium)': 'Medium (medium)',
+  '深度推演 (high)': 'High (high)',
+  '关闭思考 (none)': 'Off (none)',
+  '温度 (Temperature)': 'Temperature',
+  '回复上限 (Max Tokens)': 'Max output tokens',
+  '不限': 'Default',
 };
 const FORMATS: Record<string, string> = {
   '开场白 {0}/{1}': 'Greeting {0}/{1}', '{0} 个存档': '{0} playthroughs', '{0} 条，常驻 {1} 条': '{0} entries, {1} constant',
@@ -84,6 +108,9 @@ const FORMATS: Record<string, string> = {
   '{0}玩过': 'Played {0}', '作者 {0}': 'By {0}', '设定约 {0} tokens': 'Definition about {0} tokens', '存档 · {0}': 'Playthroughs · {0}',
   '设定 · 约 {0} tokens': 'Definition · about {0} tokens', '世界书 {0} 本': '{0} world books', '系统提示 {0} 字 · 约 {1} tokens': 'System prompt: {0} characters, about {1} tokens',
   '{0} 字': '{0} chars', '激活的世界书条目 · {0}': 'Activated world entries · {0}', '绑定 {0} 个角色': 'Bound to {0} characters', '现在绑定的是 {0}': 'Now bound to {0}',
+  'Magpie 运行中 · {0}': 'Magpie running · {0}',
+  'Magpie 已就绪，共加载 {0} 个可用模型/路由组。': 'Magpie ready: {0} models / routing groups available.',
+  '已创建 Magpie 酒馆防限流路由组（含 {0} 个模型）并自动选用。': 'Created Magpie Tavern failover group ({0} models) and selected it.',
 };
 
 /** Translation for the current interface language; re-renders when it changes. */

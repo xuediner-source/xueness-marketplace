@@ -26,14 +26,64 @@ export interface RoleplayRequest { messages: Row[]; tools: Row[]; [key: string]:
 const isObject = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const JSON_REPLY = 'Reply format: answer with ONLY one JSON object and nothing else: {"answer":"<your in-character reply; Markdown allowed>","evidence":[]}. No tools are available in this chat.';
 const TOUCH_MS = 60_000;
+const INLINE_THINK_RE = /<(?:think|thinking)\b[^>]*>[\s\S]*?<\/(?:think|thinking)>\s*/giu;
+const REASONING_KEYS = ["_reasoning_blocks", "reasoning_content", "reasoning", "_thinking"] as const;
+
+/** Strip inline `<think>...</think>` blocks emitted by thinking models behind gateways like Magpie. */
+export function stripRoleplayThinking(text: string): string {
+  return text.replace(INLINE_THINK_RE, "").trim();
+}
 
 /** The readable text of a message: a lightweight JSON envelope's answer, or the content itself. */
 function plain(message: Row): string {
   const content = typeof message.content === "string" ? message.content : "";
   if (message.role === "assistant" && content.startsWith("{")) {
-    try { const value = JSON.parse(content) as unknown; if (isObject(value) && typeof value.answer === "string") return value.answer; } catch { /* not an envelope */ }
+    try {
+      const value = JSON.parse(content) as unknown;
+      if (isObject(value) && typeof value.answer === "string") return stripRoleplayThinking(value.answer);
+    } catch { /* not an envelope */ }
   }
-  return content;
+  return message.role === "assistant" ? stripRoleplayThinking(content) : content;
+}
+
+function canMergeTurn(message: Row): boolean {
+  return (message.role === "user" || message.role === "assistant")
+    && typeof message.content === "string"
+    && !Array.isArray(message.tool_calls)
+    && message._media_refs === undefined;
+}
+
+/**
+ * Normalize historical roleplay messages for strict multi-provider gateways (Claude/Gemini/OpenAI via Magpie):
+ * - strip historical reasoning metadata and `<think>` blocks from assistant messages,
+ * - drop empty assistant placeholders left by cancelled or interrupted turns,
+ * - drop orphan tool rows when tools are disabled (`noTools`),
+ * - merge consecutive same-role messages so interrupted/retried turns never trigger upstream 400s.
+ */
+export function normalizeRoleplayHistory(messages: readonly Row[], options: { noTools: boolean; jsonProtocol: boolean }): Row[] {
+  const out: Row[] = [];
+  for (const raw of messages) {
+    if (options.noTools && raw.role !== "user" && raw.role !== "assistant") continue;
+    const copy: Row = { ...raw };
+    if (copy.role === "assistant" && (!Array.isArray(copy.tool_calls) || options.noTools)) {
+      if (options.noTools) delete copy.tool_calls;
+      for (const key of REASONING_KEYS) delete copy[key];
+      const text = plain(copy);
+      if (!text) continue;
+      copy.content = options.jsonProtocol ? JSON.stringify({ answer: text, evidence: [] }) : text;
+    }
+    const prev = out.at(-1);
+    if (prev && prev.role === copy.role && canMergeTurn(prev) && canMergeTurn(copy)) {
+      const joined = `${plain(prev)}\n\n${plain(copy)}`.trim();
+      out[out.length - 1] = {
+        ...prev,
+        content: copy.role === "assistant" && options.jsonProtocol ? JSON.stringify({ answer: joined, evidence: [] }) : joined,
+      };
+      continue;
+    }
+    out.push(copy);
+  }
+  return out;
 }
 
 /** Workspace context the host adds for coding work; a roleplay request leaves it out. */
@@ -110,9 +160,10 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
   let lead = 0;
   while (lead < messages.length && messages[lead]!.role === "system" && messages[lead]!._input_kind !== "tool_catalog") lead += 1;
   const leading = messages.slice(0, lead);
-  const history = messages.slice(lead).filter(message => !hostContext(message)).map(withoutGuidance)
-    .filter(message => message.role !== "user" || typeof message.content !== "string" || message.content.trim());
   const jsonProtocol = view.lightweight && leading.some(message => message._response_format === "json_object");
+  const rawHistory = messages.slice(lead).filter(message => !hostContext(message)).map(withoutGuidance)
+    .filter(message => message.role !== "user" || typeof message.content !== "string" || message.content.trim());
+  const history = normalizeRoleplayHistory(rawHistory, { noTools: preset.noTools, jsonProtocol });
   const turn = history.filter(message => message.role === "user").length;
   const assembled: Assembled = assembleRoleplay({
     character, persona, userName: "User", preset, books, greeting: playthrough.greeting,
@@ -144,7 +195,29 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
   if (playthrough.sessionId !== sessionId || now - Date.parse(playthrough.lastUsedAt) > TOUCH_MS) {
     try { store.put("playthroughs", { ...playthrough, sessionId, lastUsedAt: new Date(now).toISOString() }); } catch { /* the chat still runs without the bookkeeping */ }
   }
+  const baseOptions = isObject(request.options) ? request.options : {};
+  const sampling = preset.sampling;
+  const sessionSelection = isObject(session.model_selection) ? session.model_selection : null;
+  const explicitEffort = sessionSelection && typeof sessionSelection.reasoning_effort === "string" && sessionSelection.reasoning_effort
+    ? sessionSelection.reasoning_effort
+    : null;
+  const nextOptions: Row = {
+    ...baseOptions,
+    ...(preset.noTools ? { omitEmptyTools: true } : {}),
+    ...(sampling?.temperature != null ? { temperature: sampling.temperature } : {}),
+    ...(sampling?.topP != null ? { topP: sampling.topP } : {}),
+    ...(sampling?.maxOutputTokens != null ? { maxOutputTokens: sampling.maxOutputTokens } : {}),
+    ...(sampling?.reasoningEffort != null && !explicitEffort ? { reasoningEffort: sampling.reasoningEffort } : {}),
+  };
   // The lightweight view takes its system prompt from `systemPrompt` and adds `injected` workspace context;
   // a roleplay request has its own prompt and no workspace context.
-  return { ...request, messages: [...head, ...body], tools: preset.noTools ? [] : request.tools, systemPrompt: assembled.system, hostInstructions: [], injected: [] };
+  return {
+    ...request,
+    messages: [...head, ...body],
+    tools: preset.noTools ? [] : request.tools,
+    options: nextOptions,
+    systemPrompt: assembled.system,
+    hostInstructions: [],
+    injected: [],
+  };
 }
