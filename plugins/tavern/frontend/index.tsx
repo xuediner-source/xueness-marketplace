@@ -29,7 +29,7 @@ const ERRORS: Record<string, string> = {
 
 async function readCard(file: File): Promise<{ card: string; avatar?: string }> {
   if (file.type !== 'image/png' && !/\.png$/i.test(file.name)) return { card: await file.text() };
-  const card = cardJsonFromPng(new Uint8Array(await file.arrayBuffer()));
+  const card = await cardJsonFromPng(new Uint8Array(await file.arrayBuffer()));
   if (card === null) throw Object.assign(new Error('no card'), { code: 'no_card_in_png' });
   return { card, avatar: await avatarFromPng(file) };
 }

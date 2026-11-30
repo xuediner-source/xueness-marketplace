@@ -12,7 +12,7 @@ export interface AssembleInput {
   character: Character; persona: Persona | null; userName: string; preset: Preset; books: readonly WorldBook[];
   greeting: number; history: readonly { role: string; content: string }[]; seed: string; now?: Date;
 }
-export interface AssembledSection { id: SectionId; title: string; text: string }
+export interface AssembledSection { id: SectionId | "rules"; title: string; text: string }
 export interface Assembled {
   system: string; sections: AssembledSection[]; greeting: string; authorNote: { text: string; depth: number } | null; postHistory: string;
   activated: { name: string; source: string; reason: Activated["reason"]; key: string; position: "before" | "after"; content: string }[]; droppedEntries: number;
@@ -46,6 +46,25 @@ export function fillMacros(text: string, values: { char: string; user: string; p
 /** The greetings of a card in order: the first message, then the alternates. */
 export const greetingsOf = (character: Character): string[] => [character.firstMessage, ...character.alternateGreetings].filter(text => text.trim());
 
+/** A card (or one of its world entries) that defines its own status panel. */
+const STATUS_TEMPLATE = /<StatusBlocks>|状态栏|status (?:panel|bar)/iu;
+/** Headings the chat view recognizes (core `roleplayReply.ts`); Chinese for a Chinese card. */
+export const replyHeadings = (chinese: boolean) => chinese ? { status: "状态栏", options: "可选回复" } : { status: "Status panel", options: "Reply options" };
+
+/**
+ * The preset's roleplay rules, sent after the character so they stay close to the chat. They never replace
+ * the card: a status panel the card defines is the one to keep, field for field.
+ */
+export function roleplayRules(preset: Preset, input: { user: string; chinese: boolean; cardPanel: boolean }): string {
+  const { user } = input, heading = replyHeadings(input.chinese), rules: string[] = [];
+  if (preset.continuity) rules.push(`Continuity: keep established names, ages, appearances, relationships, injuries, inventory, places and time consistent with the story so far, and never move time backward. ${user}'s latest message is authoritative for what ${user} says, does and where ${user} goes: never ignore, undo or replace it, and never write new words or actions for ${user}. When ${user} goes somewhere, continue the scene there from ${user}'s side unless ${user} asks for a cutaway. When ${user} names a character, keep that name.`);
+  if (preset.sceneState) rules.push(input.cardPanel
+    ? `Scene state: the status panel this character's instructions or world information define is authoritative. After the narrative, write it every reply exactly as the card defines it, keeping every section, heading, field, order and level of detail; do not add, rename, merge or drop parts. Put each faction or region update on its own line, prefixed with the name the card uses. The panel must match the current scene.`
+    : `Scene state: after the narrative, add a short Markdown panel under a "## ${heading.status}" heading with the current time, place, weather, the characters present and notable items, one per line, from established facts only.`);
+  if (preset.suggestions) rules.push(`Reply options: end every reply with a "### ${heading.options}" heading followed by exactly three numbered options under 40 characters each: distinct things ${user} could say or do next from ${user}'s current place and situation, in ${user}'s voice. Never choose for ${user}, and never write them from another character's point of view.`);
+  return rules.join("\n\n");
+}
+
 export function assembleRoleplay(input: AssembleInput): Assembled {
   const { character, preset, persona } = input;
   const user = (persona?.name || input.userName).trim().slice(0, 60) || "User";
@@ -72,10 +91,16 @@ export function assembleRoleplay(input: AssembleInput): Assembled {
   };
   const sections: AssembledSection[] = preset.sections.filter(section => section.enabled && bodies[section.id].trim())
     .map(section => ({ id: section.id, title: fill(TITLES[section.id]), text: bodies[section.id] }));
-  const system = sections.map(section => section.title ? `## ${section.title}\n${section.text}` : section.text).join("\n\n").slice(0, MAX_SYSTEM_CHARS);
   const postHistory = fill(preset.preferCardPostHistory && character.postHistoryInstructions.trim()
     ? character.postHistoryInstructions.replace(/\{\{original\}\}/gi, preset.postHistory) : preset.postHistory);
   const note = fill(preset.authorNote.text);
+  const chinese = /[㐀-鿿]/u.test(`${character.name}\n${character.description}\n${greeting}`);
+  const cardPanel = [...Object.values(bodies), postHistory, note, greeting].some(text => STATUS_TEMPLATE.test(text));
+  const rules = roleplayRules(preset, { user, chinese, cardPanel });
+  const body = sections.map(section => section.title ? `## ${section.title}\n${section.text}` : section.text).join("\n\n");
+  // The rules come last and are never cut off by the size limit.
+  const system = rules ? `${body.slice(0, MAX_SYSTEM_CHARS - rules.length - 32)}\n\n## Roleplay rules\n${rules}`.trim() : body.slice(0, MAX_SYSTEM_CHARS);
+  if (rules) sections.push({ id: "rules", title: "Roleplay rules", text: rules });
   return {
     system, sections, greeting, postHistory, authorNote: note ? { text: note, depth: preset.authorNote.depth } : null,
     activated: [...world.before, ...world.after].map(item => ({ name: item.entry.comment || item.entry.keys[0] || item.entry.content.slice(0, 40), source: item.source, reason: item.reason, key: item.key, position: item.entry.position ?? "before", content: fill(item.entry.content).slice(0, 2000) })),

@@ -113,13 +113,14 @@ export function createTavernHttp(options: TavernHttpOptions) {
         if (method !== "POST") return [405, { error: "method not allowed" }];
 
         if ((kind === "characters" || kind === "worldbooks") && parts.length === 3) {
-          if (store.full(kind)) return refuse("library_full", `the library holds at most ${MAX_ITEMS} ${kind}`);
           const item = kind === "characters"
             ? isObject(body.character) && body.card === undefined ? editedCharacter(body.character, now())
               : { ...parseCharacter(body.card, body.fileName, now()), ...(avatarData(body.avatar) ? { avatar: avatarData(body.avatar) } : {}) }
             : isObject(body.create) && body.book === undefined ? editedWorldBook(body.create, now())
               : parseWorldBook(body.book, body.fileName, now());
           const replaced = store.get(kind, item.id) !== null;
+          // A full library still takes a re-import of something it already holds.
+          if (!replaced && store.full(kind)) return refuse("library_full", `the library holds at most ${MAX_ITEMS} ${kind}`);
           store.put(kind, item);
           return ok({ replaced, itemId: item.id });
         }

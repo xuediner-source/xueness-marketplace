@@ -110,7 +110,10 @@ export function avatarData(value: unknown): string | undefined {
 
 export function parseCharacter(source: unknown, fileName: unknown, now: string): Character {
   const document = parseJson(source, "the character card");
-  const data = isObject(document.data) ? document.data : document;
+  // V2/V3 fields live under `data`; exporters that also write V1 fields at the top level fill what `data` lacks.
+  // The id stays the hash of `data`, as before, so a re-import still replaces the same character.
+  const own = isObject(document.data) ? document.data : document;
+  const data = own === document ? document : { ...document, ...own };
   const name = line(data.name ?? data.char_name, 120);
   if (!name) throw new CardError("invalid_card", "the character card has no name");
   const description = text(data.description ?? data.char_persona);
@@ -118,7 +121,7 @@ export function parseCharacter(source: unknown, fileName: unknown, now: string):
   if (!description.trim() && !firstMessage.trim() && !text(data.personality).trim()) throw new CardError("invalid_card", "the character card has no description, personality or first message");
   const book = isObject(data.character_book) ? bookEntries(data.character_book.entries) : [];
   return {
-    id: contentId(name, JSON.stringify(data)), name, description, personality: text(data.personality), scenario: text(data.scenario ?? data.world_scenario),
+    id: contentId(name, JSON.stringify(own)), name, description, personality: text(data.personality), scenario: text(data.scenario ?? data.world_scenario),
     firstMessage, alternateGreetings: Array.isArray(data.alternate_greetings) ? data.alternate_greetings.filter((item): item is string => typeof item === "string" && item.trim() !== "").slice(0, MAX_GREETINGS).map(item => text(item)) : [],
     exampleMessages: text(data.mes_example ?? data.example_dialogue), systemPrompt: text(data.system_prompt), postHistoryInstructions: text(data.post_history_instructions),
     creator: line(data.creator, 120), creatorNotes: text(data.creator_notes ?? data.creatorcomment, 4000), tags: strings(data.tags, 24, 40),

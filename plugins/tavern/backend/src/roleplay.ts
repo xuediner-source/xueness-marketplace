@@ -108,10 +108,13 @@ function appendTo(messages: Row[], index: number, text: string): void {
 
 export interface RoleplayContext { playthrough: Playthrough; character: Character; preset: Preset; persona: Persona | null; books: WorldBook[] }
 
-/** The playthrough a tagged session belongs to, with everything it names; null when any part is missing. */
-export function roleplayContext(store: TavernStore, ref: string, sessionId: string): RoleplayContext | null {
+/**
+ * The playthrough a tagged session belongs to, with everything it names; null when any part is missing.
+ * A fork of the playthrough's chat carries the same tag and plays on with the same character and settings.
+ */
+export function roleplayContext(store: TavernStore, ref: string, sessionId: string, fork = false): RoleplayContext | null {
   const playthrough = store.get<Playthrough>("playthroughs", ref);
-  if (!playthrough || playthrough.sessionId && playthrough.sessionId !== sessionId) return null;
+  if (!playthrough || playthrough.sessionId && playthrough.sessionId !== sessionId && !fork) return null;
   const character = store.get<Character>("characters", playthrough.characterId);
   if (!character) return null;
   const preset = (playthrough.presetId !== "default" ? store.get<Preset>("presets", playthrough.presetId) : null) ?? defaultPreset();
@@ -131,7 +134,7 @@ export function roleplayPresentation(options: { stateDir: string }, session: Row
   const refs = session.plugin_refs, ref = isObject(refs) && typeof refs.tavern === "string" ? refs.tavern : null;
   const sessionId = typeof session.id === "string" ? session.id : "";
   if (!ref || !sessionId) return null;
-  const context = roleplayContext(new TavernStore(options.stateDir), ref, sessionId);
+  const context = roleplayContext(new TavernStore(options.stateDir), ref, sessionId, isObject(session.fork_parent));
   if (!context) return null;
   const { playthrough, character, preset, persona } = context;
   const greetings = greetingsOf(character), index = Math.max(0, Math.min(greetings.length - 1, Math.trunc(playthrough.greeting) || 0));
@@ -144,6 +147,7 @@ export function roleplayPresentation(options: { stateDir: string }, session: Row
     assistant: { name: character.name, avatarUrl: picture("characters", character.id, !!character.avatar) },
     user: persona ? { name: persona.name, avatarUrl: picture("personas", persona.id, !!persona.avatar) } : null,
     opening: text ? { text, index, total: greetings.length } : null,
+    reply: { statusPanel: preset.sceneState, suggestions: preset.suggestions },
   };
 }
 
@@ -152,7 +156,7 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
   const sessionId = typeof session.id === "string" ? session.id : "";
   if (!ref || !sessionId) return request;
   const store = new TavernStore(options.stateDir);
-  const context = roleplayContext(store, ref, sessionId);
+  const context = roleplayContext(store, ref, sessionId, isObject(session.fork_parent));
   if (!context) return request;
   const { playthrough, character, preset, persona, books } = context;
 
@@ -191,9 +195,10 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
   const repair = typeof request.repair === "string" ? request.repair.trim() : "";
   if (repair && users.length && !view.lightweight) appendTo(body, users.at(-1)!, GUIDANCE + repair);
 
-  const now = Date.now();
-  if (playthrough.sessionId !== sessionId || now - Date.parse(playthrough.lastUsedAt) > TOUCH_MS) {
-    try { store.put("playthroughs", { ...playthrough, sessionId, lastUsedAt: new Date(now).toISOString() }); } catch { /* the chat still runs without the bookkeeping */ }
+  // The playthrough stays bound to the chat it started; a fork only refreshes when it was last played.
+  const now = Date.now(), owner = playthrough.sessionId ?? sessionId;
+  if (playthrough.sessionId !== owner || now - Date.parse(playthrough.lastUsedAt) > TOUCH_MS) {
+    try { store.put("playthroughs", { ...playthrough, sessionId: owner, lastUsedAt: new Date(now).toISOString() }); } catch { /* the chat still runs without the bookkeeping */ }
   }
   const baseOptions = isObject(request.options) ? request.options : {};
   const sampling = preset.sampling;

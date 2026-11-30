@@ -60,6 +60,12 @@ export interface Preset {
   greetingInHistory: boolean;
   /** Roleplay chats run without workspace tools. */
   noTools: boolean;
+  /** Tavern 2.3: every reply ends with a scene-state panel (the card's own template when it has one); the chat shows it collapsed. */
+  sceneState: boolean;
+  /** Tavern 2.3: every reply ends with three short reply options for {{user}}; the chat offers them as drafts. */
+  suggestions: boolean;
+  /** Tavern 2.3: keep names, time, places and facts consistent, and let {{user}}'s latest message lead. */
+  continuity: boolean;
   updatedAt: string;
 }
 export interface Persona {
@@ -93,7 +99,7 @@ export function defaultPreset(now = new Date(0).toISOString()): Preset {
     id: "default", name: "默认", builtin: true, mainPrompt: DEFAULT_MAIN_PROMPT,
     sections: SECTION_IDS.map(id => ({ id, enabled: true })), preferCardSystemPrompt: true,
     postHistory: "", preferCardPostHistory: true, authorNote: { text: "", depth: 4 },
-    worldInfo: { ...DEFAULT_WORLD_INFO }, greetingInHistory: true, noTools: true, updatedAt: now,
+    worldInfo: { ...DEFAULT_WORLD_INFO }, greetingInHistory: true, noTools: true, sceneState: true, suggestions: true, continuity: true, updatedAt: now,
   };
 }
 
@@ -140,7 +146,8 @@ export function normalizePreset(value: unknown, now: string, id?: string): Prese
       caseSensitive: bool(world.caseSensitive, false), matchWholeWords: bool(world.matchWholeWords, false), includeCharacterBook: bool(world.includeCharacterBook, true),
     },
     ...(sampling ? { sampling } : {}),
-    greetingInHistory: bool(raw.greetingInHistory, true), noTools: bool(raw.noTools, true), updatedAt: now,
+    greetingInHistory: bool(raw.greetingInHistory, true), noTools: bool(raw.noTools, true),
+    sceneState: bool(raw.sceneState, true), suggestions: bool(raw.suggestions, true), continuity: bool(raw.continuity, true), updatedAt: now,
   };
 }
 

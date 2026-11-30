@@ -31,7 +31,8 @@ export type PresetSampling = {
 export type Preset = {
   id: string; name: string; builtin?: boolean; mainPrompt: string; sections: { id: SectionId; enabled: boolean }[];
   preferCardSystemPrompt: boolean; postHistory: string; preferCardPostHistory: boolean; authorNote: { text: string; depth: number };
-  worldInfo: WorldInfoSettings; sampling?: PresetSampling; greetingInHistory: boolean; noTools: boolean; updatedAt: string;
+  worldInfo: WorldInfoSettings; sampling?: PresetSampling; greetingInHistory: boolean; noTools: boolean;
+  sceneState: boolean; suggestions: boolean; continuity: boolean; updatedAt: string;
 };
 export type Persona = { id: string; name: string; description: string; updatedAt: string; avatar?: string; characterIds?: string[] };
 export type Settings = { activePresetId: string; activePersonaId: string | null; globalWorldbooks: string[]; defaultModelId?: string };
@@ -62,7 +63,7 @@ export type Library = {
 export type Failure = { ok: false; error: { code: string; message: string } };
 export type Changed = { ok: true; itemId?: string; ignored?: string[]; playthrough?: Playthrough; item?: unknown } & Library;
 export type Preview = {
-  ok: true; system: string; sections: { id: SectionId; title: string; text: string }[]; greeting: string; postHistory: string; systemChars: number;
+  ok: true; system: string; sections: { id: SectionId | 'rules'; title: string; text: string }[]; greeting: string; postHistory: string; systemChars: number;
   authorNote: { text: string; depth: number } | null; droppedEntries: number;
   activated: { name: string; source: string; reason: 'constant' | 'key' | 'recursion'; key: string; position: 'before' | 'after'; content?: string }[];
 };
@@ -238,24 +239,7 @@ export const remove = (kind: 'characters' | 'worldbooks' | 'presets' | 'personas
 export const brief = (input: { characterId: string; greeting: number; worldbooks: string[]; userName: string }) =>
   post<{ ok: true; character: string; text: string } | Failure>(`${API}/brief`, input);
 
-/** The card JSON inside a PNG character card: a `tEXt` chunk named `ccv3` (V3) or `chara` (V1/V2), base64 of UTF-8 JSON. */
-export function cardJsonFromPng(bytes: Uint8Array): string | null {
-  const text = (part: Uint8Array) => { let out = ''; for (let i = 0; i < part.length; i += 0x8000) out += String.fromCharCode(...part.subarray(i, i + 0x8000)); return out; };
-  const found: Record<string, string> = {};
-  for (let offset = 8; offset + 12 <= bytes.length;) {
-    const length = ((bytes[offset]! << 24) | (bytes[offset + 1]! << 16) | (bytes[offset + 2]! << 8) | bytes[offset + 3]!) >>> 0;
-    const type = text(bytes.subarray(offset + 4, offset + 8));
-    if (type === 'IEND' || offset + 12 + length > bytes.length) break;
-    if (type === 'tEXt') {
-      const data = bytes.subarray(offset + 8, offset + 8 + length), split = data.indexOf(0);
-      if (split > 0) found[text(data.subarray(0, split))] = text(data.subarray(split + 1));
-    }
-    offset += 12 + length;
-  }
-  const encoded = found.ccv3 ?? found.chara;
-  if (!encoded) return null;
-  try { return new TextDecoder().decode(Uint8Array.from(atob(encoded), char => char.charCodeAt(0))); } catch { return null; }
-}
+export { cardJsonFromPng } from './cardPng';
 
 /** A small square picture of a PNG card for the library (WebP, or JPEG where WebP is unavailable), at most 64 KB. */
 export const avatarFromPng = (file: File): Promise<string | undefined> => avatarFromImage(file);
