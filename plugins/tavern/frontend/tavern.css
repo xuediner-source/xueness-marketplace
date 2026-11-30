@@ -298,3 +298,86 @@
 }
 @media (prefers-reduced-motion: reduce) { .xn-tavern * { transition: none !important; } }
 }
+
+@layer plugins {
+/* Tavern 2.4: the Tavern as a space of its own. The library page leads with the stories to continue. */
+.xn-tavern-exit { align-self: flex-start; margin: -6px 0 -4px -8px; }
+.xn-tavern-recent { display: grid; gap: 8px; }
+.xn-tavern-recent h3 { color: var(--fg-muted); font-size: 12.5px; font-weight: 600; }
+.xn-tavern-recent ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.xn-tavern-recent__item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px 8px 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-card); color: var(--fg); text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+.xn-tavern-recent__item:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.xn-tavern-recent__item > span { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.xn-tavern-recent__item :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-tavern-recent__item small { color: var(--fg-muted); font-size: 11.5px; }
+.xn-tavern-recent__item > svg { flex: none; color: var(--fg-muted); }
+
+/* The chat stage: the character's portrait, blurred, behind the scene; stories on the left, memory on the right. */
+.xn-tavern.xn-tv-stage { position: relative; isolation: isolate; flex-direction: row; gap: 0; max-width: none; height: 100%; min-height: 0; margin: 0; padding: 0; overflow: clip; background: var(--bg); }
+/* `clip`, not `hidden`: the blurred portrait reaches past the edges, and a hidden overflow could still be scrolled by focus. */
+.xn-tv-stage__backdrop { position: absolute; inset: -48px; z-index: -1; background-position: center 20%; background-size: cover; filter: blur(36px) saturate(1.25); opacity: .55; }
+.xn-tv-stage::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 38%, transparent), color-mix(in srgb, var(--bg) 70%, transparent) 45%, color-mix(in srgb, var(--bg) 86%, transparent)); }
+
+.xn-tv-stories { display: flex; flex: 0 0 248px; flex-direction: column; gap: 6px; min-height: 0; padding: 14px 10px 12px; border-right: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: color-mix(in srgb, var(--bg-panel, var(--bg)) 70%, transparent); backdrop-filter: blur(14px); }
+.xn-tv-stories h3 { padding: 8px 8px 2px; color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.xn-tv-stories ul { display: grid; flex: 1; align-content: start; gap: 2px; min-height: 0; overflow-y: auto; }
+.xn-tv-stories__back, .xn-tv-stories__exit { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 8px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--fg-muted); font-size: 12.5px; cursor: pointer; }
+.xn-tv-stories__back:hover, .xn-tv-stories__exit:hover { background: var(--bg-hover); color: var(--fg); }
+.xn-tv-story { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--fg); text-align: left; cursor: pointer; }
+.xn-tv-story:hover { background: var(--bg-hover); }
+.xn-tv-story[aria-current="true"] { background: var(--bg-active, var(--bg-hover)); }
+.xn-tv-story > span { display: grid; min-width: 0; gap: 1px; }
+.xn-tv-story :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-tv-story strong { font-size: 13px; font-weight: 500; }
+.xn-tv-story small { color: var(--fg-muted); font-size: 11.5px; }
+
+.xn-tv-main { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+.xn-tv-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); background: color-mix(in srgb, var(--bg) 50%, transparent); backdrop-filter: blur(14px); }
+.xn-tv-head__text { display: grid; flex: 1; min-width: 0; gap: 1px; }
+.xn-tv-head__text :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-tv-head__text strong { font-size: 15px; font-weight: 600; }
+.xn-tv-head__text small { color: var(--fg-muted); font-size: 12px; }
+.xn-tv-head .xn-tavern-button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-light); }
+.xn-tv-stage .xn-tv-conversation { flex: 1 1 auto; min-height: 0; background: transparent; }
+
+.xn-tv-dock { display: grid; gap: 8px; width: min(820px, 100% - 32px); margin: 0 auto; padding: 6px 0 16px; }
+.xn-tv-composer { display: flex; align-items: flex-end; gap: 8px; padding: 7px 7px 7px 16px; border: 1px solid var(--border-strong); border-radius: 20px; background: color-mix(in srgb, var(--bg-card) 94%, transparent); box-shadow: var(--shadow-md); }
+.xn-tv-composer:focus-within { border-color: var(--fg-muted); }
+.xn-tavern .xn-tv-composer textarea { flex: 1; min-height: 24px; max-height: 200px; padding: 6px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; resize: none; font-size: 14px; line-height: 1.6; }
+/* The workbench styles text boxes outside any layer; the composer's own frame is the only one. */
+.xn-tavern .xn-tv-composer textarea, .xn-tavern .xn-tv-composer textarea:is(:focus, :focus-visible) { border: 0 !important; outline: none !important; box-shadow: none !important; background: transparent !important; }
+.xn-tv-composer__send { display: inline-grid; flex: none; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--primary); color: var(--primary-fg); cursor: pointer; }
+.xn-tv-composer__send:disabled { opacity: .35; cursor: default; }
+.xn-tv-composer__send--stop { background: var(--fg); color: var(--bg); }
+
+/* Story memory drawer */
+.xn-tv-memory { display: flex; flex: 0 0 340px; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 16px 16px; overflow-y: auto; border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: color-mix(in srgb, var(--bg-panel, var(--bg)) 86%, transparent); backdrop-filter: blur(14px); }
+.xn-tv-memory__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.xn-tv-memory__head h3 { font-size: 14px; font-weight: 600; }
+.xn-tv-memory__about { color: var(--fg-muted); font-size: 12px; line-height: 1.6; }
+.xn-tavern-seg.xn-tv-memory__modes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.xn-tavern-seg.xn-tv-memory__modes > button { padding: 6px 8px; font-size: 12.5px; text-align: center; }
+.xn-tv-memory__interval { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.xn-tavern .xn-tv-memory__interval input { width: 72px; }
+.xn-tv-memory__status { padding: 6px 10px; border-radius: var(--radius-md); background: var(--bg-surface, var(--bg-subtle)); color: var(--fg-muted); font-size: 12px; }
+.xn-tv-memory__status[data-problem] { background: var(--error-bg); color: var(--error-fg); }
+.xn-tv-memory__group { display: grid; gap: 4px; }
+.xn-tv-memory__group h4 { display: flex; align-items: center; gap: 6px; color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.xn-tv-memory__group h4 small { font-weight: 400; }
+.xn-tv-memory__group ul { display: grid; gap: 4px; }
+.xn-tv-memory__entry { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-card); }
+.xn-tv-memory__entry[data-source="user"] { box-shadow: inset 3px 0 0 var(--primary); }
+.xn-tv-memory__entry p { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.xn-tv-memory__meta { display: flex; align-items: center; gap: 6px; color: var(--fg-muted); font-size: 11px; }
+.xn-tv-memory__meta > button:first-of-type { margin-left: auto; }
+.xn-tv-memory__meta .xn-tavern-icon { width: 24px; height: 24px; }
+.xn-tv-memory__add { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 6px; }
+.xn-tv-memory__foot { display: grid; justify-items: start; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+
+@media (max-width: 960px) {
+  .xn-tv-stories { position: absolute; inset: 0 auto 0 0; z-index: 3; width: 248px; background: var(--bg-panel, var(--bg)); box-shadow: var(--shadow-md); }
+  .xn-tv-memory { position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(340px, 100%); background: var(--bg-panel, var(--bg)); box-shadow: var(--shadow-md); }
+}
+@media (max-width: 560px) { .xn-tv-head .xn-tavern-button--quiet { display: none; } }
+}

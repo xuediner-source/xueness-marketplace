@@ -11,8 +11,13 @@ import { activateWorldInfo, type Activated, type SourcedEntry } from "./worldinf
 export interface AssembleInput {
   character: Character; persona: Persona | null; userName: string; preset: Preset; books: readonly WorldBook[];
   greeting: number; history: readonly { role: string; content: string }[]; seed: string; now?: Date;
+  /** The chat's story memory (`memory.ts`), placed after the card and before the roleplay rules. */
+  memory?: { title: string; text: string } | null;
 }
-export interface AssembledSection { id: SectionId | "rules"; title: string; text: string }
+export interface AssembledSection { id: SectionId | "memory" | "rules"; title: string; text: string }
+
+/** A story told in Chinese: the card's name, description or greeting is written in it. */
+export const storyIsChinese = (character: Character, greeting: string): boolean => /[㐀-鿿]/u.test(`${character.name}\n${character.description}\n${greeting}`);
 export interface Assembled {
   system: string; sections: AssembledSection[]; greeting: string; authorNote: { text: string; depth: number } | null; postHistory: string;
   /** The preset's roleplay rules in a few words, sent after the latest user message (after the post-history instructions). */
@@ -118,12 +123,15 @@ export function assembleRoleplay(input: AssembleInput): Assembled {
   const postHistory = fill(preset.preferCardPostHistory && character.postHistoryInstructions.trim()
     ? character.postHistoryInstructions.replace(/\{\{original\}\}/gi, preset.postHistory) : preset.postHistory);
   const note = fill(preset.authorNote.text);
-  const chinese = /[㐀-鿿]/u.test(`${character.name}\n${character.description}\n${greeting}`);
+  const chinese = storyIsChinese(character, greeting);
   const cardPanel = [...Object.values(bodies), postHistory, note, greeting].some(text => STATUS_TEMPLATE.test(text));
   const rules = roleplayRules(preset, { user, chinese, cardPanel }), reminder = roleplayReminder(preset, { user, chinese, cardPanel });
   const body = sections.map(section => section.title ? `## ${section.title}\n${section.text}` : section.text).join("\n\n");
-  // The rules come last and are never cut off by the size limit.
-  const system = rules ? `${body.slice(0, MAX_SYSTEM_CHARS - rules.length - 32)}\n\n## Roleplay rules\n${rules}`.trim() : body.slice(0, MAX_SYSTEM_CHARS);
+  // The story memory and the rules come last and are never cut off by the size limit.
+  const memory = input.memory?.text.trim() ? input.memory : null;
+  const tail = [memory ? `## ${memory.title}\n${memory.text}` : "", rules ? `## Roleplay rules\n${rules}` : ""].filter(Boolean).join("\n\n");
+  const system = tail ? `${body.slice(0, MAX_SYSTEM_CHARS - tail.length - 32)}\n\n${tail}`.trim() : body.slice(0, MAX_SYSTEM_CHARS);
+  if (memory) sections.push({ id: "memory", title: memory.title, text: memory.text });
   if (rules) sections.push({ id: "rules", title: "Roleplay rules", text: rules });
   return {
     system, sections, greeting, postHistory, reminder, authorNote: note ? { text: note, depth: preset.authorNote.depth } : null,

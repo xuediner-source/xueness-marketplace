@@ -6,12 +6,13 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, unlinkSync } from "node:
 import { join } from "node:path";
 import { atomicWriteJson, isLink, protectPrivateDirectory, readJsonObject, validResourceId } from "@xueness/sessions";
 
-export type TavernKind = "characters" | "worldbooks" | "presets" | "personas" | "playthroughs";
+/** `memories` holds one story memory per roleplay chat, named by its session id. */
+export type TavernKind = "characters" | "worldbooks" | "presets" | "personas" | "playthroughs" | "memories";
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 export const MAX_ITEMS = 200;
 /** Each roleplay chat is one playthrough; they are small and outnumber characters. */
 export const MAX_PLAYTHROUGHS = 1000;
-const limit = (kind: TavernKind): number => kind === "playthroughs" ? MAX_PLAYTHROUGHS : MAX_ITEMS;
+const limit = (kind: TavernKind): number => kind === "playthroughs" || kind === "memories" ? MAX_PLAYTHROUGHS : MAX_ITEMS;
 
 export class TavernStore {
   private readonly stateDir: string;

@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, Eye, LayoutGrid, List, MessageSquarePlus, Pencil, Play, Plus, Search, Settings2, Star, Trash2, UserRound } from 'lucide-react';
 import { useLocale } from '@xueness/host';
-import { brief, cardJson, cardPng, failed, loadCharacter, preview, remove, saveFile, saveSettings, startPlaythrough, updateCharacter, updatePlaythrough, type Character, type CharacterRow, type Library, type Playthrough, type Preview } from './api';
+import { archiveChat, brief, cardJson, cardPng, failed, loadCharacter, preview, remove, saveFile, saveSettings, startPlaythrough, updateCharacter, updatePlaythrough, type Character, type CharacterRow, type Library, type Playthrough, type Preview } from './api';
 import { age, useTr } from './i18n';
 import { CharacterEditor } from './CharacterEditor';
 import { findModelLabel, ModelPicker } from './ModelPicker';
@@ -17,6 +17,8 @@ export type StartProps = {
   onStartSession?(text: string, ref: { plugin: 'tavern'; id: string }, modelId?: string | null): Promise<boolean>;
   onOpenSession?(id: string, modelId?: string | null): void;
   onOpenPanel?(): void;
+  /** Leave the Tavern's own space for the workbench. */
+  onExit?(): void;
 };
 type Sort = 'played' | 'name' | 'imported' | 'edited';
 type Layout = 'grid' | 'list';
@@ -303,7 +305,10 @@ function PlaythroughRow({ item, library, providers, magpieStatus, greetings, loc
     const result = await updatePlaythrough(item.id, { ...draft, title: draft.title.trim() || item.title });
     if (failed(result)) explain(result); else { setLibrary(result); setOpen(false); }
   });
-  const forget = () => run(async () => { const result = await remove('playthroughs', item.id); if (failed(result)) explain(result); else setLibrary(result); });
+  const forget = () => run(async () => {
+    if (item.sessionId) await archiveChat(item.sessionId);
+    const result = await remove('playthroughs', item.id); if (failed(result)) explain(result); else setLibrary(result);
+  });
   return <li className="xn-tavern-play" data-open={open || undefined}>
     <div className="xn-tavern-play__row">
       <span className="xn-tavern-row__text"><strong>{item.title}</strong>
@@ -313,7 +318,7 @@ function PlaythroughRow({ item, library, providers, magpieStatus, greetings, loc
       <ConfirmButton label={t('删除存档')} confirm={t('确认删除')} quiet icon={<Trash2 size={14} aria-hidden="true" />} disabled={busy} onConfirm={() => void forget()} />
     </div>
     {open && <div className="xn-tavern-play__settings">
-      <p className="xn-tavern-muted">{t('改动从这个对话的下一轮开始生效；已经写下的消息不变。删除存档只是让酒馆忘掉它，对话本身还在。')}</p>
+      <p className="xn-tavern-muted">{t('改动从这个对话的下一轮开始生效；已经写下的消息不变。删除存档会把这段对话移到工作台的「已归档」，在那里可以恢复。')}</p>
       <div className="xn-tavern-start__grid">
         <label className="xn-tavern-field"><span>{t('存档名')}</span><input type="text" value={draft.title} maxLength={80} onChange={event => { const title = event.currentTarget.value; setDraft(current => ({ ...current, title })); }} /></label>
         <label className="xn-tavern-field"><span>{t('人设')}</span>

@@ -17,7 +17,8 @@
  * that already is a lightweight JSON view (an older host) keeps one JSON reply.
  */
 import type { Character, WorldBook } from "./cards.ts";
-import { assembleRoleplay, fillMacros, greetingsOf, type Assembled } from "./assemble.ts";
+import { assembleRoleplay, fillMacros, greetingsOf, storyIsChinese, type Assembled } from "./assemble.ts";
+import { memoryFor, memoryJob, memorySection, saveMemory, type MemoryJob } from "./memory.ts";
 import { defaultPreset, normalizeSettings, type Persona, type Playthrough, type Preset } from "./presets.ts";
 import { TavernStore } from "./store.ts";
 
@@ -106,6 +107,13 @@ function appendTo(messages: Row[], index: number, text: string): void {
   messages[index] = { ...target, content: `${typeof target.content === "string" ? target.content : ""}\n\n${text}` };
 }
 
+/** The chat's own user and assistant turns as plain text, without the host's workspace context and notes. */
+function chatHistory(messages: readonly Row[], noTools: boolean, jsonProtocol: boolean): Row[] {
+  const raw = messages.filter(message => !hostContext(message)).map(withoutGuidance)
+    .filter(message => message.role !== "user" || typeof message.content !== "string" || message.content.trim());
+  return normalizeRoleplayHistory(raw, { noTools, jsonProtocol });
+}
+
 export interface RoleplayContext { playthrough: Playthrough; character: Character; preset: Preset; persona: Persona | null; books: WorldBook[] }
 
 /**
@@ -142,8 +150,9 @@ export function roleplayPresentation(options: { stateDir: string }, session: Row
   const seed = `${sessionId}:0`;
   const text = greetings.length && preset.greetingInHistory ? fillMacros(fillMacros(greetings[index]!, values, seed), values, seed).trim() : "";
   const picture = (kind: "characters" | "personas", id: string, has: boolean): string | null => has ? `/api/tavern/avatars/${kind}/${encodeURIComponent(id)}` : null;
+  // `stage`: this package's interface draws the chat itself (its `ChatStage`), apart from the workbench.
   return {
-    plugin: "tavern", panel: "tavern", chat: true,
+    plugin: "tavern", panel: "tavern", chat: true, stage: true,
     assistant: { name: character.name, avatarUrl: picture("characters", character.id, !!character.avatar) },
     user: persona ? { name: persona.name, avatarUrl: picture("personas", persona.id, !!persona.avatar) } : null,
     opening: text ? { text, index, total: greetings.length } : null,
@@ -165,14 +174,17 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
   while (lead < messages.length && messages[lead]!.role === "system" && messages[lead]!._input_kind !== "tool_catalog") lead += 1;
   const leading = messages.slice(0, lead);
   const jsonProtocol = view.lightweight && leading.some(message => message._response_format === "json_object");
-  const rawHistory = messages.slice(lead).filter(message => !hostContext(message)).map(withoutGuidance)
-    .filter(message => message.role !== "user" || typeof message.content !== "string" || message.content.trim());
-  const history = normalizeRoleplayHistory(rawHistory, { noTools: preset.noTools, jsonProtocol });
+  const history = chatHistory(messages.slice(lead), preset.noTools, jsonProtocol);
   const turn = history.filter(message => message.role === "user").length;
+  // Story memory (Tavern's own, per chat); a fork keeps what its source remembered up to the fork point.
+  const remembered = memoryFor(store, sessionId, session.fork_parent);
+  if (!remembered.stored && remembered.memory.entries.length) { try { saveMemory(store, remembered.memory); } catch { /* sent all the same */ } }
+  const greetings = greetingsOf(character);
+  const chinese = storyIsChinese(character, greetings[Math.max(0, Math.min(greetings.length - 1, Math.trunc(playthrough.greeting) || 0))] ?? "");
   const assembled: Assembled = assembleRoleplay({
     character, persona, userName: "User", preset, books, greeting: playthrough.greeting,
     history: history.filter(message => message.role === "user" || message.role === "assistant").map(message => ({ role: String(message.role), content: plain(message) })),
-    seed: `${sessionId}:${turn}`,
+    seed: `${sessionId}:${turn}`, memory: memorySection(remembered.memory, turn, chinese),
   });
 
   const system: Row = { role: "system", content: jsonProtocol ? `${assembled.system}\n\n${JSON_REPLY}` : assembled.system };
@@ -226,4 +238,27 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
     hostInstructions: [],
     injected: [],
   };
+}
+
+/**
+ * After a reply of a Tavern chat the host asks for this: the next background update of the chat's story memory,
+ * or null when none is due. The host sends `prompt` to the chat's own model and hands the answer to `apply`.
+ */
+export function roleplayMemoryJob(options: { stateDir: string; now?: () => string }, session: Row): MemoryJob | null {
+  const refs = session.plugin_refs, ref = isObject(refs) && typeof refs.tavern === "string" ? refs.tavern : null;
+  const sessionId = typeof session.id === "string" ? session.id : "";
+  if (!ref || !sessionId || !Array.isArray(session.messages)) return null;
+  const store = new TavernStore(options.stateDir);
+  const context = roleplayContext(store, ref, sessionId, isObject(session.fork_parent));
+  if (!context) return null;
+  const { playthrough, character, persona } = context;
+  const greetings = greetingsOf(character), opening = greetings[Math.max(0, Math.min(greetings.length - 1, Math.trunc(playthrough.greeting) || 0))] ?? "";
+  const user = persona?.name || "User";
+  const values = { char: character.name, user, persona: persona?.description ?? "", description: character.description, personality: character.personality, scenario: character.scenario };
+  const history = chatHistory(session.messages.filter(isObject), true, false)
+    .filter(message => message.role === "user" || message.role === "assistant").map(message => ({ role: String(message.role), content: plain(message) }));
+  return memoryJob(store, {
+    sessionId, forkParent: session.fork_parent, character: character.name, user, chinese: storyIsChinese(character, opening),
+    opening: fillMacros(opening, values, `${sessionId}:0`), messages: history, ...(options.now ? { now: options.now } : {}),
+  });
 }

@@ -5,9 +5,11 @@
  * request of that session is rebuilt by the server from the preset, the character, the persona and the books.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { BookOpen, FileJson, TriangleAlert, Upload, UserRound, X } from 'lucide-react';
+import { BookOpen, FileJson, LogOut, Play, TriangleAlert, Upload, UserRound, X } from 'lucide-react';
+import { useLocale } from '@xueness/host';
 import { avatarFromPng, cardJsonFromPng, failed, importBook, importCharacter, importPreset, loadLibrary, loadMagpieStatus, loadProviderOptions, type Library, type MagpieStatus, type ProviderOption } from './api';
-import { useTr } from './i18n';
+import { age, useTr } from './i18n';
+import { Avatar } from './shared';
 import { CharactersView, type StartProps } from './CharactersView';
 import { WorldbooksView } from './WorldbooksView';
 import { PresetsView } from './PresetsView';
@@ -36,6 +38,7 @@ async function readCard(file: File): Promise<{ card: string; avatar?: string }> 
 
 export function TavernPanel(props: StartProps) {
   const { t, tf } = useTr();
+  const locale = useLocale();
   const [library, setLibrary] = useState<Library | null>(null);
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [magpieStatus, setMagpieStatus] = useState<MagpieStatus | null>(null);
@@ -98,10 +101,13 @@ export function TavernPanel(props: StartProps) {
 
   // Without a way to start a chat of its own this is the Settings entry, which has its own title.
   const embedded = !props.onStartSession;
-  return <section className={embedded ? 'xn-tavern xn-tavern--embedded' : 'xn-tavern'} data-testid="tavern-panel" aria-busy={busy}>
+  // The stories played most recently, to step straight back into one.
+  const recent = props.onOpenSession && library ? library.playthroughs.filter(item => item.sessionId).slice(0, 6) : [];
+  return <section className={embedded ? 'xn-tavern xn-tavern--embedded' : 'xn-tavern xn-tavern--space'} data-testid="tavern-panel" aria-busy={busy}>
     {picker(cardInput, 'characters', '.json,.png,application/json,image/png')}
     {picker(bookInput, 'worldbooks', '.json,application/json')}
     {picker(presetInput, 'presets', '.json,application/json')}
+    {props.onExit && <button type="button" className="xn-tavern-button xn-tavern-button--quiet xn-tavern-exit" onClick={props.onExit}><LogOut size={14} aria-hidden="true" />{t('离开酒馆')}</button>}
     <header className="xn-tavern-head">
       {!embedded && <div className="xn-tavern-head__text">
         <h2>{t('酒馆')}</h2>
@@ -113,6 +119,18 @@ export function TavernPanel(props: StartProps) {
         <button type="button" className="xn-tavern-button" disabled={busy} onClick={() => presetInput.current?.click()}><FileJson size={14} aria-hidden="true" />{t('导入 SillyTavern 预设')}</button>
       </div>
     </header>
+
+    {recent.length > 0 && <section className="xn-tavern-recent" aria-label={t('继续故事')}>
+      <h3>{t('继续故事')}</h3>
+      <ul>{recent.map(item => {
+        const character = library?.characters.find(row => row.id === item.characterId);
+        return <li key={item.id}><button type="button" className="xn-tavern-recent__item" onClick={() => props.onOpenSession!(item.sessionId!, item.modelId ?? null)}>
+          <Avatar src={character?.avatar} name={character?.name ?? item.title} size={40} />
+          <span><strong>{item.title}</strong><small>{[character?.name, age(item.lastUsedAt, locale)].filter(Boolean).join(' · ')}</small></span>
+          <Play size={14} aria-hidden="true" />
+        </button></li>;
+      })}</ul>
+    </section>}
 
     <nav className="xn-tavern-tabs" role="tablist" aria-label={t('酒馆')}>
       {TABS.map(item => <button key={item.id} type="button" role="tab" id={`xn-tavern-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="xn-tavern-tabpanel"

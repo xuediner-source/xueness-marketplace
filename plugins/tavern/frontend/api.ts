@@ -236,8 +236,28 @@ export const preview = (input: { characterId: string; greeting: number; presetId
   post<Preview | Failure>(`${API}/preview`, input);
 export const remove = (kind: 'characters' | 'worldbooks' | 'presets' | 'personas' | 'playthroughs', id: string) =>
   del<Changed | Failure>(`${API}/${kind}/${encodeURIComponent(id)}`);
+/**
+ * Archive a playthrough's chat (the workbench's 已归档 list can restore it). Tavern chats are not listed in the
+ * workbench, so deleting a playthrough takes its chat along; a chat that is already gone is fine.
+ */
+export async function archiveChat(sessionId: string): Promise<void> {
+  try { await del(`/api/sessions/${encodeURIComponent(sessionId)}`); }
+  catch (cause) { if (!/not found/i.test(cause instanceof Error ? cause.message : String(cause))) throw cause; }
+}
 export const brief = (input: { characterId: string; greeting: number; worldbooks: string[]; userName: string }) =>
   post<{ ok: true; character: string; text: string } | Failure>(`${API}/brief`, input);
+
+/** One chat's story memory (Tavern's own, apart from the workbench's 记忆之海). */
+export type MemoryKind = 'event' | 'relation' | 'promise' | 'item' | 'fact';
+export type MemoryMode = 'auto' | 'manual' | 'off';
+export type MemoryEntry = { id: string; kind: MemoryKind; text: string; turn: number; source: 'auto' | 'user' };
+export type StoryMemory = {
+  id: string; mode: MemoryMode; interval: number; entries: MemoryEntry[]; coveredTurns: number;
+  updatedAt: string | null; lastError: 'model_request_failed' | 'unusable_reply' | string | null;
+};
+export const loadMemory = (sessionId: string) => get<{ ok: true; memory: StoryMemory } | Failure>(`${API}/memory/${encodeURIComponent(sessionId)}`);
+export const saveMemory = (sessionId: string, change: { mode?: MemoryMode; interval?: number; entries?: (Omit<MemoryEntry, 'id'> & { id?: string })[]; rebuild?: boolean }) =>
+  post<{ ok: true; memory: StoryMemory } | Failure>(`${API}/memory/${encodeURIComponent(sessionId)}`, change);
 
 export { cardJsonFromPng } from './cardPng';
 

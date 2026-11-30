@@ -25,11 +25,14 @@
  *   DELETE /api/tavern/playthroughs/:id         forgets the playthrough; the chat session stays
  *   POST   /api/tavern/preview                  { characterId, greeting?, presetId?, personaId?, worldbooks?, sample? }
  *   POST   /api/tavern/brief                    Tavern 1's opening message, kept for older pages
+ *   GET    /api/tavern/memory/:sessionId        { memory } the story memory of one roleplay chat (empty until it has one)
+ *   POST   /api/tavern/memory/:sessionId        { mode?, interval?, entries?, rebuild? }   the user's changes
  *
  * Refused requests answer 200 with `ok: false` and a stable code. No model request is made here.
  */
 import { avatarData, CardError, editedCharacter, editedWorldBook, MAX_CARD_BYTES, parseCharacter, parseWorldBook, type Character, type WorldBook } from "./cards.ts";
 import { assembleRoleplay, greetingsOf } from "./assemble.ts";
+import { editMemory, memoryFor, publicMemory, saveMemory } from "./memory.ts";
 import { defaultPreset, importSillyTavernPreset, newId, normalizePersona, normalizePreset, normalizeSettings, type Persona, type Playthrough, type Preset } from "./presets.ts";
 import { roleplayBrief } from "./prompt.ts";
 import { MAX_ITEMS, TavernStore, type TavernKind } from "./store.ts";
@@ -103,6 +106,14 @@ export function createTavernHttp(options: TavernHttpOptions) {
         if (method === "GET" && parts.length === 4 && (kind === "characters" || kind === "worldbooks")) {
           const item = store.get<Character | WorldBook>(kind, id);
           return item ? [200, { ok: true, item }] : refuse("not_found", "that item is not in the library");
+        }
+        if (kind === "memory" && parts.length === 4 && (method === "GET" || method === "POST")) {
+          if (!/^[0-9a-f]{32}$/.test(id ?? "")) return refuse("not_found", "that chat has no story memory");
+          const current = memoryFor(store, id!).memory;
+          if (method === "GET") return [200, { ok: true, memory: publicMemory(current) }];
+          const next = editMemory(current, body);
+          saveMemory(store, next);
+          return [200, { ok: true, memory: publicMemory(next) }];
         }
         if (method === "DELETE" && parts.length === 4 && ["characters", "worldbooks", "presets", "personas", "playthroughs"].includes(kind!)) {
           if (kind === "presets" && id === "default") return refuse("builtin", "the built-in preset cannot be removed");
