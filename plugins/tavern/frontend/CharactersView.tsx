@@ -342,7 +342,8 @@ function PreviewCard({ preview: shown, sample, setSample, busy, onRefresh, onClo
   const reason = { constant: t('常驻条目'), key: t('关键词命中'), recursion: t('递归命中') };
   const parts = [...shown.sections.map(section => ({ id: section.id, title: section.title || t('主提示'), text: section.text })),
     ...(shown.authorNote ? [{ id: 'note', title: `${t('作者注释')} · ${t('深度')} ${shown.authorNote.depth}`, text: shown.authorNote.text }] : []),
-    ...(shown.postHistory ? [{ id: 'post', title: t('后置指令'), text: shown.postHistory }] : [])];
+    ...(shown.postHistory ? [{ id: 'post', title: t('后置指令'), text: shown.postHistory }] : []),
+    ...(shown.reminder ? [{ id: 'reminder', title: t('每轮回复要求'), text: shown.reminder }] : [])];
   const total = Math.max(1, parts.reduce((sum, part) => sum + part.text.length, 0));
   return <section className="xn-tavern-card xn-tavern-preview" aria-label={t('预览提示词')}>
     <header><h4>{t('预览提示词')}</h4><span className="xn-tavern-muted">{tf('系统提示 {0} 字 · 约 {1} tokens', [shown.systemChars.toLocaleString(), estimateTokens(shown.system).toLocaleString()])}</span>

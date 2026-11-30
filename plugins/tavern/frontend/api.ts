@@ -63,7 +63,7 @@ export type Library = {
 export type Failure = { ok: false; error: { code: string; message: string } };
 export type Changed = { ok: true; itemId?: string; ignored?: string[]; playthrough?: Playthrough; item?: unknown } & Library;
 export type Preview = {
-  ok: true; system: string; sections: { id: SectionId | 'rules'; title: string; text: string }[]; greeting: string; postHistory: string; systemChars: number;
+  ok: true; system: string; sections: { id: SectionId | 'rules'; title: string; text: string }[]; greeting: string; postHistory: string; reminder?: string; systemChars: number;
   authorNote: { text: string; depth: number } | null; droppedEntries: number;
   activated: { name: string; source: string; reason: 'constant' | 'key' | 'recursion'; key: string; position: 'before' | 'after'; content?: string }[];
 };

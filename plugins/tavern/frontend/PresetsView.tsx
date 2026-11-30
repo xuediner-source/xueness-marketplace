@@ -218,7 +218,7 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
 
       <section className="xn-tavern-card">
         <h4>{t('回复格式')}</h4>
-        <p className="xn-tavern-muted">{t('这些规则放在角色设定之后，不替换角色卡内容；角色卡自带状态栏时按卡片的栏目和顺序输出。')}</p>
+        <p className="xn-tavern-muted">{t('这些规则放在角色设定之后，并在每轮最新消息后附一句简短提醒；不替换角色卡内容，角色卡自带状态栏时按卡片的栏目和顺序输出。')}</p>
         <Toggle checked={draft.sceneState} disabled={readOnly} onChange={value => set('sceneState', value)}>{t('每轮附场景状态栏（对话中折叠显示）')}</Toggle>
         <Toggle checked={draft.suggestions} disabled={readOnly} onChange={value => set('suggestions', value)}>{t('每轮附三条可选回复（点击填入输入框）')}</Toggle>
         <Toggle checked={draft.continuity} disabled={readOnly} onChange={value => set('continuity', value)}>{t('保持连续性：时间不倒退，以你的最新消息为准')}</Toggle>

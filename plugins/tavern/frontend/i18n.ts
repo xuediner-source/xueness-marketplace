@@ -23,7 +23,7 @@ const EN: Record<string, string> = {
   '角色卡自带系统提示时替换主提示': "Use the card's system prompt instead of the main prompt when it has one",
   '角色卡自带后置指令时替换后置指令': "Use the card's post-history instructions instead when it has them",
   '把开场白作为角色的第一条消息': "Send the greeting as the character's first message", '角色扮演时不提供工作区工具': 'No workspace tools in roleplay chats',
-  '回复格式': 'Reply format', '这些规则放在角色设定之后，不替换角色卡内容；角色卡自带状态栏时按卡片的栏目和顺序输出。': "These rules follow the character and never replace the card; a card's own status panel is kept with its sections and order.",
+  '回复格式': 'Reply format', '每轮回复要求': 'Per-reply reminder', '这些规则放在角色设定之后，并在每轮最新消息后附一句简短提醒；不替换角色卡内容，角色卡自带状态栏时按卡片的栏目和顺序输出。': "These rules follow the character, with a short reminder after each latest message; they never replace the card, and a card's own status panel is kept with its sections and order.",
   '每轮附场景状态栏（对话中折叠显示）': 'Scene-state panel every reply (shown collapsed in the chat)', '每轮附三条可选回复（点击填入输入框）': 'Three reply options every reply (click to put one in the composer)',
   '保持连续性：时间不倒退，以你的最新消息为准': 'Continuity: time never goes back, and your latest message leads',
   '内置预设不能直接修改，复制后编辑。': 'The built-in preset is read-only; duplicate it to edit.', '采样参数（温度等）由模型连接决定；导入时会忽略。': 'Sampling (temperature and so on) comes from the model connection; imported values are ignored.',

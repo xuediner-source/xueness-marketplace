@@ -191,6 +191,7 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
     appendTo(body, target, `[Author's note: ${assembled.authorNote.text}]`);
   }
   if (assembled.postHistory && users.length) appendTo(body, users.at(-1)!, assembled.postHistory);
+  if (assembled.reminder && users.length) appendTo(body, users.at(-1)!, assembled.reminder);
   // A built view already carried the repair note (stripped above with the rest); the lightweight view adds it itself.
   const repair = typeof request.repair === "string" ? request.repair.trim() : "";
   if (repair && users.length && !view.lightweight) appendTo(body, users.at(-1)!, GUIDANCE + repair);
