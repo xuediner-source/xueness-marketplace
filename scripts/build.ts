@@ -11,6 +11,10 @@
  *               makes a core build trust these exact packages.
  * --prune       delete package files in packages/ that the new pins do not name.
  *               Leave them by default: a released core pins its own versions.
+ * --sign        write plugin-index.json: every package in packages/ (each released version, with the oldest host
+ *               it runs on: plugins/<id>/release.json `minHost`, else 0.0.0), signed with the Ed25519 release key
+ *               (env XUENESS_MARKET_SIGNING_KEY, else ~/.xueness-release/marketplace-ed25519.pem). Hosts 0.2.4+
+ *               trust what it lists, so plugins update without a new application. The key never enters a repo.
  *
  * --bin-dir     where the upstream programs named in a plugin's backend/upstream.json
  *               are read from (default: ../vendor-src/<name>-release-v<version>).
@@ -26,14 +30,14 @@
  * The pin is the SHA-256 and size of the uncompressed JSON, not of the gzip
  * stream, which differs between zlib builds for identical input.
  */
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 const REPO = resolve(import.meta.dirname, "..");
 const URL_BASE = "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/";
@@ -161,6 +165,7 @@ if (flag("--prune")) {
   // Pruning only ever looks at package files; upstream programs are never stored in packages/ on their own.
   for (const name of readdirSync(packages)) if (name.endsWith(".json.gz") && !keep.has(name)) { rmSync(join(packages, name)); process.stdout.write(`pruned ${name}\n`); }
 }
+if (flag("--sign")) await writeSignedIndex(pins as Record<string, IndexEntry>);
 if (flag("--write-core")) {
   writeFileSync(join(core, "ts/packages/kernel/src/optional-packages.json"), encoded);
   // Keep an existing generated backend consistent with the source pins.
@@ -168,4 +173,57 @@ if (flag("--write-core")) {
     if (existsSync(join(core, path))) writeFileSync(join(core, path), encoded);
   }
   process.stdout.write(`Pins written to ${join(core, "ts/packages/kernel/src/optional-packages.json")}\n`);
+}
+
+type IndexEntry = { key?: string; id: string; packageId: string; version: string; minHost?: string; sha256: string; bytes: number; url: string; files: { path: string; bytes: number; sha256: string; executable: boolean }[] };
+
+/**
+ * plugin-index.json: every package in packages/, signed. Entries already in the previous index are kept as they
+ * were (a released package never changes, and old hosts' installs are verified against them); a package not listed
+ * yet is read once. The result is checked with the core's own verifier before it is written.
+ */
+async function writeSignedIndex(current: Record<string, IndexEntry>): Promise<void> {
+  const keyPath = process.env.XUENESS_MARKET_SIGNING_KEY || join(homedir(), ".xueness-release", "marketplace-ed25519.pem");
+  if (!existsSync(keyPath)) throw new Error(`Signing key not found: ${keyPath} (set XUENESS_MARKET_SIGNING_KEY)`);
+  const privateKey = createPrivateKey(readFileSync(keyPath));
+  const keyId = sha(createPublicKey(privateKey).export({ type: "spki", format: "der" })).slice(0, 16);
+  const indexPath = join(REPO, "plugin-index.json");
+  let previous: { sequence: number; artifacts: IndexEntry[] } | null = null;
+  if (existsSync(indexPath)) previous = JSON.parse(JSON.parse(readFileSync(indexPath, "utf8")).payload);
+  const known = new Map((previous?.artifacts ?? []).map((entry) => [entry.url, entry]));
+  const fresh = new Map(Object.entries(current).map(([key, pin]) => [pin.url, { ...pin, key }]));
+  const minHost = (id: string): string => {
+    const path = join(REPO, "plugins", id, "release.json");
+    const value = existsSync(path) ? String(readJson(path).minHost ?? "") : "";
+    return /^\d+\.\d+\.\d+$/.test(value) ? value : "0.0.0";
+  };
+  const artifacts: IndexEntry[] = [];
+  for (const name of readdirSync(packages).filter((item) => item.endsWith(".json.gz")).sort()) {
+    const url = URL_BASE + name, kept = known.get(url);
+    if (kept) { artifacts.push(kept); continue; }
+    const pin = fresh.get(url);
+    if (pin) { artifacts.push({ ...pin, minHost: minHost(pin.id) }); continue; }
+    // A released package this index has not listed yet: read it once.
+    const plain = gunzipSync(readFileSync(join(packages, name)));
+    const value = JSON.parse(plain.toString("utf8")) as { id: string; version: string; files: { path: string; content: string }[] };
+    const platform = /-((?:win32|linux|darwin)-(?:x64|arm64))-[0-9a-f]{16}\.json\.gz$/.exec(name)?.[1] ?? null;
+    const packageId = String(readJson(join(REPO, "plugins", value.id, "backend/manifest.json")).installPackage);
+    artifacts.push({ key: platform ? `${value.id}@${platform}` : value.id, id: value.id, packageId, version: value.version, minHost: "0.0.0", sha256: sha(plain), bytes: plain.length, url,
+      files: value.files.map((file) => {
+        const bytes = Buffer.from(file.content, "base64");
+        // Only an upstream program is executable, and only off Windows.
+        const executable = platform !== null && !platform.startsWith("win32-") && file.path.startsWith("backend/assets/") && file.path !== "backend/assets/upstream.json";
+        return { path: file.path, bytes: bytes.length, sha256: sha(bytes), executable };
+      }) });
+    process.stdout.write(`indexed ${name}\n`);
+  }
+  artifacts.sort((a, b) => String(a.key).localeCompare(String(b.key), "en") || a.version.localeCompare(b.version, "en", { numeric: true }));
+  const payload = JSON.stringify({ schema: 1, sequence: (previous?.sequence ?? 0) + 1, issuedAt: new Date().toISOString(), artifacts });
+  const envelope = JSON.stringify({ schema: 1, keyId, payload, signature: sign(null, Buffer.from(payload, "utf8"), privateKey).toString("base64") }) + "\n";
+  // The core must accept exactly this file: its verifier, its keys, its plugin allowlist.
+  const { parseOptionalIndex } = await import(pathToFileURL(join(core, "ts/packages/kernel/src/optional-index.ts")).href) as { parseOptionalIndex(text: string, ids: readonly string[]): { sequence: number; artifacts: unknown[] } | null };
+  const checked = parseOptionalIndex(envelope, ids);
+  if (!checked) throw new Error(`The core at ${core} does not accept the signed index (key ${keyId} not trusted there, or an entry is malformed)`);
+  writeFileSync(indexPath, envelope);
+  process.stdout.write(`plugin-index.json: sequence ${checked.sequence}, ${checked.artifacts.length} packages, key ${keyId}\n`);
 }
