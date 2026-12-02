@@ -8,9 +8,11 @@ export type CharacterRow = {
   favorite?: boolean; updatedAt?: string; lastPlayedAt?: string | null;
 };
 export type SelectiveLogic = 'and_any' | 'not_all' | 'not_any' | 'and_all';
+export type BookPosition = 'before' | 'after' | 'at_depth';
+export type BookRole = 'system' | 'user' | 'assistant';
 export type BookEntry = {
   keys: string[]; secondary: string[]; content: string; constant: boolean; enabled: boolean; order: number; comment: string;
-  selectiveLogic?: SelectiveLogic; position?: 'before' | 'after'; probability?: number;
+  selectiveLogic?: SelectiveLogic; position?: BookPosition; depth?: number; role?: BookRole; scanDepth?: number; ignoreBudget?: boolean; probability?: number;
   caseSensitive?: boolean | null; matchWholeWords?: boolean | null; preventRecursion?: boolean;
 };
 export type Character = {
@@ -32,7 +34,7 @@ export type Preset = {
   id: string; name: string; builtin?: boolean; mainPrompt: string; sections: { id: SectionId; enabled: boolean }[];
   preferCardSystemPrompt: boolean; postHistory: string; preferCardPostHistory: boolean; authorNote: { text: string; depth: number };
   worldInfo: WorldInfoSettings; sampling?: PresetSampling; greetingInHistory: boolean; noTools: boolean;
-  sceneState: boolean; suggestions: boolean; continuity: boolean; updatedAt: string;
+  sceneState: boolean; suggestions: boolean; continuity: boolean; structuredThinking?: boolean; epistemicFog?: boolean; updatedAt: string;
 };
 export type Persona = { id: string; name: string; description: string; updatedAt: string; avatar?: string; characterIds?: string[] };
 export type Settings = { activePresetId: string; activePersonaId: string | null; globalWorldbooks: string[]; defaultModelId?: string };
@@ -65,7 +67,7 @@ export type Changed = { ok: true; itemId?: string; ignored?: string[]; playthrou
 export type Preview = {
   ok: true; system: string; sections: { id: SectionId | 'rules'; title: string; text: string }[]; greeting: string; postHistory: string; reminder?: string; systemChars: number;
   authorNote: { text: string; depth: number } | null; droppedEntries: number;
-  activated: { name: string; source: string; reason: 'constant' | 'key' | 'recursion'; key: string; position: 'before' | 'after'; content?: string }[];
+  activated: { name: string; source: string; reason: 'constant' | 'key' | 'recursion'; key: string; position: BookPosition; content?: string }[];
 };
 /** The character fields the panel writes. */
 export type CharacterDraft = Omit<Character, 'id' | 'spec' | 'importedAt' | 'updatedAt' | 'avatar'> & { avatar?: string | null };
@@ -148,7 +150,9 @@ export function cardJson(character: Character): string {
     creator: character.creator, character_version: '', extensions: {},
     ...(character.book.length ? { character_book: { name: character.name, entries: character.book.map((entry, index) => ({
       id: index, keys: entry.keys, secondary_keys: entry.secondary, content: entry.content, enabled: entry.enabled, constant: entry.constant,
-      insertion_order: entry.order, comment: entry.comment, selective: entry.secondary.length > 0, position: entry.position === 'after' ? 'after_char' : 'before_char',
+      insertion_order: entry.order, comment: entry.comment, selective: entry.secondary.length > 0,
+      position: entry.position === 'at_depth' ? 'at_depth' : entry.position === 'after' ? 'after_char' : 'before_char',
+      ...(entry.position === 'at_depth' ? { depth: entry.depth ?? 4, role: entry.role ?? 'system' } : {}),
       extensions: entryExtensions(entry),
     })) } } : {}),
   };
@@ -156,7 +160,11 @@ export function cardJson(character: Character): string {
 }
 function entryExtensions(entry: BookEntry): Record<string, unknown> {
   return {
-    selectiveLogic: LOGIC_INDEX[entry.selectiveLogic ?? 'and_any'], position: entry.position === 'after' ? 1 : 0,
+    selectiveLogic: LOGIC_INDEX[entry.selectiveLogic ?? 'and_any'],
+    position: entry.position === 'at_depth' ? 4 : entry.position === 'after' ? 1 : 0,
+    ...(entry.position === 'at_depth' ? { depth: entry.depth ?? 4, role: entry.role === 'user' ? 1 : entry.role === 'assistant' ? 2 : 0 } : {}),
+    ...(entry.scanDepth != null ? { scanDepth: entry.scanDepth } : {}),
+    ...(entry.ignoreBudget === true ? { ignoreBudget: true } : {}),
     probability: entry.probability ?? 100, useProbability: entry.probability !== undefined,
     ...(entry.caseSensitive != null ? { case_sensitive: entry.caseSensitive } : {}), ...(entry.matchWholeWords != null ? { match_whole_words: entry.matchWholeWords } : {}),
     prevent_recursion: entry.preventRecursion === true,
@@ -170,7 +178,11 @@ export function bookJson(book: { name: string; description: string; entries: Boo
     entries[uid] = {
       uid, key: entry.keys, keysecondary: entry.secondary, comment: entry.comment, content: entry.content, constant: entry.constant,
       selective: entry.secondary.length > 0, selectiveLogic: LOGIC_INDEX[entry.selectiveLogic ?? 'and_any'], order: entry.order,
-      position: entry.position === 'after' ? 1 : 0, disable: !entry.enabled, probability: entry.probability ?? 100, useProbability: entry.probability !== undefined,
+      position: entry.position === 'at_depth' ? 4 : entry.position === 'after' ? 1 : 0,
+      ...(entry.position === 'at_depth' ? { depth: entry.depth ?? 4, role: entry.role === 'user' ? 1 : entry.role === 'assistant' ? 2 : 0 } : {}),
+      ...(entry.scanDepth != null ? { scanDepth: entry.scanDepth } : {}),
+      ...(entry.ignoreBudget === true ? { ignoreBudget: true } : {}),
+      disable: !entry.enabled, probability: entry.probability ?? 100, useProbability: entry.probability !== undefined,
       caseSensitive: entry.caseSensitive ?? null, matchWholeWords: entry.matchWholeWords ?? null, preventRecursion: entry.preventRecursion === true,
     };
   });

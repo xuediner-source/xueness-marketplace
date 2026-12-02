@@ -1,10 +1,8 @@
 /**
- * Prompt presets, user personas, Tavern settings and playthroughs: the data a roleplay chat is built from.
+ * Prompt presets, user personas, Tavern settings and playthroughs (Tavern v2.5).
  *
- * A preset decides how each request of a roleplay chat is assembled: the main prompt, which character
- * sections are sent and in what order, the author's note and its depth, the instructions placed after the
- * chat history, and how world information is scanned. It is SillyTavern's prompt manager, minus sampling:
- * Xueness keeps temperature and the like on the model connection, so imported sampling values are ignored.
+ * Updates DEFAULT_WORLD_INFO (`budgetChars: 16000`, `scanDepth: 3`) and adds `structuredThinking`
+ * and `epistemicFog` switches matching long-session best practices.
  */
 import { randomBytes } from "node:crypto";
 
@@ -31,59 +29,48 @@ export interface PresetSampling {
 }
 export interface PromptSection { id: SectionId; enabled: boolean }
 export interface WorldInfoSettings {
-  /** How many of the latest messages are searched for keys. */
   scanDepth: number;
-  /** Most characters of world information in one request; lower-order entries are dropped first. */
   budgetChars: number;
-  /** Search the text of activated entries for further keys. */
   recursive: boolean;
   maxRecursion: number;
   caseSensitive: boolean;
   matchWholeWords: boolean;
-  /** Use the book embedded in the character card. */
   includeCharacterBook: boolean;
 }
 export interface Preset {
   id: string; name: string; builtin?: boolean;
   mainPrompt: string;
   sections: PromptSection[];
-  /** The card's own system prompt replaces the main prompt when it has one. */
   preferCardSystemPrompt: boolean;
   postHistory: string;
-  /** The card's post-history instructions replace the preset's when it has them. */
   preferCardPostHistory: boolean;
   authorNote: { text: string; depth: number };
   worldInfo: WorldInfoSettings;
-  /** Optional roleplay generation & thinking effort overrides passed to OpenAI/Magpie providers. */
   sampling?: PresetSampling;
-  /** Send the chosen greeting as the character's first message of the chat. */
   greetingInHistory: boolean;
-  /** Roleplay chats run without workspace tools. */
   noTools: boolean;
-  /** Tavern 2.3: every reply ends with a scene-state panel (the card's own template when it has one); the chat shows it collapsed. */
   sceneState: boolean;
-  /** Tavern 2.3: every reply ends with three short reply options for {{user}}; the chat offers them as drafts. */
   suggestions: boolean;
-  /** Tavern 2.3: keep names, time, places and facts consistent, and let {{user}}'s latest message lead. */
   continuity: boolean;
+  /** Tavern 2.5: concise bounded 5-step reasoning discipline to avoid thinking loops/timeouts. */
+  structuredThinking?: boolean;
+  /** Tavern 2.5: prevent distant NPCs from magically gaining cross-theater omniscient knowledge. */
+  epistemicFog?: boolean;
   updatedAt: string;
 }
 export interface Persona {
   id: string; name: string; description: string; updatedAt: string;
-  /** Tavern 2.1: a small picture (data URL, at most 64 KB) and the characters this persona is the default for. */
   avatar?: string; characterIds?: string[];
 }
 export interface TavernSettings {
   activePresetId: string;
   activePersonaId: string | null;
   globalWorldbooks: string[];
-  /** Optional default provider/Magpie profile ID used when starting a playthrough from Tavern. */
   defaultModelId?: string;
 }
 export interface Playthrough {
   id: string; title: string; characterId: string; greeting: number; presetId: string; personaId: string | null;
   worldbooks: string[]; sessionId: string | null; createdAt: string; lastUsedAt: string;
-  /** Optional bound provider/Magpie profile ID (`magpie.*` model or `magpie.group-*` routing group). */
   modelId?: string;
 }
 
@@ -91,15 +78,18 @@ export const SECTION_TITLES: Readonly<Record<SectionId, string>> = {
   main: "Main prompt", persona: "Persona", description: "Character description", personality: "Personality", scenario: "Scenario",
   worldBefore: "World information (before)", examples: "Example dialogue", worldAfter: "World information (after)",
 };
-export const DEFAULT_MAIN_PROMPT = "Write {{char}}'s next reply in a fictional roleplay between {{char}} and {{user}}. Stay in character. Write only {{char}}'s words, actions and narration; never write {{user}}'s lines or decide what {{user}} does. Be vivid and specific, keep replies a natural length, and move the story forward.";
-export const DEFAULT_WORLD_INFO: WorldInfoSettings = { scanDepth: 4, budgetChars: 8000, recursive: true, maxRecursion: 2, caseSensitive: false, matchWholeWords: false, includeCharacterBook: true };
+export const DEFAULT_MAIN_PROMPT = "Write {{char}}'s next reply in a fictional roleplay between {{char}} and {{user}}. Stay in character. Render the immediate world reaction to {{user}}'s explicitly stated actions, while never inventing unprompted new decisions, lines or thoughts for {{user}}. Be vivid and specific, keep replies a natural length, and move the story forward.";
+export const DEFAULT_WORLD_INFO: WorldInfoSettings = { scanDepth: 3, budgetChars: 16000, recursive: true, maxRecursion: 2, caseSensitive: false, matchWholeWords: false, includeCharacterBook: true };
 
 export function defaultPreset(now = new Date(0).toISOString()): Preset {
   return {
     id: "default", name: "默认", builtin: true, mainPrompt: DEFAULT_MAIN_PROMPT,
     sections: SECTION_IDS.map(id => ({ id, enabled: true })), preferCardSystemPrompt: true,
     postHistory: "", preferCardPostHistory: true, authorNote: { text: "", depth: 4 },
-    worldInfo: { ...DEFAULT_WORLD_INFO }, greetingInHistory: true, noTools: true, sceneState: true, suggestions: true, continuity: true, updatedAt: now,
+    worldInfo: { ...DEFAULT_WORLD_INFO }, greetingInHistory: true, noTools: true,
+    sceneState: true, suggestions: true, continuity: true,
+    structuredThinking: true, epistemicFog: true,
+    updatedAt: now,
   };
 }
 
@@ -121,7 +111,6 @@ export function normalizeSampling(value: unknown): PresetSampling | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** A preset from untrusted input: every field bounded, every section present exactly once. */
 export function normalizePreset(value: unknown, now: string, id?: string): Preset {
   const raw = isObject(value) ? value : {};
   const base = defaultPreset(now);
@@ -141,31 +130,31 @@ export function normalizePreset(value: unknown, now: string, id?: string): Prese
     preferCardPostHistory: bool(raw.preferCardPostHistory, true),
     authorNote: { text: text(note.text, 4000), depth: int(note.depth, 0, 20, 4) },
     worldInfo: {
-      scanDepth: int(world.scanDepth, 1, 50, DEFAULT_WORLD_INFO.scanDepth), budgetChars: int(world.budgetChars, 500, 40_000, DEFAULT_WORLD_INFO.budgetChars),
-      recursive: bool(world.recursive, DEFAULT_WORLD_INFO.recursive), maxRecursion: int(world.maxRecursion, 1, 5, DEFAULT_WORLD_INFO.maxRecursion),
-      caseSensitive: bool(world.caseSensitive, false), matchWholeWords: bool(world.matchWholeWords, false), includeCharacterBook: bool(world.includeCharacterBook, true),
+      scanDepth: int(world.scanDepth, 1, 50, DEFAULT_WORLD_INFO.scanDepth),
+      budgetChars: int(world.budgetChars, 500, 40_000, DEFAULT_WORLD_INFO.budgetChars),
+      recursive: bool(world.recursive, DEFAULT_WORLD_INFO.recursive),
+      maxRecursion: int(world.maxRecursion, 1, 5, DEFAULT_WORLD_INFO.maxRecursion),
+      caseSensitive: bool(world.caseSensitive, false),
+      matchWholeWords: bool(world.matchWholeWords, false),
+      includeCharacterBook: bool(world.includeCharacterBook, true),
     },
     ...(sampling ? { sampling } : {}),
     greetingInHistory: bool(raw.greetingInHistory, true), noTools: bool(raw.noTools, true),
-    sceneState: bool(raw.sceneState, true), suggestions: bool(raw.suggestions, true), continuity: bool(raw.continuity, true), updatedAt: now,
+    sceneState: bool(raw.sceneState, true), suggestions: bool(raw.suggestions, true), continuity: bool(raw.continuity, true),
+    structuredThinking: bool(raw.structuredThinking, true), epistemicFog: bool(raw.epistemicFog, true),
+    updatedAt: now,
   };
 }
 
-/** SillyTavern prompt identifiers that map onto a section here. */
 const IDENTIFIERS: Readonly<Record<string, SectionId>> = {
   main: "main", personaDescription: "persona", charDescription: "description", charPersonality: "personality", scenario: "scenario",
   worldInfoBefore: "worldBefore", dialogueExamples: "examples", worldInfoAfter: "worldAfter",
 };
 
-/**
- * A SillyTavern chat-completion preset (`prompts` + `prompt_order`) as a preset here. Known prompts become
- * sections in the same order and on/off state; custom prompts before the chat history join the main prompt,
- * those after it (and `jailbreak`) join the post-history instructions. Sampling values are reported, not used.
- */
 export function importSillyTavernPreset(source: unknown, name: unknown, now: string): { preset: Preset; ignored: string[] } {
   let document: unknown;
   if (typeof source !== "string" || source.length > 1024 * 1024) throw new Error("the preset must be JSON text of at most 1 MB");
-  try { document = JSON.parse(source.replace(/^﻿/, "")); } catch { throw new Error("the preset is not valid JSON"); }
+  try { document = JSON.parse(source.replace(/^\uFEFF/, "")); } catch { throw new Error("the preset is not valid JSON"); }
   if (!isObject(document) || !Array.isArray(document.prompts)) throw new Error("this is not a SillyTavern chat-completion preset (no prompts)");
   const prompts = new Map<string, Row>();
   for (const item of document.prompts) if (isObject(item) && typeof item.identifier === "string") prompts.set(item.identifier, item);
@@ -187,7 +176,6 @@ export function importSillyTavernPreset(source: unknown, name: unknown, now: str
     if (!enabled || !content) continue;
     if (identifier === "jailbreak" || afterHistory) after.push(content); else before.push(content);
   }
-  // A section SillyTavern's order leaves out is not sent there either.
   if (Array.isArray(chosen?.order)) for (const id of SECTION_IDS) if (!sections.some(section => section.id === id)) sections.push({ id, enabled: false });
   const sampling = normalizeSampling({
     temperature: document.temperature,
@@ -202,8 +190,13 @@ export function importSillyTavernPreset(source: unknown, name: unknown, now: str
     ...("openai_max_tokens" in document && sampling?.maxOutputTokens === undefined ? ["openai_max_tokens"] : []),
   ];
   const preset = normalizePreset({
-    name: line(name, 60) || "导入的预设", mainPrompt: [main, ...before].filter(Boolean).join("\n\n") || DEFAULT_MAIN_PROMPT, sections,
-    postHistory: after.join("\n\n"), preferCardSystemPrompt: true, preferCardPostHistory: true, sampling,
+    name: line(name, 60) || line(document.name, 60) || "导入的预设",
+    mainPrompt: [main, ...before].filter(Boolean).join("\n\n") || DEFAULT_MAIN_PROMPT,
+    sections,
+    postHistory: after.join("\n\n"),
+    preferCardSystemPrompt: true,
+    preferCardPostHistory: true,
+    sampling,
   }, now);
   return { preset, ignored };
 }

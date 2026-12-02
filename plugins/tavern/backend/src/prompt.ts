@@ -1,21 +1,11 @@
-/**
- * The opening brief of a roleplay: the character, the scenario, the world information that applies at the
- * start, example dialogue and the greeting to open with. It is ordinary text that the person sends as the
- * first message of a new chat, so the session, its permissions and its model are the workbench's own.
- *
- * World information is chosen once, here: entries marked constant, plus entries whose keys occur in the
- * scenario or the chosen greeting. Entries are not re-evaluated on later turns.
- */
 import type { BookEntry, Character, WorldBook } from "./cards.ts";
 
-const MAX_WORLD_CHARS = 12_000, MAX_BRIEF_CHARS = 60_000;
+const MAX_WORLD_CHARS = 16_000, MAX_BRIEF_CHARS = 60_000;
 
-/** `{{char}}` and `{{user}}` (and the older `<BOT>` / `<USER>`) as SillyTavern cards write them. */
 export function applyMacros(text: string, character: string, user: string): string {
   return text.replace(/\{\{char\}\}|<BOT>/gi, character).replace(/\{\{user\}\}|<USER>/gi, user);
 }
 
-/** Entries that apply to `context`: constant ones, and those with a primary key (and, when given, a secondary key) in it. */
 export function selectEntries(entries: readonly BookEntry[], context: string): BookEntry[] {
   const haystack = context.toLowerCase();
   const hit = (keys: readonly string[]): boolean => keys.some(key => key && haystack.includes(key.toLowerCase()));
@@ -24,8 +14,9 @@ export function selectEntries(entries: readonly BookEntry[], context: string): B
   const kept: BookEntry[] = [];
   let used = 0;
   for (const entry of chosen) {
-    if (used + entry.content.length > MAX_WORLD_CHARS) continue;
-    kept.push(entry); used += entry.content.length;
+    if (!entry.ignoreBudget && used + entry.content.length > MAX_WORLD_CHARS) continue;
+    kept.push(entry);
+    if (!entry.ignoreBudget) used += entry.content.length;
   }
   return kept;
 }
@@ -43,7 +34,7 @@ export function roleplayBrief(input: BriefInput): Brief {
   const section = (title: string, body: string): string => body ? `## ${title}\n${body}` : "";
   const parts = [
     `# Roleplay: ${character.name}`,
-    `You are playing ${character.name} in an interactive story with ${user}. Stay in character for the whole conversation. Write only ${character.name}'s words, actions and narration; never write ${user}'s lines or decide what ${user} does. This is a conversation, not a workspace task: do not call tools, read files or run commands unless ${user} explicitly asks for that.`,
+    `You are playing ${character.name} in an interactive story with ${user}. Stay in character for the whole conversation. Render outcomes for ${user}'s explicitly stated actions without inventing unprompted decisions or lines for ${user}.`,
     section("Instructions from the card", fill(character.systemPrompt)),
     section(`Who ${character.name} is`, fill(character.description)),
     section("Personality", fill(character.personality)),

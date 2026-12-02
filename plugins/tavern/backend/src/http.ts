@@ -1,40 +1,9 @@
-/**
- * `/api/tavern`: the library, presets, personas, settings, playthroughs and the prompt preview.
- *
- *   GET    /api/tavern                          everything the panel lists (summaries)
- *   GET    /api/tavern/characters/:id           one character in full
- *   GET    /api/tavern/avatars/:kind/:id        { avatar } of a character or persona (the conversation view reads it)
- *   POST   /api/tavern/characters               { card, fileName?, avatar? }   card is JSON text (the page reads PNG cards)
- *                                               { character }                  a new character written in the panel
- *   POST   /api/tavern/characters/:id           { character }                  change the fields it names (favorite, avatar: null, …)
- *   DELETE /api/tavern/characters/:id
- *   GET    /api/tavern/worldbooks/:id           one book with its entries
- *   POST   /api/tavern/worldbooks               { book, fileName? }            import
- *                                               { create: { name, description? } }   a new, empty book
- *   POST   /api/tavern/worldbooks/:id           { book: { name?, description?, entries? } }   edit; or the older
- *                                               { entries: [{ index, enabled?, constant? }] } switches
- *   DELETE /api/tavern/worldbooks/:id
- *   POST   /api/tavern/presets                  { preset }            create or update
- *   POST   /api/tavern/presets/import           { json, name? }       a SillyTavern chat-completion preset
- *   DELETE /api/tavern/presets/:id
- *   POST   /api/tavern/personas                 { persona }           create or update
- *   DELETE /api/tavern/personas/:id
- *   POST   /api/tavern/settings                 { activePresetId?, activePersonaId?, globalWorldbooks? }
- *   POST   /api/tavern/playthroughs             { characterId, greeting?, presetId?, personaId?, worldbooks?, title? }
- *   POST   /api/tavern/playthroughs/:id         { title?, presetId?, personaId?, worldbooks?, greeting? }   takes effect on the next request
- *   DELETE /api/tavern/playthroughs/:id         forgets the playthrough; the chat session stays
- *   POST   /api/tavern/preview                  { characterId, greeting?, presetId?, personaId?, worldbooks?, sample? }
- *   POST   /api/tavern/brief                    Tavern 1's opening message, kept for older pages
- *   GET    /api/tavern/memory/:sessionId        { memory } the story memory of one roleplay chat (empty until it has one)
- *   POST   /api/tavern/memory/:sessionId        { mode?, interval?, entries?, rebuild? }   the user's changes
- *
- * Refused requests answer 200 with `ok: false` and a stable code. No model request is made here.
- */
 import { avatarData, CardError, editedCharacter, editedWorldBook, MAX_CARD_BYTES, parseCharacter, parseWorldBook, type Character, type WorldBook } from "./cards.ts";
 import { assembleRoleplay, greetingsOf } from "./assemble.ts";
 import { editMemory, memoryFor, publicMemory, saveMemory } from "./memory.ts";
 import { defaultPreset, importSillyTavernPreset, newId, normalizePersona, normalizePreset, normalizeSettings, type Persona, type Playthrough, type Preset } from "./presets.ts";
 import { roleplayBrief } from "./prompt.ts";
+import { inferUserNameFromHistory } from "./roleplay.ts";
 import { MAX_ITEMS, TavernStore, type TavernKind } from "./store.ts";
 
 export const TAVERN_ROUTES = ["GET /api/tavern", "GET /api/tavern/:kind/:id", "POST /api/tavern/:kind", "POST /api/tavern/:kind/:id", "DELETE /api/tavern/:kind/:id"] as const;
@@ -55,7 +24,6 @@ const characterSummary = (item: Character, playthroughs: readonly Playthrough[])
     greetings: greetingsOf(item).map(text => clip(text.trim(), 240)), bookEntries: item.book.length,
     hasExamples: item.exampleMessages.trim() !== "", hasSystemPrompt: item.systemPrompt.trim() !== "",
     playthroughs: own.length, favorite: item.favorite === true, updatedAt: item.updatedAt ?? item.importedAt,
-    // Playthroughs come newest first.
     lastPlayedAt: own[0]?.lastUsedAt ?? null,
   };
 };
@@ -130,7 +98,6 @@ export function createTavernHttp(options: TavernHttpOptions) {
             : isObject(body.create) && body.book === undefined ? editedWorldBook(body.create, now())
               : parseWorldBook(body.book, body.fileName, now());
           const replaced = store.get(kind, item.id) !== null;
-          // A full library still takes a re-import of something it already holds.
           if (!replaced && store.full(kind)) return refuse("library_full", `the library holds at most ${MAX_ITEMS} ${kind}`);
           store.put(kind, item);
           return ok({ replaced, itemId: item.id });
@@ -231,7 +198,9 @@ export function createTavernHttp(options: TavernHttpOptions) {
           const context = contextFor(body);
           if (!context) return refuse("not_found", "that character is not in the library");
           const sample = typeof body.sample === "string" ? body.sample.slice(0, 4000) : "";
-          const assembled = assembleRoleplay({ ...context, userName: "User", greeting: Number(body.greeting) || 0, history: sample ? [{ role: "user", content: sample }] : [], seed: "preview" });
+          const history = sample ? [{ role: "user", content: sample }] : [];
+          const userName = context.persona?.name || inferUserNameFromHistory(history, "User");
+          const assembled = assembleRoleplay({ ...context, userName, greeting: Number(body.greeting) || 0, history, seed: "preview" });
           return [200, { ok: true, ...assembled, systemChars: assembled.system.length }];
         }
         if (kind === "brief" && parts.length === 3) {

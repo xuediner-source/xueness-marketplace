@@ -118,6 +118,15 @@ const EN: Record<string, string> = {
   '修改这条记忆': 'Edit this memory', '手写': 'yours', '修改': 'Edit', '类别': 'Kind', '写一条需要一直记住的事': 'Something to always remember', '新的记忆': 'New memory', '添加': 'Add',
   '从头整理': 'Rebuild', '确认从头整理': 'Rebuild from the start',
   '清掉自动整理的条目，下一轮回复后从第一轮重新整理；手写的保留。': 'Clears the automatic entries; after the next reply they are collected again from the first turn. Yours stay.',
+  // Tavern 2.5 / 2.5.2: at_depth worldbook entries, structured thinking & epistemic fog guards, sidebar quick switches
+  '按深度插入': 'At chat depth', '按深度': 'At depth', '插入深度': 'Depth', '插入身份': 'Role',
+  '5步结构化思考约束（防长会话思考死循环与超时）': '5-step structured thinking guard (prevents long-session reasoning loops and timeouts)',
+  '跨战区信息迷雾约束（禁止远端角色未卜先知）': 'Cross-zone epistemic fog guard (prevents off-scene characters from knowing unseen events)',
+  '已打开：对所有角色扮演对话启用（点击关闭）': 'Enabled for all roleplay chats (click to turn off)',
+  '已关闭（点击对所有角色扮演对话启用）': 'Off (click to enable for all roleplay chats)',
+  '内置默认预设兜底启用，打开其他预设时会自动切换': 'Built-in fallback preset (automatically switches off when another preset is turned on)',
+  '当前启用预设（点击关闭并切回默认）': 'Active preset (click to turn off and revert to default)',
+  '点击打开并设为当前预设': 'Click to enable as the active preset',
 };
 const FORMATS: Record<string, string> = {
   '已整理到第 {0} 轮': 'Up to date through turn {0}', '还没有整理：故事满 {0} 轮后，每次回复结束时在后台整理': 'Not updated yet: once the story has {0} turns, it updates in the background after a reply', '第 {0} 轮': 'turn {0}', '你是 {0}': 'You are {0}', '以 {0} 的身份回应…': 'Reply as {0}…',

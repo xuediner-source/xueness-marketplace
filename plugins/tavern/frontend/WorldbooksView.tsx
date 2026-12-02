@@ -39,7 +39,7 @@ export function WorldbooksView({ library, busy, focus, run, setLibrary, explain,
   const choose = (id: string) => { if (id === selectedId) return; if (dirty) setPending(id); else setSelectedId(id); };
   const global = library.settings.globalWorldbooks;
   const setGlobal = (id: string, on: boolean) => run(async () => {
-    const result = await saveSettings({ globalWorldbooks: on ? [...global, id] : global.filter(item => item !== id) });
+    const result = await saveSettings({ globalWorldbooks: on ? (global.includes(id) ? global : [...global, id]) : global.filter(item => item !== id) });
     if (failed(result)) explain(result); else setLibrary(result);
   });
   const save = () => run(async () => {
@@ -70,13 +70,28 @@ export function WorldbooksView({ library, busy, focus, run, setLibrary, explain,
       <div className="xn-tavern-list__actions"><button type="button" className="xn-tavern-button" disabled={busy} onClick={() => setNewName('')}><Plus size={14} aria-hidden="true" />{t('新建世界书')}</button></div>
       {creator}
       {library.worldbooks.length > 6 && <label className="xn-tavern-search"><Search size={14} aria-hidden="true" /><input type="search" value={query} placeholder={t('搜索世界书')} aria-label={t('搜索世界书')} onChange={event => setQuery(event.currentTarget.value)} /></label>}
-      <ul>{books.map(item => <li key={item.id}>
-        <button type="button" className="xn-tavern-row" aria-current={item.id === selectedId || undefined} onClick={() => choose(item.id)}>
-          <span className="xn-tavern-row__icon" aria-hidden="true"><BookOpen size={16} /></span>
-          <span className="xn-tavern-row__text"><strong>{item.name}</strong><small>{tf('{0} 条，常驻 {1} 条', [item.entries, item.constant])}</small></span>
-          {global.includes(item.id) && <span className="xn-tavern-badge">{t('全局')}</span>}
-        </button>
-      </li>)}</ul>
+      <ul>{books.map(item => {
+        const isOn = global.includes(item.id);
+        return <li key={item.id} className="xn-tavern-list-item" data-selected={item.id === selectedId || undefined}>
+          <button type="button" className="xn-tavern-row xn-tavern-row--with-switch" aria-current={item.id === selectedId || undefined} onClick={() => choose(item.id)}>
+            <span className="xn-tavern-row__icon" aria-hidden="true"><BookOpen size={16} /></span>
+            <span className="xn-tavern-row__text"><strong>{item.name}</strong><small>{tf('{0} 条，常驻 {1} 条', [item.entries, item.constant])}</small></span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isOn}
+            aria-label={`${isOn ? t('关闭') : t('打开')} ${item.name}`}
+            title={isOn ? t('已打开：对所有角色扮演对话启用（点击关闭）') : t('已关闭（点击对所有角色扮演对话启用）')}
+            disabled={busy}
+            className={`xn-tavern-row-switch${isOn ? ' xn-tavern-row-switch--on' : ''}`}
+            onClick={() => void setGlobal(item.id, !isOn)}
+          >
+            <span className="xn-tavern-row-switch__track" aria-hidden="true"><span className="xn-tavern-row-switch__thumb" /></span>
+            <span className="xn-tavern-row-switch__label">{isOn ? t('打开') : t('关闭')}</span>
+          </button>
+        </li>;
+      })}</ul>
     </aside>
     {book && draft ? <article className="xn-tavern-detail xn-tavern-form">
       {pending && <div className="xn-tavern-unsaved" role="alert"><span>{t('这本世界书还有没保存的修改。')}</span>

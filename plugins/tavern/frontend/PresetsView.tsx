@@ -71,13 +71,28 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
       <div className="xn-tavern-list__actions">
         <button type="button" className="xn-tavern-button" disabled={busy} onClick={() => void create(library.presets[0]!)}><Plus size={14} aria-hidden="true" />{t('新建')}</button>
       </div>
-      <ul>{library.presets.map(item => <li key={item.id}>
-        <button type="button" className="xn-tavern-row" aria-current={item.id === selectedId || undefined} onClick={() => setSelectedId(item.id)}>
-          <span className="xn-tavern-row__icon" aria-hidden="true"><SlidersHorizontal size={16} /></span>
-          <span className="xn-tavern-row__text"><strong>{item.name}</strong><small>{item.builtin ? t('内置') : new Date(item.updatedAt).toLocaleDateString()}</small></span>
-          {item.id === active && <span className="xn-tavern-badge">{t('当前')}</span>}
-        </button>
-      </li>)}</ul>
+      <ul>{library.presets.map(item => {
+        const isOn = item.id === active;
+        return <li key={item.id} className="xn-tavern-list-item" data-selected={item.id === selectedId || undefined}>
+          <button type="button" className="xn-tavern-row xn-tavern-row--with-switch" aria-current={item.id === selectedId || undefined} onClick={() => setSelectedId(item.id)}>
+            <span className="xn-tavern-row__icon" aria-hidden="true"><SlidersHorizontal size={16} /></span>
+            <span className="xn-tavern-row__text"><strong>{item.name}</strong><small>{item.builtin ? t('内置') : new Date(item.updatedAt).toLocaleDateString()}</small></span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isOn}
+            aria-label={`${isOn ? t('关闭') : t('打开')} ${item.name}`}
+            title={isOn ? (item.builtin ? t('内置默认预设兜底启用，打开其他预设时会自动切换') : t('当前启用预设（点击关闭并切回默认）')) : t('点击打开并设为当前预设')}
+            disabled={busy || (isOn && !!item.builtin)}
+            className={`xn-tavern-row-switch${isOn ? ' xn-tavern-row-switch--on' : ''}`}
+            onClick={() => void activate(isOn ? 'default' : item.id)}
+          >
+            <span className="xn-tavern-row-switch__track" aria-hidden="true"><span className="xn-tavern-row-switch__thumb" /></span>
+            <span className="xn-tavern-row-switch__label">{isOn ? t('打开') : t('关闭')}</span>
+          </button>
+        </li>;
+      })}</ul>
     </aside>
     <article className="xn-tavern-detail xn-tavern-form">
       <header className="xn-tavern-hero xn-tavern-hero--compact">
@@ -222,6 +237,8 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
         <Toggle checked={draft.sceneState} disabled={readOnly} onChange={value => set('sceneState', value)}>{t('每轮附场景状态栏（对话中折叠显示）')}</Toggle>
         <Toggle checked={draft.suggestions} disabled={readOnly} onChange={value => set('suggestions', value)}>{t('每轮附三条可选回复（点击填入输入框）')}</Toggle>
         <Toggle checked={draft.continuity} disabled={readOnly} onChange={value => set('continuity', value)}>{t('保持连续性：时间不倒退，以你的最新消息为准')}</Toggle>
+        <Toggle checked={draft.structuredThinking !== false} disabled={readOnly} onChange={value => set('structuredThinking', value)}>{t('5步结构化思考约束（防长会话思考死循环与超时）')}</Toggle>
+        <Toggle checked={draft.epistemicFog !== false} disabled={readOnly} onChange={value => set('epistemicFog', value)}>{t('跨战区信息迷雾约束（禁止远端角色未卜先知）')}</Toggle>
       </section>
 
       <section className="xn-tavern-card">

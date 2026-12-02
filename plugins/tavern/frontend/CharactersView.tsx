@@ -363,7 +363,7 @@ function PreviewCard({ preview: shown, sample, setSample, busy, onRefresh, onClo
     </li>)}</ul>
     <h5>{tf('激活的世界书条目 · {0}', [shown.activated.length])}</h5>
     {shown.activated.length ? <ul className="xn-tavern-activated">{shown.activated.map((item, index) => <li key={index}>
-      <details><summary><strong>{item.name}</strong><small>{[item.source, reason[item.reason], item.key && `“${item.key}”`, item.position === 'after' ? t('角色后') : t('角色前')].filter(Boolean).join(' · ')}</small></summary>
+      <details><summary><strong>{item.name}</strong><small>{[item.source, reason[item.reason], item.key && `“${item.key}”`, item.position === 'at_depth' ? t('按深度') : item.position === 'after' ? t('角色后') : t('角色前')].filter(Boolean).join(' · ')}</small></summary>
         {item.content && <p className="xn-tavern-prose">{item.content}</p>}</details>
     </li>)}</ul> : <p className="xn-tavern-muted">{t('没有激活的条目')}</p>}
     {shown.droppedEntries > 0 && <p className="xn-tavern-muted">{tf('超出预算未写入 {0} 条', [shown.droppedEntries])}</p>}

@@ -1,26 +1,22 @@
 /**
- * World information activation, as SillyTavern does it, on every request of a roleplay chat.
- *
- * The latest `scanDepth` messages are searched for each entry's keys. A key is literal text, or a
- * `/pattern/flags` regular expression. Matching follows the entry's case and whole-word settings, or the
- * preset's when the entry has none. Secondary keys narrow a match by the entry's logic (AND ANY, AND ALL,
- * NOT ANY, NOT ALL). Constant entries always apply. An entry with a probability below 100 applies on that
- * share of turns, decided deterministically per chat and turn so a regenerated reply sees the same world.
- * With recursion on, activated entries are searched for further keys. Within the character budget, lower
- * `order` entries are dropped first; the result is returned in order, split before/after the character.
+ * World information activation (Tavern v2.5):
+ * - Per-entry `scanDepth` slicing when scanning message arrays (backwards-compatible with string input).
+ * - Two-tier protected budget pool: character-embedded entries (`protectedSource`) and `ignoreBudget` entries
+ *   never get crowded out by external world books, and external world books receive full `budgetChars`.
+ * - First-class `atDepth` (`position === "at_depth"`) bucket + `droppedNames` telemetry.
  */
 import { createHash } from "node:crypto";
 import type { BookEntry } from "./cards.ts";
 import type { WorldInfoSettings } from "./presets.ts";
 
-export interface SourcedEntry { entry: BookEntry; source: string }
-export interface Activated { entry: BookEntry; source: string; reason: "constant" | "key" | "recursion"; key: string }
-export interface Activation { before: Activated[]; after: Activated[]; dropped: number }
+export interface SourcedEntry { entry: BookEntry; source: string; protectedSource?: boolean }
+export interface Activated { entry: BookEntry; source: string; protectedSource?: boolean; reason: "constant" | "key" | "recursion"; key: string }
+export interface Activation { before: Activated[]; after: Activated[]; atDepth: Activated[]; dropped: number; droppedNames: string[] }
 
 const MAX_REGEX_SOURCE = 300;
+const HARD_PROTECTED_CAP = 24_000;
 const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** A matcher for one key, or null for an empty or unusable one. */
 export function keyMatcher(key: string, caseSensitive: boolean, wholeWords: boolean): ((text: string) => boolean) | null {
   const trimmed = key.trim();
   if (!trimmed) return null;
@@ -34,7 +30,6 @@ export function keyMatcher(key: string, caseSensitive: boolean, wholeWords: bool
     const regex = new RegExp(`(?:^|[^\\p{L}\\p{N}_])${escape(trimmed)}(?:$|[^\\p{L}\\p{N}_])`, flags);
     return (text) => regex.test(text);
   }
-  // Scripts written without spaces (Chinese, Japanese) have no word boundaries: whole-word matching is plain matching there.
   if (caseSensitive) return (text) => text.includes(trimmed);
   const lowered = trimmed.toLowerCase();
   return (text) => text.toLowerCase().includes(lowered);
@@ -57,40 +52,99 @@ function secondaryAllows(entry: BookEntry, text: string, caseSensitive: boolean,
   }
 }
 
-/** A stable 0..99 roll for this entry in this chat turn. */
 function roll(seed: string, index: number): number {
   return createHash("sha256").update(`${seed}\u0000${index}`).digest().readUInt32BE(0) % 100;
 }
 
-export function activateWorldInfo(entries: readonly SourcedEntry[], scanText: string, settings: WorldInfoSettings, seed: string): Activation {
+function labelOf(entry: BookEntry): string {
+  return entry.comment || entry.keys[0] || entry.content.slice(0, 40);
+}
+
+export function activateWorldInfo(
+  entries: readonly SourcedEntry[],
+  scanInput: string | readonly string[],
+  settings: WorldInfoSettings,
+  seed: string,
+): Activation {
+  const baseMessages = typeof scanInput === "string" ? [scanInput] : scanInput;
   const active = new Map<number, Activated>();
   const passes = settings.recursive ? 1 + settings.maxRecursion : 1;
-  let text = scanText;
-  entries.forEach(({ entry, source }, index) => {
-    if (entry.enabled && entry.constant && entry.content.trim()) active.set(index, { entry, source, reason: "constant", key: "" });
+  const recursiveChunks: string[] = [];
+
+  entries.forEach(({ entry, source, protectedSource }, index) => {
+    if (entry.enabled && entry.constant && entry.content.trim()) {
+      active.set(index, { entry, source, protectedSource, reason: "constant", key: "" });
+    }
   });
+
+  const textCache = new Map<number, string>();
+  const scanTextFor = (entryScanDepth?: number): string => {
+    const depth = entryScanDepth && entryScanDepth > 0 ? Math.min(entryScanDepth, baseMessages.length) : baseMessages.length;
+    const cached = textCache.get(depth);
+    if (cached !== undefined) return cached;
+    const baseSlice = baseMessages.slice(-depth).join("\n");
+    const full = recursiveChunks.length ? `${baseSlice}\n${recursiveChunks.join("\n")}` : baseSlice;
+    textCache.set(depth, full);
+    return full;
+  };
+
   for (let pass = 0; pass < passes; pass += 1) {
+    textCache.clear();
     const found: number[] = [];
-    entries.forEach(({ entry, source }, index) => {
+    entries.forEach(({ entry, source, protectedSource }, index) => {
       if (active.has(index) || !entry.enabled || !entry.content.trim()) return;
+      const text = scanTextFor(entry.scanDepth);
       const caseSensitive = entry.caseSensitive ?? settings.caseSensitive, whole = entry.matchWholeWords ?? settings.matchWholeWords;
       const key = firstMatch(entry.keys, text, caseSensitive, whole);
       if (key === null || !secondaryAllows(entry, text, caseSensitive, whole)) return;
       if ((entry.probability ?? 100) < 100 && roll(seed, index) >= entry.probability!) return;
-      active.set(index, { entry, source, reason: pass === 0 ? "key" : "recursion", key });
+      active.set(index, { entry, source, protectedSource, reason: pass === 0 ? "key" : "recursion", key });
       found.push(index);
     });
     if (!found.length || pass + 1 >= passes) break;
-    text += "\n" + found.map(index => entries[index]!.entry).filter(entry => !entry.preventRecursion).map(entry => entry.content).join("\n");
+    const added = found.map(index => entries[index]!.entry).filter(entry => !entry.preventRecursion).map(entry => entry.content);
+    if (!added.length) break;
+    recursiveChunks.push(...added);
   }
-  // Within the budget, keep constant entries first, then the highest order; present the result in order.
-  const ranked = [...active.values()].sort((a, b) => Number(b.reason === "constant") - Number(a.reason === "constant") || b.entry.order - a.entry.order);
+
+  const prioritySort = (a: Activated, b: Activated) =>
+    Number(b.reason === "constant") - Number(a.reason === "constant") || b.entry.order - a.entry.order;
+
+  const builtInItems = [...active.values()].filter(item => item.protectedSource === true).sort(prioritySort);
+  const bypassItems = [...active.values()].filter(item => item.protectedSource !== true && item.entry.ignoreBudget === true).sort(prioritySort);
+  const externalItems = [...active.values()].filter(item => item.protectedSource !== true && item.entry.ignoreBudget !== true).sort(prioritySort);
+
   const kept: Activated[] = [];
-  let used = 0;
-  for (const item of ranked) {
-    if (used + item.entry.content.length > settings.budgetChars) continue;
-    kept.push(item); used += item.entry.content.length;
+  const droppedItems: Activated[] = [];
+
+  // Tier 1: character-embedded built-ins get dedicated protected quota so external books cannot evict status panels.
+  let builtInUsed = 0;
+  const builtInCap = Math.max(settings.budgetChars, HARD_PROTECTED_CAP);
+  for (const item of builtInItems) {
+    if (builtInUsed + item.entry.content.length > builtInCap) { droppedItems.push(item); continue; }
+    kept.push(item); builtInUsed += item.entry.content.length;
   }
+
+  // Tier 2: explicit ignoreBudget entries (within hard safety cap).
+  let bypassUsed = 0;
+  for (const item of bypassItems) {
+    if (bypassUsed + item.entry.content.length > HARD_PROTECTED_CAP) { droppedItems.push(item); continue; }
+    kept.push(item); bypassUsed += item.entry.content.length;
+  }
+
+  // Tier 3: standard external world book entries within preset `budgetChars`.
+  let externalUsed = 0;
+  for (const item of externalItems) {
+    if (externalUsed + item.entry.content.length > settings.budgetChars) { droppedItems.push(item); continue; }
+    kept.push(item); externalUsed += item.entry.content.length;
+  }
+
   kept.sort((a, b) => a.entry.order - b.entry.order);
-  return { before: kept.filter(item => (item.entry.position ?? "before") === "before"), after: kept.filter(item => item.entry.position === "after"), dropped: active.size - kept.length };
+  return {
+    before: kept.filter(item => (item.entry.position ?? "before") === "before"),
+    after: kept.filter(item => item.entry.position === "after"),
+    atDepth: kept.filter(item => item.entry.position === "at_depth"),
+    dropped: droppedItems.length,
+    droppedNames: droppedItems.map(item => labelOf(item.entry)),
+  };
 }

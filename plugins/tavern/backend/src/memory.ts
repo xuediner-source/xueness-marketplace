@@ -1,16 +1,9 @@
 /**
- * Story memory: what one roleplay chat must not forget once the scene has moved on — key events, relationships,
- * promises, important items and lasting facts. It is kept per chat (session), in the Tavern's own store, and is
- * separate from Xueness's cross-session memory (记忆之海), which a roleplay request never carries.
- *
- * Modes:
- *   auto     after a reply, once `interval` new turns have gone by, the host asks the chat's own model (in the
- *            background, off the reply's path) for the updated list; entries the user wrote are never rewritten
- *   manual   only what the user writes
- *   off      nothing is kept or sent
- *
- * Every entry remembers the turn it comes from, and the memory keeps a short hash of each turn it has read, so a
- * rewind, an edited message or another version of a reply drops what came from the changed turns.
+ * Story memory (Tavern v2.5):
+ * - Strips `<StatusBlocks>` and `<details><summary>查看状态栏...</summary>...</details>` before summarizing
+ *   so long status panels don't eat story-memory token budgets.
+ * - Requests `reasoningEffort: "none"` and raises `maxOutputTokens` to `6000` so thinking models never truncate JSON.
+ * - Fixes silent turn-skip bug: failed jobs increment `failures` + `lastError` without advancing `turnHashes`.
  */
 import { createHash } from "node:crypto";
 import { newId } from "./presets.ts";
@@ -24,11 +17,15 @@ export type MemoryMode = typeof MEMORY_MODES[number];
 export interface MemoryEntry { id: string; kind: MemoryKind; text: string; turn: number; source: "auto" | "user" }
 export interface StoryMemory {
   id: string; title: string; mode: MemoryMode; interval: number; entries: MemoryEntry[];
-  /** One short hash per turn the automatic list has read, in order; its length is the turns covered. */
   turnHashes: string[]; coveredTurns: number; updatedAt: string | null; lastError: string | null; failures: number;
 }
 export interface StoryTurn { turn: number; user: string; reply: string }
-export interface MemoryJob { prompt: Row[]; maxOutputTokens: number; apply(text: string | null): boolean }
+export interface MemoryJob {
+  prompt: Row[];
+  maxOutputTokens: number;
+  reasoningEffort?: "none" | "low";
+  apply(text: string | null): boolean;
+}
 
 export const DEFAULT_INTERVAL = 4;
 export const MAX_ENTRIES = 80;
@@ -69,7 +66,7 @@ export function normalizeMemory(raw: unknown, sessionId: string): StoryMemory {
     entries: (Array.isArray(raw.entries) ? raw.entries : []).map(entry => normalizeEntry(entry, "user")).filter((entry): entry is MemoryEntry => entry !== null).slice(0, MAX_ENTRIES),
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : null,
     lastError: typeof raw.lastError === "string" ? raw.lastError.slice(0, 300) : null,
-    failures: Math.min(9, whole(raw.failures)),
+    failures: Math.min(99, whole(raw.failures)),
   };
 }
 
@@ -78,7 +75,6 @@ const readMemory = (store: TavernStore, sessionId: string): StoryMemory | null =
   return raw ? normalizeMemory(raw, sessionId) : null;
 };
 
-/** What the chat remembers: its own memory; for a fork without one, its source's up to the fork point. */
 export function memoryFor(store: TavernStore, sessionId: string, forkParent?: unknown): { memory: StoryMemory; stored: boolean } {
   const own = readMemory(store, sessionId);
   if (own) return { memory: own, stored: true };
@@ -97,13 +93,11 @@ export function saveMemory(store: TavernStore, memory: StoryMemory): void {
   store.put("memories", { ...memory, coveredTurns: memory.turnHashes.length });
 }
 
-/** The memory as the page sees it (the turn hashes stay on the server). */
 export const publicMemory = (memory: StoryMemory) => {
   const { turnHashes: _hashes, failures: _failures, ...shown } = memory;
   return { ...shown, coveredTurns: memory.turnHashes.length };
 };
 
-/** A change the user makes in the memory drawer: mode, interval, the whole list, or "rebuild from the start". */
 export function editMemory(current: StoryMemory, body: Row): StoryMemory {
   const next: StoryMemory = { ...current, entries: [...current.entries] };
   if ((MEMORY_MODES as readonly string[]).includes(String(body.mode))) next.mode = body.mode as MemoryMode;
@@ -117,7 +111,6 @@ export function editMemory(current: StoryMemory, body: Row): StoryMemory {
   return next;
 }
 
-/** The chat as numbered turns: each user message with the replies that answered it. */
 export function storyTurns(messages: readonly { role: string; content: string }[]): StoryTurn[] {
   const turns: StoryTurn[] = [];
   for (const message of messages) {
@@ -131,10 +124,6 @@ export function storyTurns(messages: readonly { role: string; content: string }[
 }
 const turnHash = (turn: StoryTurn): string => createHash("sha1").update(`${turn.user}\u0000${turn.reply}`).digest("hex").slice(0, 8);
 
-/**
- * The memory section of the system prompt, oldest first. An automatic entry from the turn being answered or a
- * later one (a rewound chat) is left out; what the user wrote always goes in.
- */
 export function memorySection(memory: StoryMemory, currentTurn: number, chinese: boolean): { title: string; text: string } | null {
   if (memory.mode === "off") return null;
   const kept = memory.entries.filter(entry => entry.source === "user" || entry.turn < currentTurn).sort((a, b) => a.turn - b.turn);
@@ -146,11 +135,17 @@ export function memorySection(memory: StoryMemory, currentTurn: number, chinese:
     : { title: "Story memory", text: `What this story has established so far, oldest first (where the recent chat differs, the recent chat wins):\n${lines.join("\n")}` };
 }
 
-/** A reply without its "可选回复"/"Reply options" part, which is never story. */
-const withoutOptions = (text: string): string => text.replace(/\n#{1,6}\s*(?:可选回复|Reply options)[\s\S]*$/iu, "").trim();
+/** Strip status-bar blocks, reply options, and inventory JSON so story memory summarizes actual prose events. */
+export const cleanStoryReplyForMemory = (text: string): string => text
+  .replace(/<StatusBlocks\b[^>]*>[\s\S]*?<\/StatusBlocks>/giu, "")
+  .replace(/<details>\s*<summary>[^<]*(?:查看状态栏|状态栏|Status panel)[\s\S]*?<\/details>/giu, "")
+  .replace(/<Suggestions\b[^>]*>[\s\S]*?<\/Suggestions>/giu, "")
+  .replace(/```(?:json)?[\s\S]*?"inventory"\s*:[\s\S]*?```/giu, "")
+  .replace(/\n#{1,6}\s*(?:可选回复|Reply options|查看状态栏|状态栏)[\s\S]*$/iu, "")
+  .trim();
+
 const cut = (text: string, max: number): string => text.length > max ? `${text.slice(0, max)}…` : text;
 
-/** The model's answer as entries; null when it is not the JSON asked for. */
 export function parseMemoryReply(text: string, maxTurn: number): Omit<MemoryEntry, "id" | "source">[] | null {
   const body = text.replace(/<(think|thinking)\b[^>]*>[\s\S]*?<\/\1>/giu, "").replace(/```(?:json)?/giu, "").trim();
   let list: unknown[] | null = null;
@@ -177,21 +172,16 @@ export function parseMemoryReply(text: string, maxTurn: number): Omit<MemoryEntr
 
 const INSTRUCTIONS = `You keep the long-term memory of an ongoing roleplay story. You get the memory so far and the newest turns of the story. Reply with the complete, updated memory as JSON and nothing else.
 
-Keep only what later scenes need: key events and decisions; how relationships stand and how they changed; promises, debts, secrets and plans; important items and who holds them; injuries and other lasting changes; facts about people and places the story has established; where and when the story now is. Merge duplicates, rewrite an entry when it changed (an item changed hands, a relationship turned), and drop what no longer matters. Each entry is one short, concrete sentence that names who and what. Record only what happened in the story: no guesses, no commentary, no status-panel boilerplate or routine reports unless something changed for good.
+Keep only what later scenes need: key events and decisions; how relationships stand and how they changed; promises, debts, secrets and plans; important items, armor/clothing condition and who holds them; cumulative injuries and other lasting changes; facts about people and places the story has established; where and when the story now is. Merge duplicates, rewrite an entry when it changed, and drop what no longer matters. Each entry is one short, concrete sentence that names who and what.
 
 Format: {"entries":[{"kind":"event","text":"...","turn":3}]}
-kind is one of event, relation, promise, item, fact. turn is the story turn the entry comes from (for a rewritten entry, the latest turn that changed it). At most 30 entries, oldest first. Write the entries in the story's language.`;
+kind is one of event, relation, promise, item, fact. turn is the story turn the entry comes from. At most 30 entries, oldest first. Write the entries in the story's language.`;
 
 export interface MemoryJobInput {
   sessionId: string; forkParent?: unknown; character: string; user: string; chinese: boolean; opening: string;
   messages: readonly { role: string; content: string }[]; now?: () => string;
 }
 
-/**
- * The next background update of an automatic memory, or null when none is due: `interval` new turns since the
- * last update, or a change in turns already read (then only the list is trimmed, without a model request).
- * `apply` takes the model's answer (null when the request failed) and says whether another batch is due now.
- */
 export function memoryJob(store: TavernStore, input: MemoryJobInput): MemoryJob | null {
   const now = input.now ?? (() => new Date().toISOString());
   const { memory } = memoryFor(store, input.sessionId, input.forkParent);
@@ -203,7 +193,6 @@ export function memoryJob(store: TavernStore, input: MemoryJobInput): MemoryJob 
   while (same < memory.turnHashes.length && same < hashes.length && memory.turnHashes[same] === hashes[same]) same += 1;
   const keep = (entry: MemoryEntry): boolean => entry.source === "user" || entry.turn <= same;
   if (same < memory.turnHashes.length) {
-    // Turns it had read changed: forget what came from them; the next update reads them again.
     saveMemory(store, { ...memory, entries: memory.entries.filter(keep), turnHashes: hashes.slice(0, same), lastError: null, failures: 0 });
   }
   if (hashes.length - same < memory.interval) return null;
@@ -211,9 +200,10 @@ export function memoryJob(store: TavernStore, input: MemoryJobInput): MemoryJob 
   const batch: StoryTurn[] = [];
   let chars = 0;
   for (const turn of completed.slice(same)) {
-    const size = Math.min(turn.user.length, 800) + Math.min(turn.reply.length, 2400);
+    const cleanReply = cleanStoryReplyForMemory(turn.reply);
+    const size = Math.min(turn.user.length, 800) + Math.min(cleanReply.length, 2400);
     if (batch.length && (batch.length >= MAX_TURNS_PER_JOB || chars + size > JOB_CHARS)) break;
-    batch.push(turn); chars += size;
+    batch.push({ turn: turn.turn, user: turn.user, reply: cleanReply }); chars += size;
   }
   const through = same + batch.length;
   const labels = LABELS.en;
@@ -222,24 +212,26 @@ export function memoryJob(store: TavernStore, input: MemoryJobInput): MemoryJob 
   const lines = [`Story: ${input.character} and ${input.user} (the user plays ${input.user}).`];
   if (notes.length) lines.push("", "Notes the user wrote (kept as they are; do not repeat them):", ...notes.map(entry => `- ${entry.text}`));
   lines.push("", `Memory so far (through turn ${same}):`, ...(auto.length ? auto.map(entry => `- [${labels[entry.kind]}, turn ${entry.turn}] ${entry.text}`) : ["(empty)"]));
-  if (same === 0 && input.opening.trim()) lines.push("", "Opening scene (turn 0):", cut(withoutOptions(input.opening), 1500));
+  if (same === 0 && input.opening.trim()) lines.push("", "Opening scene (turn 0):", cut(cleanStoryReplyForMemory(input.opening), 1500));
   lines.push("", `New turns ${same + 1}-${through}:`);
-  for (const turn of batch) lines.push("", `[Turn ${turn.turn}]`, `${input.user}: ${cut(turn.user.trim(), 800)}`, `${input.character}: ${cut(withoutOptions(turn.reply), 2400)}`);
+  for (const turn of batch) lines.push("", `[Turn ${turn.turn}]`, `${input.user}: ${cut(turn.user.trim(), 800)}`, `${input.character}: ${cut(turn.reply, 2400)}`);
   const system = input.chinese ? `${INSTRUCTIONS}\n\n故事是中文的：每一条都用中文写，不超过 60 个字。` : INSTRUCTIONS;
 
   return {
     prompt: [{ role: "system", content: system }, { role: "user", content: lines.join("\n") }],
-    maxOutputTokens: 3000,
+    maxOutputTokens: 6000,
+    reasoningEffort: "none",
     apply(text) {
       const latest = memoryFor(store, input.sessionId, input.forkParent).memory;
-      // The user switched the mode or rebuilt the list meanwhile: this answer is about something else now.
       if (latest.mode !== "auto" || latest.turnHashes.join() !== hashes.slice(0, same).join()) return false;
       const parsed = text === null ? null : parseMemoryReply(text, through);
       if (!parsed) {
-        const failures = latest.failures + 1;
-        // Twice in a row: skip these turns rather than asking about them after every reply.
-        saveMemory(store, { ...latest, failures: failures >= 2 ? 0 : failures, turnHashes: failures >= 2 ? hashes.slice(0, through) : latest.turnHashes,
-          lastError: text === null ? "model_request_failed" : "unusable_reply" });
+        // Never advance `turnHashes` on failure: keep uncovered turns intact so retries never permanently drop story beats.
+        saveMemory(store, {
+          ...latest,
+          failures: Math.min(99, latest.failures + 1),
+          lastError: text === null ? "model_request_failed" : "unusable_reply",
+        });
         return false;
       }
       const userEntries = latest.entries.filter(entry => entry.source === "user");

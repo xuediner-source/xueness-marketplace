@@ -380,4 +380,20 @@
   .xn-tv-memory { position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(340px, 100%); background: var(--bg-panel, var(--bg)); box-shadow: var(--shadow-md); }
 }
 @media (max-width: 560px) { .xn-tv-head .xn-tavern-button--quiet { display: none; } }
+
+/* Left-sidebar item quick on/off switch */
+.xn-tavern-list-item { display: flex; align-items: center; gap: 4px; border-radius: var(--radius-md); transition: background .15s ease; }
+.xn-tavern-list-item:hover { background: var(--bg-hover); }
+.xn-tavern-list-item[data-selected="true"] { background: var(--bg-active); }
+.xn-tavern-row--with-switch { flex: 1; min-width: 0; padding-right: 4px; background: transparent !important; }
+.xn-tavern-row-switch { display: inline-flex; flex: none; align-items: center; gap: 5px; margin-right: 6px; padding: 4px 8px 4px 5px; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--bg-surface, var(--bg-subtle)); color: var(--fg-muted); font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: background .15s ease, border-color .15s ease, color .15s ease, opacity .15s ease; }
+.xn-tavern-row-switch:hover:not(:disabled) { border-color: var(--border-strong); color: var(--fg); }
+.xn-tavern-row-switch--on { border-color: var(--primary); background: var(--primary); color: var(--primary-fg); }
+.xn-tavern-row-switch--on:hover:not(:disabled) { border-color: var(--primary-hover); background: var(--primary-hover); color: var(--primary-fg); }
+.xn-tavern-row-switch:disabled { opacity: .65; cursor: default; }
+.xn-tavern-row-switch__track { position: relative; display: inline-block; flex: none; width: 22px; height: 12px; border-radius: var(--radius-full); background: var(--border-strong); transition: background .15s ease; }
+.xn-tavern-row-switch--on .xn-tavern-row-switch__track { background: color-mix(in srgb, var(--primary-fg) 32%, transparent); }
+.xn-tavern-row-switch__thumb { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--bg-card, #fff); transition: transform .15s ease, background .15s ease; }
+.xn-tavern-row-switch--on .xn-tavern-row-switch__thumb { transform: translateX(10px); background: var(--primary-fg, #fff); }
+.xn-tavern-row-switch__label { letter-spacing: .01em; }
 }

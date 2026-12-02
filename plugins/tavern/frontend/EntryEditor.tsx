@@ -4,7 +4,7 @@
  */
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Copy, Plus, Search, Trash2 } from 'lucide-react';
-import type { BookEntry, SelectiveLogic } from './api';
+import type { BookEntry, BookPosition, BookRole, SelectiveLogic } from './api';
 import { useTr } from './i18n';
 import { Count, TagInput } from './shared';
 
@@ -72,7 +72,7 @@ export function EntryEditor({ entries, onChange, disabled }: { entries: DraftEnt
             </button>
             <span className="xn-tavern-entry__meta" aria-hidden={expanded || undefined}>
               {entry.constant && <span className="xn-tavern-pill xn-tavern-pill--accent">{t('常驻')}</span>}
-              <span className="xn-tavern-pill">{entry.position === 'after' ? t('角色后') : t('角色前')}</span>
+              <span className="xn-tavern-pill">{entry.position === 'at_depth' ? `${t('按深度')}@${entry.depth ?? 4}` : entry.position === 'after' ? t('角色后') : t('角色前')}</span>
               <span className="xn-tavern-pill" title={t('顺序')}>#{entry.order}</span>
               {(entry.probability ?? 100) < 100 && <span className="xn-tavern-pill" title={t('概率')}>{entry.probability}%</span>}
             </span>
@@ -111,9 +111,20 @@ function EntryFields({ entry, onChange, disabled }: { entry: DraftEntry; onChang
       <Count text={entry.content} max={16384} /></label>
     <div className="xn-tavern-grid xn-tavern-grid--tight">
       <label className="xn-tavern-field"><span>{t('位置')}</span>
-        <select value={entry.position ?? 'before'} disabled={disabled} onChange={event => onChange({ position: event.currentTarget.value as 'before' | 'after' })}>
-          <option value="before">{t('角色定义之前')}</option><option value="after">{t('角色定义之后')}</option>
+        <select value={entry.position ?? 'before'} disabled={disabled} onChange={event => {
+          const position = event.currentTarget.value as BookPosition;
+          onChange(position === 'at_depth' ? { position, depth: entry.depth ?? 4, role: entry.role ?? 'system' } : { position });
+        }}>
+          <option value="before">{t('角色定义之前')}</option><option value="after">{t('角色定义之后')}</option><option value="at_depth">{t('按深度插入')}</option>
         </select></label>
+      {entry.position === 'at_depth' && <>
+        <label className="xn-tavern-field"><span>{t('插入深度')}</span>
+          <input type="number" value={entry.depth ?? 4} min={0} max={20} disabled={disabled} onChange={event => { const value = Number(event.currentTarget.value); if (Number.isFinite(value)) onChange({ depth: Math.max(0, Math.min(20, Math.trunc(value))) }); }} /></label>
+        <label className="xn-tavern-field"><span>{t('插入身份')}</span>
+          <select value={entry.role ?? 'system'} disabled={disabled} onChange={event => onChange({ role: event.currentTarget.value as BookRole })}>
+            <option value="system">system</option><option value="user">user</option><option value="assistant">assistant</option>
+          </select></label>
+      </>}
       <label className="xn-tavern-field" title={t('顺序（大的更靠后，超预算时先保留）')}><span>{t('顺序')}<small>{t('大的靠后')}</small></span>
         <input type="number" value={entry.order} min={-100000} max={100000} disabled={disabled} onChange={event => { const value = Number(event.currentTarget.value); if (Number.isFinite(value)) onChange({ order: Math.trunc(value) }); }} /></label>
       <label className="xn-tavern-field"><span>{t('触发概率 %')}</span>
