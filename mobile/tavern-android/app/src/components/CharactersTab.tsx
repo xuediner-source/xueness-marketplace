@@ -6,6 +6,9 @@ import { dbDeleteCharacter, dbPutCharacter, dbPutMemory, dbPutMessages, dbPutPla
 import { emptyMemory } from "../engine/memory.ts";
 import type { Character, Playthrough } from "../engine/types.ts";
 
+/** PNG or JSON character cards larger than this are refused before they are read. */
+const MAX_CARD_FILE_BYTES = 10 * 1024 * 1024;
+
 interface Props {
   state: LibraryState;
   onRefresh: () => Promise<void>;
@@ -29,6 +32,8 @@ export function CharactersTab({ state, onRefresh, onStartChat, notify }: Props) 
     e.target.value = "";
     if (!file) return;
     try {
+      // Read nothing larger than a real card: a huge file would freeze the WebView while it is decoded.
+      if (file.size > MAX_CARD_FILE_BYTES) throw new Error(`文件太大（${(file.size / 1024 / 1024).toFixed(1)} MB），角色卡最大 ${MAX_CARD_FILE_BYTES / 1024 / 1024} MB`);
       const now = new Date().toISOString();
       let char: Character;
       if (/\.png$/i.test(file.name)) {

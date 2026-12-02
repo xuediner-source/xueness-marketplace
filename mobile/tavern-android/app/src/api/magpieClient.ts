@@ -67,12 +67,13 @@ export function parsePairingString(raw: string): { lanUrl: string; tailscaleUrl:
   return { lanUrl: lan, tailscaleUrl: ts, accessKey: key };
 }
 
-export async function probeRelayHealth(baseUrl: string, timeoutMs = 2000): Promise<RelayHealth> {
+/** The relay answers `/health` without a key with the bare minimum; with the key it adds the upstream details. */
+export async function probeRelayHealth(baseUrl: string, timeoutMs = 2000, accessKey = ""): Promise<RelayHealth> {
   const url = `${normalizeBaseUrl(baseUrl)}/health`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { method: "GET", signal: ctrl.signal });
+    const res = await fetch(url, { method: "GET", signal: ctrl.signal, ...(accessKey.trim() ? { headers: authHeaders(accessKey) } : {}) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = (await res.json()) as RelayHealth;
     if (!json || json.service !== "xueness-magpie-relay") {
@@ -89,15 +90,16 @@ export async function resolveEndpoint(
 ): Promise<{ baseUrl: string; via: "lan" | "tailscale"; health: RelayHealth }> {
   const lan = normalizeBaseUrl(config.lanUrl);
   const ts = normalizeBaseUrl(config.tailscaleUrl);
+  const key = config.accessKey || "";
 
   if (config.mode === "lan") {
     if (!lan) throw new Error("请先在「设置」填写电脑局域网地址");
-    const health = await probeRelayHealth(lan, 2200);
+    const health = await probeRelayHealth(lan, 2200, key);
     return { baseUrl: lan, via: "lan", health };
   }
   if (config.mode === "tailscale") {
     if (!ts) throw new Error("请先在「设置」填写电脑 Tailscale 地址");
-    const health = await probeRelayHealth(ts, 3500);
+    const health = await probeRelayHealth(ts, 3500, key);
     return { baseUrl: ts, via: "tailscale", health };
   }
 
@@ -105,7 +107,7 @@ export async function resolveEndpoint(
   let lanErr: unknown = null;
   if (lan) {
     try {
-      const health = await probeRelayHealth(lan, 1500);
+      const health = await probeRelayHealth(lan, 1500, key);
       return { baseUrl: lan, via: "lan", health };
     } catch (e) {
       lanErr = e;
@@ -113,7 +115,7 @@ export async function resolveEndpoint(
   }
   if (ts) {
     try {
-      const health = await probeRelayHealth(ts, 3000);
+      const health = await probeRelayHealth(ts, 3000, key);
       return { baseUrl: ts, via: "tailscale", health };
     } catch (tsErr) {
       throw new Error(
@@ -175,12 +177,42 @@ export async function fetchSeedBundle(config: GatewayConfig): Promise<SeedBundle
   return (await res.json()) as SeedBundlePayload;
 }
 
+/** No response headers within this long, or no data for IDLE after that, ends the request as a timeout. */
+const HEADERS_TIMEOUT_MS = 120_000;
+const IDLE_TIMEOUT_MS = 300_000;
+
 async function runStreamRequest(
   baseUrl: string,
   accessKey: string,
   bodyPayload: Record<string, unknown>,
   callbacks: StreamCallbacks,
   signal?: AbortSignal
+): Promise<{ ok: true; content: string; reasoning: string; usage: StreamUsage | null } | { ok: false; status: number; error: string }> {
+  // The caller's signal is the user's Stop (an AbortError); a stalled relay becomes a timeout error instead.
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const onAbort = () => ctrl.abort();
+  if (signal?.aborted) ctrl.abort(); else signal?.addEventListener("abort", onAbort, { once: true });
+  let timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, HEADERS_TIMEOUT_MS);
+  const bump = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, IDLE_TIMEOUT_MS); };
+  try {
+    return await readStream(baseUrl, accessKey, bodyPayload, callbacks, ctrl.signal, bump);
+  } catch (err) {
+    if (timedOut) throw new Error(`连接超时：${Math.round((err instanceof Error && /headers/i.test(err.message) ? HEADERS_TIMEOUT_MS : IDLE_TIMEOUT_MS) / 1000)} 秒内没有收到电脑中继的数据`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+async function readStream(
+  baseUrl: string,
+  accessKey: string,
+  bodyPayload: Record<string, unknown>,
+  callbacks: StreamCallbacks,
+  signal: AbortSignal,
+  bump: () => void
 ): Promise<{ ok: true; content: string; reasoning: string; usage: StreamUsage | null } | { ok: false; status: number; error: string }> {
   const res = await fetch(`${baseUrl}/v1/chat/completions`, {
     method: "POST",
@@ -191,6 +223,7 @@ async function runStreamRequest(
     body: JSON.stringify(bodyPayload),
     signal,
   });
+  bump();
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
@@ -211,6 +244,7 @@ async function runStreamRequest(
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
+    bump();
     buf += decoder.decode(value, { stream: true });
     let nl = -1;
     while ((nl = buf.indexOf("\n")) >= 0) {

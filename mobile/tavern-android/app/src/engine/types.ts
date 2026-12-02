@@ -163,6 +163,8 @@ export interface ChatMessage {
     reasoning_tokens?: number;
   } | null;
   tavernMeta?: TavernMeta;
+  /** The reply stopped early (the user pressed Stop, or the relay went quiet); this is what had arrived. */
+  interrupted?: boolean;
 }
 
 export interface TavernMeta {
@@ -200,6 +202,8 @@ export interface StoryMemory {
   updatedAt: string | null;
   lastError: string | null;
   failures: number;
+  /** After repeated failures: the completed-turn count at which the next automatic update may run (0: no wait). */
+  retryAt: number;
 }
 
 export interface GatewayModelInfo {

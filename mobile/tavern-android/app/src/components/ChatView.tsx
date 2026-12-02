@@ -57,6 +57,8 @@ export function ChatView({ state, activePlaythroughId, onSelectPlaythrough, onRe
   const [newNoteKind, setNewNoteKind] = useState<MemoryKind>("fact");
 
   const abortRef = useRef<AbortController | null>(null);
+  /** The text streamed so far in the current request, so a stopped or timed-out reply is not lost. */
+  const partialRef = useRef<{ content: string; reasoning: string }>({ content: "", reasoning: "" });
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const activePt = useMemo(
@@ -242,6 +244,7 @@ export function ChatView({ state, activePlaythroughId, onSelectPlaythrough, onRe
     const controller = new AbortController();
     abortRef.current = controller;
     const started = Date.now();
+    partialRef.current = { content: "", reasoning: "" };
     setStreamingMsg({ content: "", reasoning: "", status: "准备发送请求..." });
 
     try {
@@ -254,8 +257,10 @@ export function ChatView({ state, activePlaythroughId, onSelectPlaythrough, onRe
         },
         {
           onStatus: (s) => setStreamingMsg((prev) => (prev ? { ...prev, status: s } : { content: "", reasoning: "", status: s })),
-          onTokenDelta: (content, reasoning) =>
-            setStreamingMsg((prev) => ({ content, reasoning, status: prev?.status || "" })),
+          onTokenDelta: (content, reasoning) => {
+            partialRef.current = { content, reasoning };
+            setStreamingMsg((prev) => ({ content, reasoning, status: prev?.status || "" }));
+          },
         },
         controller.signal
       );
@@ -279,10 +284,31 @@ export function ChatView({ state, activePlaythroughId, onSelectPlaythrough, onRe
       void runMemoryUpdate(updatedPt, char, completedMessages, activeMemory, false);
     } catch (err) {
       setStreamingMsg(null);
+      // Keep what had already arrived (Stop or a timeout), marked as interrupted, instead of dropping it.
+      const partial = partialRef.current;
+      let saved = false;
+      if (partial.content.trim()) {
+        const interruptedMsg: ChatMessage = {
+          id: newId("msg"),
+          role: "assistant",
+          content: partial.content,
+          reasoning: partial.reasoning,
+          createdAt: new Date().toISOString(),
+          elapsedMs: Date.now() - started,
+          tavernMeta: payload.tavernMeta,
+          interrupted: true,
+        };
+        try {
+          await dbPutMessages(pt.id, [...nextMessages, interruptedMsg]);
+          await onRefresh();
+          saved = true;
+        } catch { /* the notice below still tells the user what happened */ }
+      }
       if (err instanceof Error && err.name === "AbortError") {
-        notify("已停止本次生成");
+        notify(saved ? "已停止，已保存收到的部分" : "已停止本次生成");
       } else {
-        notify(err instanceof Error ? err.message : String(err));
+        const message = err instanceof Error ? err.message : String(err);
+        notify(saved ? `${message}（已保存收到的部分）` : message);
       }
     } finally {
       abortRef.current = null;
@@ -517,6 +543,7 @@ export function ChatView({ state, activePlaythroughId, onSelectPlaythrough, onRe
             <div className="msg__meta">
               <span>{msg.role === "user" ? previewMeta?.inferredUserName || "你" : activeChar.name}</span>
               <span className="msg__actions">
+                {msg.interrupted && <small className="meta-pill meta-pill--warn" title="这条回复没有生成完">已中断</small>}
                 {msg.tavernMeta && (
                   <small className="meta-pill">
                     {msg.tavernMeta.activatedCount}条 / 丢{msg.tavernMeta.droppedEntries}

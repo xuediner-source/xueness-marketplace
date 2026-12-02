@@ -28,6 +28,7 @@ Xueness does not ship these plugins. When a user chooses one in the marketplace,
 | `plugin-index.json` | 签名的插件索引：`packages/` 里每个已发布版本及其最低宿主版本。Xueness 0.2.4 起据此更新插件，不必等应用更新 |
 | `plugins/<id>/release.json` | 可选：`minHost`，这个插件当前版本需要的最低 Xueness 版本 |
 | `scripts/build.ts` | 构建界面、打包、写出固定摘要和签名索引 |
+| `mobile/tavern-android` | 酒馆安卓独立端（Capacitor）和电脑端 Magpie 手机中继；单独构建，不进插件包和签名索引，见其 README |
 
 插件界面构建成一个脚本 `optional-<id>.js`（和 `optional-<id>.css`）。它不自带 React：React、JSX 运行时和 `@xueness/host` 都由工作台在加载插件前提供。
 

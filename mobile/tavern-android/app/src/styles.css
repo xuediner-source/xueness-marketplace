@@ -461,6 +461,12 @@ textarea {
   color: var(--fg-muted);
 }
 
+.meta-pill--warn {
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  background: transparent;
+}
+
 .user-bubble-text {
   white-space: pre-wrap;
   word-break: break-word;

@@ -122,9 +122,9 @@ export function SettingsTab({ state, onRefresh, notify }: Props) {
     if (!file) return;
     try {
       const bundle = JSON.parse(await file.text()) as LocalBackupBundle;
-      await importLocalBackup(bundle);
+      const { restored, skipped } = await importLocalBackup(bundle);
       await onRefresh();
-      notify("备份恢复成功");
+      notify(skipped ? `备份已恢复 ${restored} 项，跳过 ${skipped} 项格式不对的记录` : `备份恢复成功（${restored} 项）`);
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err));
     }
@@ -205,7 +205,7 @@ export function SettingsTab({ state, onRefresh, notify }: Props) {
           <input
             type="text"
             value={gw.accessKey}
-            placeholder="xn-xxxxxxxx-xxxxxxxx"
+            placeholder="xn-xxxxxxxx-xxxxxxxx-xxxxxxxx-xxxxxxxx"
             onChange={(e) => setGw({ ...gw, accessKey: e.target.value })}
             onBlur={() => void persistGateway(gw)}
           />

@@ -1,6 +1,6 @@
 # Xueness 酒馆安卓独立版（直连电脑 Magpie 网关）
 
-本目录为 **Xueness Tavern Android 独立端 + PC Magpie 中继服务** 源码（位于主仓库 `mobile/tavern-android/`）：
+本目录为 **Xueness Tavern Android 独立端 + PC Magpie 中继服务** 源码（位于 `xueness-marketplace` 仓库的 `mobile/tavern-android/`；它是可选组件，不打包进 Xueness 桌面端）：
 
 - **手机本地独立数据（IndexedDB）**：角色卡（`.png` / `.json`）、世界书（含 `at_depth`、`scanDepth`、`ignoreBudget`）、预设（含 Xueness 完整预设与 SillyTavern 预设）、对话记录与自动故事记忆全部独立保存在安卓手机本地，与桌面端存档互不干扰。
 - **推理模型直连电脑 Magpie 网关**：通过桌面轻量中继 `pc-relay/magpie-relay.mjs`，把手机端请求经访问密钥校验后流式（zero-buffer SSE）转发到本机运行的 Magpie（自动读取 `~/.config/magpie/gateway.json` 与 Xueness 数据目录下的 `state/magpie/runtime.json`，并回退探测 `127.0.0.1:3425` / `43425`）。
@@ -11,11 +11,11 @@
 ## 目录结构
 
 - `pc-relay/` — Node.js（原生 `node:http` + `node:crypto`，零第三方依赖）Magpie 局域网 / Tailscale 中继服务：
-  - `magpie-relay.mjs` — 中继核心（`/health`、仅限回环 `/pair`、`Bearer` / `X-Relay-Key` 鉴权、`/api/seed-bundle`、`/v1/*` 流式代理）
+  - `magpie-relay.mjs` — 中继核心（`/health`、仅限本机 `/pair`、`Bearer` / `X-Relay-Key` 鉴权、`/api/seed-bundle`、`/v1/models` 与 `/v1/chat/completions` 流式代理）
   - `Start-Magpie-Mobile-Relay.ps1` / `Start-Magpie-Mobile-Relay.bat` — Windows 一键启动脚本与防火墙提示
-  - `relay-config.example.json` — 配置示例（首次启动自动生成未跟踪的 `relay-config.json` 与随机 `xn-xxxxxxxx-xxxxxxxx` 密钥）
+  - `relay-config.example.json` — 配置示例（首次启动自动生成未跟踪的 `relay-config.json` 与随机 128 位 `xn-xxxxxxxx-xxxxxxxx-xxxxxxxx-xxxxxxxx` 密钥）
 - `app/` — React 18 + TypeScript + Vite 5 + Capacitor 6 安卓客户端：
-  - `src/engine/` — 从 Xueness 酒馆 2.5.1 完整移植的纯前端引擎（`cards.ts`、`worldinfo.ts`、`presets.ts`、`assemble.ts`、`memory.ts`、`storage.ts`、`hash.ts`、`types.ts`）
+  - `src/engine/` — 移植自 Xueness 酒馆插件的纯前端引擎，回复规则与故事记忆逻辑与桌面端酒馆 2.5.3 同步（`cards.ts`、`worldinfo.ts`、`presets.ts`、`assemble.ts`、`memory.ts`、`storage.ts`、`hash.ts`、`types.ts`）
   - `src/api/magpieClient.ts` — 配对串解析、LAN / Tailscale 自动故障切换与 SSE 流式解析
   - `src/components/` — `ChatView`、`StatusBlockRenderer`、`CharactersTab`、`WorldbooksTab`、`PresetsTab`、`SettingsTab`
   - `android/` — Capacitor Android Gradle 工程（`com.xueness.tavern`，`minSdk 24` / `targetSdk 34`）
@@ -29,11 +29,26 @@
 3. 运行启动脚本（首次运行若 `relay-config.json` 不存在会自动生成随机 `accessKey`）：
    - Windows：运行 `pc-relay/Start-Magpie-Mobile-Relay.bat`（或 PowerShell 执行 `pc-relay/Start-Magpie-Mobile-Relay.ps1`）
    - 跨平台：`node pc-relay/magpie-relay.mjs`
-4. **Windows 防火墙放行（仅首次需要，以管理员身份执行）：**
+4. **Windows 防火墙放行（仅首次需要，以管理员身份执行）：** 只放行「专用」网络，不要放行「公用」网络（咖啡店、机场等公共 Wi-Fi）。
    ```powershell
-   New-NetFirewallRule -DisplayName 'Xueness Magpie Mobile Relay' -Direction Inbound -Protocol TCP -LocalPort 18425 -Action Allow -Profile Private,Public
+   New-NetFirewallRule -DisplayName 'Xueness Magpie Mobile Relay' -Direction Inbound -Protocol TCP -LocalPort 18425 -Action Allow -Profile Private
+   ```
+   如果以前按旧说明建过同名规则且包含 Public，启动脚本会提示；可先删除旧规则再执行上面的命令：
+   ```powershell
+   Remove-NetFirewallRule -DisplayName 'Xueness Magpie Mobile Relay'
    ```
 5. 启动后控制台会打印一键配对串 `xueness-relay://v1?lan=...&key=...`；电脑本机浏览器访问 `http://127.0.0.1:18425/pair` 可一键复制。
+
+### 安全说明
+
+- **配对串就是密码。** 谁拿到配对串（或其中的 `key`），谁就能用你电脑上的 Magpie 模型额度，并读取中继共享的角色卡、世界书与预设。不要截图外发，也不要贴到群里。
+- **密钥泄露或换手机后请更换密钥：** 运行 `node pc-relay/magpie-relay.mjs --rotate-key`，会生成新的 128 位密钥并写回 `relay-config.json`，旧密钥立即失效，手机需要重新配对。旧版生成的短密钥（少于 16 个字符）或照抄示例配置里的占位符，会在启动时自动换成新密钥。
+- **只接受内网来源：** 中继只处理来自本机、局域网私有地址（`10/8`、`172.16/12`、`192.168/16`）和 Tailscale（`100.64/10`、`fd7a:` 等 IPv6 内网地址）的连接，其他来源直接拒绝。
+- **外网远程访问请用 Tailscale，** 不要在路由器上做端口映射把 `18425` 暴露到公网：手机与电脑之间是明文 HTTP，只有 Tailscale（WireGuard）这一段是加密的。
+- **密钥错误次数限制：** 同一来源 10 分钟内密钥错误 10 次，会被暂停 10 分钟（返回 429）。
+- **`/health` 不带密钥只回服务名、版本和 Magpie 是否在线，** 不含任何地址；带正确密钥才返回 Magpie 的地址、版本与来源。`/pair` 只在电脑本机浏览器用 `127.0.0.1` / `localhost` 访问时才显示配对串。
+- **只转发两个接口：** `GET /v1/models` 与 `POST /v1/chat/completions`；请求体上限 8 MB，只转发 `Content-Type` / `Accept` 请求头，上游固定为本机 `127.0.0.1`。
+- **手机端数据不进云备份：** 安卓应用关闭了系统自动备份与设备迁移复制；需要备份时请用「设置」里的导出本地备份，并自行妥善保管导出文件。
 
 ---
 

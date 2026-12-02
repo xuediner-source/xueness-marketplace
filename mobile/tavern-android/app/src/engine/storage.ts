@@ -1,4 +1,4 @@
-import { parseCharacter, parseWorldBook } from "./cards.ts";
+import { editedCharacter, editedWorldBook, parseCharacter, parseWorldBook } from "./cards.ts";
 import { normalizeMemory } from "./memory.ts";
 import { defaultPreset, normalizePersona, normalizePreset, normalizeSettings } from "./presets.ts";
 import type {
@@ -22,7 +22,8 @@ const STORES = ["characters", "worldbooks", "presets", "personas", "playthroughs
 
 export const DEFAULT_GATEWAY_CONFIG: GatewayConfig = {
   mode: "auto",
-  lanUrl: "http://192.168.0.100:18425",
+  // Empty until the user pairs: a made-up default address would send probes to whatever device has it.
+  lanUrl: "",
   tailscaleUrl: "",
   accessKey: "",
   defaultModel: "",
@@ -225,16 +226,120 @@ export async function exportLocalBackup(): Promise<LocalBackupBundle> {
   };
 }
 
-export async function importLocalBackup(bundle: LocalBackupBundle): Promise<void> {
-  if (!bundle || bundle.format !== "xueness-tavern-android-backup-v1") {
+/* ---- Restoring a backup file: every record goes through the same bounds as an edit or an import. ---- */
+
+type Raw = Record<string, unknown>;
+const MAX_BACKUP_RECORDS = 2000, MAX_MESSAGES = 5000, MAX_MESSAGE_CHARS = 200_000;
+const SAFE_ID = /^[A-Za-z0-9._-]{1,120}$/;
+const isRaw = (value: unknown): value is Raw => typeof value === "object" && value !== null && !Array.isArray(value);
+const safeId = (value: unknown): string | null => (typeof value === "string" && SAFE_ID.test(value) ? value : null);
+const stamp = (value: unknown, fallback: string): string =>
+  typeof value === "string" && value.length <= 40 && !Number.isNaN(Date.parse(value)) ? value : fallback;
+const records = (value: unknown, max = MAX_BACKUP_RECORDS): Raw[] => (Array.isArray(value) ? value.filter(isRaw).slice(0, max) : []);
+const finite = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);
+
+function restoreCharacter(raw: Raw, now: string): Character | null {
+  const id = safeId(raw.id);
+  if (!id || typeof raw.name !== "string" || !raw.name.trim()) return null;
+  try {
+    // A bounded empty character with this id, then the backup's fields applied as an edit.
+    const base: Character = { ...editedCharacter({ name: "placeholder" }, now), id, importedAt: stamp(raw.importedAt, now),
+      fileName: typeof raw.fileName === "string" ? raw.fileName.slice(0, 200) : "", spec: typeof raw.spec === "string" ? raw.spec.slice(0, 40) : "chara_card_v2" };
+    const restored = editedCharacter(raw, now, base);
+    restored.updatedAt = stamp(raw.updatedAt, now);
+    return restored;
+  } catch {
+    return null;
+  }
+}
+
+function restoreWorldBook(raw: Raw, now: string): WorldBook | null {
+  const id = safeId(raw.id);
+  if (!id) return null;
+  try {
+    const base: WorldBook = { id, name: "", description: "", entries: [], importedAt: stamp(raw.importedAt, now),
+      fileName: typeof raw.fileName === "string" ? raw.fileName.slice(0, 200) : "" };
+    const restored = editedWorldBook(raw, now, base);
+    restored.updatedAt = stamp(raw.updatedAt, now);
+    return restored;
+  } catch {
+    return null;
+  }
+}
+
+function restorePlaythrough(raw: Raw, now: string): Playthrough | null {
+  const id = safeId(raw.id), characterId = safeId(raw.characterId);
+  if (!id || !characterId) return null;
+  const effort = raw.reasoningEffort;
+  return {
+    id, characterId,
+    title: typeof raw.title === "string" ? raw.title.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 120) : "",
+    greeting: Math.max(0, Math.min(31, Math.trunc(Number(raw.greeting) || 0))),
+    presetId: safeId(raw.presetId) ?? "default",
+    personaId: safeId(raw.personaId),
+    worldbooks: Array.isArray(raw.worldbooks) ? [...new Set(raw.worldbooks.map(safeId).filter((item): item is string => !!item))].slice(0, 64) : [],
+    createdAt: stamp(raw.createdAt, now),
+    lastUsedAt: stamp(raw.lastUsedAt, now),
+    ...(typeof raw.modelId === "string" && raw.modelId.length <= 200 ? { modelId: raw.modelId } : {}),
+    ...(typeof effort === "string" && ["none", "minimal", "low", "medium", "high"].includes(effort) ? { reasoningEffort: effort as Playthrough["reasoningEffort"] } : {}),
+  };
+}
+
+function restoreMessage(raw: Raw, now: string): ChatMessage | null {
+  const id = safeId(raw.id);
+  if (!id || (raw.role !== "user" && raw.role !== "assistant") || typeof raw.content !== "string") return null;
+  const usage = isRaw(raw.usage) ? raw.usage : null;
+  return {
+    id, role: raw.role, content: raw.content.slice(0, MAX_MESSAGE_CHARS),
+    ...(typeof raw.reasoning === "string" ? { reasoning: raw.reasoning.slice(0, MAX_MESSAGE_CHARS) } : {}),
+    createdAt: stamp(raw.createdAt, now),
+    ...(finite(raw.elapsedMs) !== undefined ? { elapsedMs: finite(raw.elapsedMs) } : {}),
+    ...(usage ? { usage: {
+      prompt_tokens: finite(usage.prompt_tokens), completion_tokens: finite(usage.completion_tokens), total_tokens: finite(usage.total_tokens),
+      cached_tokens: finite(usage.cached_tokens), reasoning_tokens: finite(usage.reasoning_tokens) } } : {}),
+    ...(raw.interrupted === true ? { interrupted: true } : {}),
+  };
+}
+
+/**
+ * Restore a backup file made by `exportLocalBackup`. The file is untrusted input: each record is rebuilt through
+ * the same parsers and bounds as an edit or import, and anything that does not fit is skipped and counted.
+ */
+export async function importLocalBackup(bundle: LocalBackupBundle): Promise<{ restored: number; skipped: number }> {
+  if (!isRaw(bundle) || bundle.format !== "xueness-tavern-android-backup-v1") {
     throw new Error("备份文件格式不正确");
   }
-  for (const c of bundle.characters || []) await dbPutCharacter(c);
-  for (const w of bundle.worldbooks || []) await dbPutWorldBook(w);
-  for (const p of bundle.presets || []) await dbPutPreset(p);
-  for (const u of bundle.personas || []) await dbPutPersona(u);
-  for (const pt of bundle.playthroughs || []) await dbPutPlaythrough(pt);
-  for (const cv of bundle.conversations || []) await dbPutMessages(cv.playthroughId, cv.messages);
-  for (const m of bundle.memories || []) await dbPutMemory(m);
-  if (bundle.settings) await dbSaveSettings(normalizeSettings(bundle.settings));
+  const now = new Date().toISOString();
+  const raw = bundle as unknown as Raw;
+  let restored = 0, skipped = 0;
+  const put = async <T>(value: T | null, write: (item: T) => Promise<unknown>) => {
+    if (value === null) { skipped += 1; return; }
+    await write(value);
+    restored += 1;
+  };
+  for (const c of records(raw.characters)) await put(restoreCharacter(c, now), dbPutCharacter);
+  for (const w of records(raw.worldbooks)) await put(restoreWorldBook(w, now), dbPutWorldBook);
+  for (const p of records(raw.presets)) {
+    if (p.id === "default") continue;
+    let preset: Preset | null = null;
+    try { preset = safeId(p.id) ? normalizePreset(p, now, p.id as string) : null; } catch { preset = null; }
+    await put(preset, dbPutPreset);
+  }
+  for (const u of records(raw.personas)) {
+    let persona: Persona | null = null;
+    try { persona = normalizePersona(u, now); } catch { persona = null; }
+    await put(persona, dbPutPersona);
+  }
+  for (const pt of records(raw.playthroughs)) await put(restorePlaythrough(pt, now), dbPutPlaythrough);
+  for (const cv of records(raw.conversations)) {
+    const playthroughId = safeId(cv.playthroughId);
+    const messages = playthroughId ? records(cv.messages, MAX_MESSAGES).map((m) => restoreMessage(m, now)).filter((m): m is ChatMessage => m !== null) : null;
+    await put(playthroughId && messages ? { playthroughId, messages } : null, (rec) => dbPutMessages(rec.playthroughId, rec.messages));
+  }
+  for (const m of records(raw.memories)) {
+    const id = safeId(m.id);
+    await put(id ? normalizeMemory(m, id) : null, dbPutMemory);
+  }
+  if (isRaw(raw.settings)) await dbSaveSettings(normalizeSettings(raw.settings));
+  return { restored, skipped };
 }

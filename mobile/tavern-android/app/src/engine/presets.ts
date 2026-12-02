@@ -26,7 +26,7 @@ const int = (value: unknown, low: number, high: number, fallback: number): numbe
 const bool = (value: unknown, fallback: boolean): boolean => (typeof value === "boolean" ? value : fallback);
 
 export const DEFAULT_MAIN_PROMPT =
-  "Write {{char}}'s next reply in a fictional roleplay between {{char}} and {{user}}. Stay in character. Render the immediate world reaction to {{user}}'s explicitly stated actions, while never inventing unprompted new decisions, lines or thoughts for {{user}}. Be vivid and specific, keep replies a natural length, and move the story forward.";
+  "Write {{char}}'s next reply in a fictional roleplay between {{char}} and {{user}}. Stay in character. Write only {{char}}'s words, actions and narration; never write {{user}}'s lines or decide what {{user}} does, but do narrate the immediate result of what {{user}} just did. Be vivid and specific, keep replies a natural length, and move the story forward.";
 
 export const DEFAULT_WORLD_INFO: WorldInfoSettings = {
   scanDepth: 3,

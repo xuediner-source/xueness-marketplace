@@ -177,8 +177,10 @@ export function roleplayRules(
       pov === "second"
         ? `While ${user} is alive, strictly keep second-person narration ("you"/"你") rather than drifting into ${user}'s proper name; only switch to objective third-person narration if ${user} explicitly requests a POV switch or after ${user} is confirmed dead in an aftermath/cut-away turn.`
         : `Keep the narrative point of view the card's instructions set for ${user} in every reply, unless ${user} explicitly requests a perspective shift or enters a post-mortem / cut-away scene.`;
+    // Same text as desktop Tavern 2.5.3: the 2.3.1 wording measured against DZMM (no lines written for the
+    // user, steady point of view), plus 2.5's point that the immediate result of the user's action is narrated.
     rules.push(
-      `Continuity: keep established names, ages, appearances, relationships, injuries, worn armor/clothing damage, inventory, places and time consistent with the story so far, and never move time backward. ${povRule} ${user}'s latest message is authoritative for what ${user} says, does, achieves and where ${user} goes: honor and render the immediate outcome and other characters' reactions to actions ${user} explicitly performed this turn (never ignore or undo them, and never stall into unrelated filler subplots), while strictly never inventing unprompted new dialogue, internal decisions or future actions for ${user}. Do not repeat or pad what ${user} already said. When ${user} names a character, keep that name.`
+      `Continuity: keep established names, ages, appearances, relationships, injuries, worn armor and clothing damage, inventory, places and time consistent with the story so far, and never move time backward. ${povRule} Never switch between second and third person on your own. ${user}'s latest message is authoritative for what ${user} says, does and where ${user} goes: never ignore, undo or replace it. Write only the other characters and the world: never write new words, decisions or actions for ${user}, and do not quote, restate, paraphrase or extend what ${user} said. Do narrate the immediate result of what ${user} stated this turn (whether a blow lands, what a door reveals) and show how the others react to it, then stop where ${user} would act next. When ${user} goes somewhere, continue the scene there from ${user}'s side unless ${user} asks for a cutaway. When ${user} names a character, keep that name.`
     );
   }
   if (preset.epistemicFog !== false) {
@@ -191,18 +193,19 @@ export function roleplayRules(
       "Thinking discipline (when reasoning is active): perform at most 5 concise internal checks (~600-800 chars total): (1) state/injury/inventory diff, (2) causal continuity, (3) local information boundaries, (4) POV/agency boundaries, (5) scene pacing; never loop repetitively over conflicting rules."
     );
   }
+  // The panel and option wording is the 2.3.1 text: shortening it lost faction lines in the DZMM comparison.
   if (preset.sceneState) {
     rules.push(
       input.cardPanel
-        ? `Scene state: the status panel defined by the card or active world information is authoritative. After the narrative, emit it cleanly every reply keeping every section, heading, field, order and faction line intact; list only characters currently present with ${user} at this moment.`
-        : `Scene state: after the narrative, add a short Markdown panel under a "## ${heading.status}" heading with the current time, place, weather, characters present and notable items.`
+        ? `Scene state: the status panel this character's instructions or world information define is authoritative. After the narrative, write it every reply exactly as the card defines it, keeping every section, heading, field, order and level of detail; do not add, rename, merge or drop parts. Where it reports what the world's factions do, give one line to every major faction or region the card's world information names, every reply, in the card's order and under the card's own top-level names (a faction with sub-groups is one line; mention the sub-groups inside it), not only those near the current scene. Any list of characters present names only those in the current scene with ${user} at this moment; drop anyone who stayed behind or left. The panel must match the current scene.`
+        : `Scene state: after the narrative, add a short Markdown panel under a "## ${heading.status}" heading with the current time, place, weather, the characters present and notable items, one per line, from established facts only.`
     );
   }
   if (preset.suggestions) {
     rules.push(
-      `Reply options: end every reply with a "### ${heading.options}" heading followed by three short numbered options under 40 characters each in ${
-        pov === "second" ? "second-person / protagonist voice" : `${user}'s voice`
-      }.`
+      `Reply options: end every reply with a "### ${heading.options}" heading followed by exactly three numbered options under 40 characters each: distinct things ${user} could say or do next from ${user}'s current place and situation, in ${
+        pov === "second" ? "the protagonist's second-person voice" : `${user}'s voice`
+      }. Never choose for ${user}, and never write them from another character's point of view.`
     );
   }
   return rules.join("\n\n");
@@ -223,9 +226,9 @@ export function roleplayReminder(
       const povHint =
         pov === "second"
           ? "主角存活期间严格保持第二人称“你”，勿改称姓名（除非玩家明确要求切第三人称或角色已阵亡进入死后余波）"
-          : "保持角色卡规定的人称视角（除非玩家要求切换或已进入死后余波）";
+          : "保持角色卡规定的叙述视角，不在第二人称和第三人称之间切换（除非玩家要求切换或已进入死后余波）";
       parts.push(
-        `${povHint}；正面承接并写出${selfRef}本轮已声明行动的结果及众人反应，仅禁止替${selfRef}擅自决定后续新行动或新台词，也不复述玩家原话；时间不倒退`
+        `${povHint}；只写其他角色和世界，不替${selfRef}说话、决定或行动，也不复述、扩写${selfRef}的话；写出${selfRef}本轮已声明行动的直接结果和众人反应；时间不倒退`
       );
     }
     if (preset.epistemicFog !== false) parts.push("严守信息差，NPC不知晓未传递的远方情报");
@@ -233,20 +236,20 @@ export function roleplayReminder(
     if (preset.sceneState) {
       parts.push(
         input.cardPanel
-          ? "正文后完整输出角色卡状态栏，情报覆盖全部主要势力各一行，在场角色仅列此刻同处者"
+          ? `正文后按角色卡的状态栏模板完整输出全部栏目；情报给卡片世界观中的每个主要势力各一行，不只写当前场景附近的；在场角色只列此刻与${selfRef}在同一处的人`
           : `正文后附简短的“## ${heading.status}”`
       );
     }
-    if (preset.suggestions) parts.push(`最后给出“### ${heading.options}”三条（40字内）`);
+    if (preset.suggestions) parts.push(`最后给出“### ${heading.options}”三条`);
     return parts.length ? `【回复要求：${parts.join("；")}。】` : "";
   }
 
   const selfRef = pov === "second" ? "you (protagonist)" : user;
   if (preset.continuity) {
     parts.push(
-      `keep ${
-        pov === "second" ? 'second-person "you" while alive' : "the card's POV"
-      } (allow switch if explicitly requested or post-mortem); render outcomes of ${selfRef}'s stated actions without inventing unprompted new actions/lines; time never goes back`
+      `${
+        pov === "second" ? `keep second-person "you" for ${user} while alive` : `keep the card's point of view for ${user}`
+      }; switch only if asked or post-mortem; write only the other characters and the world, never ${selfRef}'s words, decisions or actions, and do not restate ${selfRef}'s lines; narrate the immediate result of what ${selfRef} stated this turn; time never goes back`
     );
   }
   if (preset.epistemicFog !== false) parts.push("respect local NPC knowledge bounds");
@@ -254,8 +257,8 @@ export function roleplayReminder(
   if (preset.sceneState) {
     parts.push(
       input.cardPanel
-        ? "after the narrative, output the full status panel covering every major faction and only present characters"
-        : `after the narrative, add a short "## ${heading.status}"`
+        ? `after the narrative, the card's full status panel with every section; a line for every major faction the card's world names; present characters only those with ${user} now`
+        : `after the narrative, a short "## ${heading.status}"`
     );
   }
   if (preset.suggestions) parts.push(`end with "### ${heading.options}" and three options`);

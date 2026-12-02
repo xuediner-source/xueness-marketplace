@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext is needed: the PC relay is reached over plain HTTP at whatever LAN or Tailscale IP the user pairs
+     with, and a domain-config cannot express IP ranges. The app contacts no other host. Use the relay on a
+     trusted LAN or over Tailscale (which encrypts the traffic), not on public Wi-Fi. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

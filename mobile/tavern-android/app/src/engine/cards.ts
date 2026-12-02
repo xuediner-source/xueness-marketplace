@@ -376,6 +376,57 @@ async function pngBufferToAvatarDataUrl(buffer: ArrayBuffer): Promise<string | u
   return undefined;
 }
 
+/** Most bytes a compressed PNG text chunk may inflate to (a card is at most a few MB of base64). */
+const MAX_INFLATED_BYTES = 4 * 1024 * 1024;
+
+/** zlib-inflate (PNG zTXt / compressed iTXt) with an output cap; null when unsupported, broken or too large. */
+async function inflateBounded(data: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof DecompressionStream === "undefined") return null;
+  try {
+    // A copy, so the Blob gets a plain ArrayBuffer-backed view (TypeScript 5.7+ rejects ArrayBufferLike here).
+    const reader = new Blob([new Uint8Array(data)]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > MAX_INFLATED_BYTES) { await reader.cancel(); return null; }
+      parts.push(value);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const part of parts) { out.set(part, at); at += part.length; }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** The keyword and text of a tEXt, zTXt or iTXt chunk; null for other chunks or unreadable ones. */
+async function pngTextChunk(type: string, chunk: Uint8Array, latin1: TextDecoder): Promise<{ keyword: string; text: string } | null> {
+  const sep = chunk.indexOf(0);
+  if (sep <= 0) return null;
+  const keyword = latin1.decode(chunk.subarray(0, sep)).trim().toLowerCase();
+  if (type === "tEXt") return { keyword, text: latin1.decode(chunk.subarray(sep + 1)) };
+  if (type === "zTXt") {
+    if (chunk[sep + 1] !== 0) return null; // compression method 0 (zlib) is the only one defined
+    const inflated = await inflateBounded(chunk.subarray(sep + 2));
+    return inflated ? { keyword, text: latin1.decode(inflated) } : null;
+  }
+  if (type === "iTXt") {
+    const compressed = chunk[sep + 1] === 1, method = chunk[sep + 2];
+    let at = sep + 3;
+    const langEnd = chunk.indexOf(0, at); if (langEnd < 0) return null;
+    const transEnd = chunk.indexOf(0, langEnd + 1); if (transEnd < 0) return null;
+    at = transEnd + 1;
+    const body = chunk.subarray(at);
+    const raw = compressed ? (method === 0 ? await inflateBounded(body) : null) : body;
+    return raw ? { keyword, text: new TextDecoder("utf-8").decode(raw) } : null;
+  }
+  return null;
+}
+
 export async function extractCardFromPng(buffer: ArrayBuffer): Promise<{ cardJson: string; avatarDataUrl?: string }> {
   const bytes = new Uint8Array(buffer);
   const magic = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -395,17 +446,13 @@ export async function extractCardFromPng(buffer: ArrayBuffer): Promise<{ cardJso
     const dataEnd = dataStart + length;
     if (dataEnd + 4 > bytes.length) break;
 
-    if (type === "tEXt") {
-      const chunkData = bytes.subarray(dataStart, dataEnd);
-      const sep = chunkData.indexOf(0);
-      if (sep > 0) {
-        const keyword = ascii.decode(chunkData.subarray(0, sep)).trim().toLowerCase();
-        if (keyword === "ccv3" || keyword === "chara") {
-          const valB64 = ascii.decode(chunkData.subarray(sep + 1));
-          const decoded = decodeBase64ToUtf8(valB64);
-          if (keyword === "ccv3") ccv3Json = decoded;
-          else charaJson = decoded;
-        }
+    if (type === "tEXt" || type === "zTXt" || type === "iTXt") {
+      // Some editors store the card compressed (zTXt) or as international text (iTXt), not only as tEXt.
+      const found = await pngTextChunk(type, bytes.subarray(dataStart, dataEnd), ascii);
+      if (found && (found.keyword === "ccv3" || found.keyword === "chara")) {
+        const decoded = decodeBase64ToUtf8(found.text.trim());
+        if (found.keyword === "ccv3") ccv3Json = decoded;
+        else charaJson = decoded;
       }
     } else if (type === "IEND") {
       break;

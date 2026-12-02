@@ -8,6 +8,14 @@ const MAX_AUTO = 40;
 const MAX_TEXT = 240;
 const MAX_TURNS_PER_JOB = 12;
 const JOB_CHARS = 24_000;
+/** Longest wait, in new turns, between automatic retries of a failing update (same as desktop Tavern 2.5.3). */
+const MAX_RETRY_WAIT = 64;
+/**
+ * Turns to wait after the `failures`-th failure in a row: none after the first, then `interval`, doubling.
+ * A failed update never skips turns; it just stops asking after every reply when the model keeps failing.
+ */
+export const retryWait = (failures: number, interval: number): number =>
+  failures < 2 ? 0 : Math.min(MAX_RETRY_WAIT, interval * 2 ** Math.min(failures - 2, 4));
 
 const isObject = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const oneLine = (value: unknown, max: number): string =>
@@ -31,6 +39,8 @@ export interface MemoryJobPlan {
   maxOutputTokens: number;
   reasoningEffort: "none";
   throughTurn: number;
+  /** Completed turns in the chat when the job was planned (the back-off counts from here). */
+  completedTurns: number;
   expectedBaseHashes: string[];
   newHashes: string[];
   chinese: boolean;
@@ -48,6 +58,7 @@ export function emptyMemory(id: string): StoryMemory {
     updatedAt: null,
     lastError: null,
     failures: 0,
+    retryAt: 0,
   };
 }
 
@@ -80,6 +91,7 @@ export function normalizeMemory(raw: unknown, id: string): StoryMemory {
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : null,
     lastError: typeof raw.lastError === "string" ? raw.lastError.slice(0, 300) : null,
     failures: Math.min(99, whole(raw.failures)),
+    retryAt: Math.min(100_000, whole(raw.retryAt)),
   };
 }
 
@@ -198,8 +210,11 @@ export function planMemoryJob(
       coveredTurns: same,
       lastError: null,
       failures: 0,
+      retryAt: 0,
     };
     prunedMemory = workingMemory;
+  } else if (!input.force && workingMemory.retryAt > 0 && hashes.length < workingMemory.retryAt) {
+    return { job: null }; // backing off after repeated failures; "整理" (force) still runs at once
   }
 
   if (!input.force && hashes.length - same < workingMemory.interval) {
@@ -251,6 +266,7 @@ export function planMemoryJob(
       maxOutputTokens: 6000,
       reasoningEffort: "none",
       throughTurn: through,
+      completedTurns: hashes.length,
       expectedBaseHashes: hashes.slice(0, same),
       newHashes: hashes.slice(0, through),
       chinese: input.chinese,
@@ -262,9 +278,12 @@ export function applyMemoryResult(latest: StoryMemory, plan: MemoryJobPlan, repl
   if (latest.turnHashes.join() !== plan.expectedBaseHashes.join()) return latest;
   const parsed = replyText === null ? null : parseMemoryReply(replyText, plan.throughTurn);
   if (!parsed) {
+    // No turn is skipped; after two failures in a row it waits for more new turns before asking again.
+    const failures = Math.min(99, latest.failures + 1), wait = retryWait(failures, latest.interval);
     return {
       ...latest,
-      failures: Math.min(99, latest.failures + 1),
+      failures,
+      retryAt: wait ? plan.completedTurns + wait : 0,
       lastError: replyText === null ? "模型请求失败" : "记忆 JSON 解析失败",
     };
   }
@@ -278,5 +297,6 @@ export function applyMemoryResult(latest: StoryMemory, plan: MemoryJobPlan, repl
     updatedAt: now,
     lastError: null,
     failures: 0,
+    retryAt: 0,
   };
 }
