@@ -132,6 +132,9 @@ const EN: Record<string, string> = {
   '切换模型': 'Switch model',
   '切换思考强度': 'Switch thinking effort',
   '默认模型': 'Default model',
+  '更深推演 (xhigh)': 'Deeper reasoning (xhigh)',
+  '最大思考 (max)': 'Maximum reasoning (max)',
+  '这个模型不支持所选的思考强度，已保持原设置。': 'This model does not support that thinking effort; the setting is unchanged.',
   // Tavern 2.5.5: conversation branch tree button
   '会话分支': 'Branches',
   '查看和切换会话分支': 'Inspect and switch conversation branches',

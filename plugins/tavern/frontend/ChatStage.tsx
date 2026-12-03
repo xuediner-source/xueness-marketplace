@@ -56,6 +56,7 @@ export function ChatStage(props: ChatStageProps) {
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [fallbackEffort, setFallbackEffort] = useState<string>('');
   const [fallbackLevels, setFallbackLevels] = useState<string[]>([]);
+  const [effortRefused, setEffortRefused] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const prevSessionRef = useRef<string>(sessionId);
   const prevModelRef = useRef<string | null | undefined>(props.modelId);
@@ -131,11 +132,15 @@ export function ChatStage(props: ChatStageProps) {
     props.openSession(sessionId, nextId || null);
   };
   const handleFallbackEffort = async (nextEffort: string) => {
+    const previous = fallbackEffort;
     setFallbackEffort(nextEffort);
+    setEffortRefused(false);
     if (!nextEffort) return;
-    await post<SessionModelState>(`/api/sessions/${encodeURIComponent(sessionId)}/model`, {
+    // A model that does not declare this effort is refused by the host: show the old value again and say so.
+    const applied = await post<SessionModelState>(`/api/sessions/${encodeURIComponent(sessionId)}/model`, {
       reasoning_effort: nextEffort as RoleplayReasoningEffort,
-    }).catch(() => undefined);
+    }).then(() => true, () => false);
+    if (!applied) { setFallbackEffort(previous); setEffortRefused(true); }
   };
   const effortOptions = fallbackLevels.length ? fallbackLevels : ['none', 'minimal', 'low', 'medium', 'high'];
   const effortLabel = (level: string): string => ({
@@ -144,6 +149,8 @@ export function ChatStage(props: ChatStageProps) {
     low: t('轻量思考 · 推荐 (low)'),
     medium: t('均衡思考 (medium)'),
     high: t('深度推演 (high)'),
+    xhigh: t('更深推演 (xhigh)'),
+    max: t('最大思考 (max)'),
   }[level] ?? level);
 
   const fallbackControls = <div className="xn-tv-stage-fallback">
@@ -157,6 +164,7 @@ export function ChatStage(props: ChatStageProps) {
       <option value="">{t('跟随会话默认')}</option>
       {effortOptions.map(level => <option key={level} value={level}>{effortLabel(level)}</option>)}
     </select>
+    {effortRefused && <small className="xn-tv-stage-fallback__note" role="status">{t('这个模型不支持所选的思考强度，已保持原设置。')}</small>}
   </div>;
 
   return <section className="xn-tavern xn-tv-stage" data-testid="tavern-chat-stage" data-memory={memoryOpen || undefined} data-stories={storiesOpen || undefined}>
