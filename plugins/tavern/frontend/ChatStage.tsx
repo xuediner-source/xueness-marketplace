@@ -4,7 +4,7 @@
  * left, the story memory drawer on the right, and a plain composer. No coding workbench control is shown.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, BookMarked, Brain, ChevronLeft, LogOut, PanelLeft, Square } from 'lucide-react';
+import { ArrowUp, BookMarked, Brain, ChevronLeft, GitBranch, LogOut, PanelLeft, Square } from 'lucide-react';
 import { get, post, useLocale } from '@xueness/host';
 import { failed, loadLibrary, loadProviderOptions, updatePlaythrough, type Library, type ProviderOption, type RoleplayReasoningEffort } from './api';
 import { age, useTr } from './i18n';
@@ -19,6 +19,7 @@ export type ChatStageProps = {
   timeline: ReactNode; notices: ReactNode;
   running: boolean; stopping: boolean; disabled: boolean; sendDisabled: boolean; modelLabel: string | null;
   modelControls?: ReactNode; modelId?: string | null;
+  branchCount?: number; openBranches?: () => void;
   error: string;
   draft: string; setDraft(text: string): void; send(text: string): Promise<boolean>; stop(): void;
   openSession(id: string, modelId?: string | null): void; openLibrary(): void; exit(): void;
@@ -182,6 +183,11 @@ export function ChatStage(props: ChatStageProps) {
           <small>{[title !== presentation.assistant.name ? title : '', presentation.user ? tf('你是 {0}', [presentation.user.name]) : '', props.modelLabel ?? ''].filter(Boolean).join(' · ')}</small>
         </div>
         <button type="button" className="xn-tavern-button xn-tavern-button--quiet" onClick={props.openLibrary} title={t('角色、存档与预设')}><BookMarked size={14} aria-hidden="true" />{t('酒馆大厅')}</button>
+        {props.openBranches && <button type="button" className="xn-tavern-button" onClick={props.openBranches} title={t('查看和切换会话分支')}>
+          <GitBranch size={14} aria-hidden="true" />
+          {t('会话分支')}
+          {(props.branchCount ?? 0) > 1 && <span className="xn-tavern-badge">{props.branchCount}</span>}
+        </button>}
         <button type="button" className="xn-tavern-button" aria-pressed={memoryOpen} onClick={toggleMemory}><Brain size={14} aria-hidden="true" />{t('故事记忆')}</button>
       </header>
 

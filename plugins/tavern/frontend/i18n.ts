@@ -132,6 +132,9 @@ const EN: Record<string, string> = {
   '切换模型': 'Switch model',
   '切换思考强度': 'Switch thinking effort',
   '默认模型': 'Default model',
+  // Tavern 2.5.5: conversation branch tree button
+  '会话分支': 'Branches',
+  '查看和切换会话分支': 'Inspect and switch conversation branches',
 };
 const FORMATS: Record<string, string> = {
   '已整理到第 {0} 轮': 'Up to date through turn {0}', '还没有整理：故事满 {0} 轮后，每次回复结束时在后台整理': 'Not updated yet: once the story has {0} turns, it updates in the background after a reply', '第 {0} 轮': 'turn {0}', '你是 {0}': 'You are {0}', '以 {0} 的身份回应…': 'Reply as {0}…',
