@@ -28,6 +28,16 @@ const SORTS: { id: Sort; label: string }[] = [{ id: 'played', label: '最近游�
 const personaFor = (library: Library, characterId: string): string | null =>
   library.personas.find(item => item.characterIds?.includes(characterId))?.id ?? library.settings.activePersonaId;
 
+const settingsPresetIds = (library: Library): string[] =>
+  Array.isArray(library.settings.activePresetIds)
+    ? library.settings.activePresetIds
+    : (library.settings.activePresetId ? [library.settings.activePresetId] : ['default']);
+
+const rowPresetIds = (item: Playthrough): string[] =>
+  Array.isArray(item.presetIds)
+    ? item.presetIds
+    : (item.presetId ? [item.presetId] : ['default']);
+
 export function CharactersView(props: ViewProps & StartProps) {
   const { library, busy, run, setLibrary, explain } = props;
   const { t, tf } = useTr();
@@ -141,7 +151,7 @@ function CharacterDetail({ row, library, busy, providers = [], magpieStatus = nu
   const { t, tf } = useTr();
   const [character, setCharacter] = useState<Character | null>(null);
   const [greeting, setGreeting] = useState(0);
-  const [presetId, setPresetId] = useState(library.settings.activePresetId);
+  const [presetIds, setPresetIds] = useState<string[]>(() => settingsPresetIds(library));
   const [personaId, setPersonaId] = useState<string | null>(personaFor(library, row.id));
   const [modelId, setModelId] = useState<string | null>(library.settings.defaultModelId ?? null);
   const [books, setBooks] = useState<string[]>([]);
@@ -149,6 +159,13 @@ function CharacterDetail({ row, library, busy, providers = [], magpieStatus = nu
   const [shown, setShown] = useState<Preview | null>(null);
   const [sample, setSample] = useState('');
   const [exporting, setExporting] = useState(false);
+  useEffect(() => {
+    const valid = new Set(library.presets.map(item => item.id));
+    setPresetIds(current => {
+      const next = current.filter(id => valid.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [library.presets]);
   useEffect(() => {
     let alive = true;
     void loadCharacter(row.id).then(result => { if (alive && !failed(result)) setCharacter(result.item); }).catch(() => undefined);
@@ -159,7 +176,7 @@ function CharacterDetail({ row, library, busy, providers = [], magpieStatus = nu
   const latest = playthroughs.find(item => item.sessionId);
   const name = (id: string | null) => library.personas.find(item => item.id === id)?.name;
   const userName = name(personaId) ?? 'User';
-  const request = { characterId: row.id, greeting, presetId, personaId, worldbooks: books, modelId };
+  const request = { characterId: row.id, greeting, presetId: presetIds[0] ?? 'default', presetIds, personaId, worldbooks: books, modelId };
 
   const selectModel = (nextModelId: string | null) => {
     setModelId(nextModelId);
@@ -248,11 +265,8 @@ function CharacterDetail({ row, library, busy, providers = [], magpieStatus = nu
           <select value={personaId ?? ''} onChange={event => setPersonaId(event.currentTarget.value || null)}>
             <option value="">{t('无人设')}</option>{library.personas.map(item => <option key={item.id} value={item.id}>{item.name}{item.characterIds?.includes(row.id) ? ` · ${t('绑定此角色')}` : ''}</option>)}
           </select></label>
-        <label className="xn-tavern-field"><span>{t('预设')}</span>
-          <select value={presetId} onChange={event => setPresetId(event.currentTarget.value)}>
-            {library.presets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select></label>
       </div>
+      <PresetChips library={library} chosen={presetIds} onChange={setPresetIds} />
       <ModelPicker value={modelId} providers={providers} magpieStatus={magpieStatus} disabled={busy} onChange={selectModel} onMagpieSynced={onMagpieSynced} notify={notify} explain={explain} />
       {library.worldbooks.length > 0 && <BookChips library={library} chosen={books} onChange={setBooks} />}
       {onStartSession ? <>
@@ -283,6 +297,26 @@ function CharacterDetail({ row, library, busy, providers = [], magpieStatus = nu
   </article>;
 }
 
+function PresetChips({ library, chosen, onChange }: { library: Library; chosen: string[]; onChange(value: string[]): void }) {
+  const { t, tf } = useTr();
+  const hint = chosen.length === 0
+    ? t('未选时自动使用内置默认')
+    : chosen.length > 1
+      ? tf('已选 {0} 个 · 按序号叠加', [chosen.length])
+      : t('可多选叠加');
+  return <div className="xn-tavern-field"><span>{t('预设')}<small>{hint}</small></span><div className="xn-tavern-chips">
+    {library.presets.map(preset => {
+      const order = chosen.indexOf(preset.id);
+      const on = order >= 0;
+      return <button key={preset.id} type="button" className="xn-tavern-chip xn-tavern-chip--toggle" aria-pressed={on}
+        onClick={() => onChange(on ? chosen.filter(item => item !== preset.id) : [...chosen, preset.id])}>
+        {on && chosen.length > 1 && <small className="xn-tavern-chip__order">#{order + 1}</small>}
+        {preset.name}
+      </button>;
+    })}
+  </div></div>;
+}
+
 function BookChips({ library, chosen, onChange }: { library: Library; chosen: string[]; onChange(value: string[]): void }) {
   const { t } = useTr();
   const global = library.settings.globalWorldbooks;
@@ -298,11 +332,22 @@ function BookChips({ library, chosen, onChange }: { library: Library; chosen: st
 function PlaythroughRow({ item, library, providers, magpieStatus, greetings, locale, busy, run, setLibrary, explain, onOpenSession }: Pick<ViewProps, 'busy' | 'run' | 'setLibrary' | 'explain' | 'providers' | 'magpieStatus'> & { item: Playthrough; library: Library; greetings: string[]; locale: 'zh' | 'en'; onOpenSession?(id: string, modelId?: string | null): void }) {
   const { t, tf } = useTr();
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState({ title: item.title, presetId: item.presetId, personaId: item.personaId, worldbooks: item.worldbooks, greeting: item.greeting, modelId: item.modelId ?? null });
+  const [draft, setDraft] = useState(() => ({ title: item.title, presetIds: rowPresetIds(item), personaId: item.personaId, worldbooks: item.worldbooks, greeting: item.greeting, modelId: item.modelId ?? null }));
   const name = (id: string | null) => library.personas.find(persona => persona.id === id)?.name;
   const modelLabel = findModelLabel(providers, item.modelId);
+  const presetNames = rowPresetIds(item).map(id => library.presets.find(preset => preset.id === id)?.name).filter((v): v is string => !!v);
+  const presetLabel = presetNames.length > 2
+    ? tf('{0} 等 {1} 个预设', [presetNames.slice(0, 2).join(' + '), presetNames.length])
+    : presetNames.join(' + ') || library.presets.find(preset => preset.id === 'default')?.name || '';
   const save = () => run(async () => {
-    const result = await updatePlaythrough(item.id, { ...draft, title: draft.title.trim() || item.title });
+    const validIds = new Set(library.presets.map(preset => preset.id));
+    const chosenPresets = draft.presetIds.filter(id => validIds.has(id));
+    const result = await updatePlaythrough(item.id, {
+      ...draft,
+      presetId: chosenPresets[0] ?? 'default',
+      presetIds: chosenPresets,
+      title: draft.title.trim() || item.title,
+    });
     if (failed(result)) explain(result); else { setLibrary(result); setOpen(false); }
   });
   const forget = () => run(async () => {
@@ -312,8 +357,14 @@ function PlaythroughRow({ item, library, providers, magpieStatus, greetings, loc
   return <li className="xn-tavern-play" data-open={open || undefined}>
     <div className="xn-tavern-play__row">
       <span className="xn-tavern-row__text"><strong>{item.title}</strong>
-        <small>{[modelLabel, name(item.personaId), library.presets.find(preset => preset.id === item.presetId)?.name, item.worldbooks.length ? tf('世界书 {0} 本', [item.worldbooks.length]) : '', tf('最后使用 {0}', [age(item.lastUsedAt, locale)])].filter(Boolean).join(' · ')}</small></span>
-      <button type="button" className="xn-tavern-icon" aria-expanded={open} aria-label={t('存档设置')} title={t('存档设置')} onClick={() => setOpen(value => !value)}><Settings2 size={15} aria-hidden="true" /></button>
+        <small>{[modelLabel, name(item.personaId), presetLabel, item.worldbooks.length ? tf('世界书 {0} 本', [item.worldbooks.length]) : '', tf('最后使用 {0}', [age(item.lastUsedAt, locale)])].filter(Boolean).join(' · ')}</small></span>
+      <button type="button" className="xn-tavern-icon" aria-expanded={open} aria-label={t('存档设置')} title={t('存档设置')} onClick={() => setOpen(value => {
+        const nextOpen = !value;
+        if (nextOpen) {
+          setDraft({ title: item.title, presetIds: rowPresetIds(item), personaId: item.personaId, worldbooks: item.worldbooks, greeting: item.greeting, modelId: item.modelId ?? null });
+        }
+        return nextOpen;
+      })}><Settings2 size={15} aria-hidden="true" /></button>
       <button type="button" className="xn-tavern-button" disabled={!item.sessionId || !onOpenSession} onClick={() => item.sessionId && onOpenSession?.(item.sessionId, item.modelId ?? null)}>{item.sessionId ? t('打开') : t('尚未开始')}</button>
       <ConfirmButton label={t('删除存档')} confirm={t('确认删除')} quiet icon={<Trash2 size={14} aria-hidden="true" />} disabled={busy} onConfirm={() => void forget()} />
     </div>
@@ -325,15 +376,12 @@ function PlaythroughRow({ item, library, providers, magpieStatus, greetings, loc
           <select value={draft.personaId ?? ''} onChange={event => { const personaId = event.currentTarget.value || null; setDraft(current => ({ ...current, personaId })); }}>
             <option value="">{t('无人设')}</option>{library.personas.map(persona => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
           </select></label>
-        <label className="xn-tavern-field"><span>{t('预设')}</span>
-          <select value={draft.presetId} onChange={event => { const presetId = event.currentTarget.value; setDraft(current => ({ ...current, presetId })); }}>
-            {library.presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-          </select></label>
         {greetings.length > 1 && <label className="xn-tavern-field"><span>{t('开场白')}</span>
           <select value={Math.min(draft.greeting, greetings.length - 1)} onChange={event => { const greeting = Number(event.currentTarget.value); setDraft(current => ({ ...current, greeting })); }}>
             {greetings.map((text, index) => <option key={index} value={index}>{`${index + 1}. ${text.replace(/\s+/g, ' ').slice(0, 28)}`}</option>)}
           </select></label>}
       </div>
+      <PresetChips library={library} chosen={draft.presetIds} onChange={presetIds => setDraft(current => ({ ...current, presetIds }))} />
       <ModelPicker compact value={draft.modelId} providers={providers ?? []} magpieStatus={magpieStatus ?? null} disabled={busy} onChange={modelId => setDraft(current => ({ ...current, modelId }))} />
       {library.worldbooks.length > 0 && <BookChips library={library} chosen={draft.worldbooks} onChange={worldbooks => setDraft(current => ({ ...current, worldbooks }))} />}
       <footer><button type="button" className="xn-tavern-button" onClick={() => setOpen(false)}>{t('取消')}</button>

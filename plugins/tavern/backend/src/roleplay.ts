@@ -23,7 +23,7 @@
 import type { Character, WorldBook } from "./cards.ts";
 import { assembleRoleplay, fillMacros, greetingsOf, storyIsChinese, type Assembled } from "./assemble.ts";
 import { memoryFor, memoryJob, memorySection, saveMemory, type MemoryJob } from "./memory.ts";
-import { defaultPreset, normalizeSettings, type Persona, type Playthrough, type Preset } from "./presets.ts";
+import { composePresets, defaultPreset, normalizeSettings, playthroughPresetIds, type Persona, type Playthrough, type Preset } from "./presets.ts";
 import { TavernStore } from "./store.ts";
 
 type Row = Record<string, unknown>;
@@ -123,19 +123,23 @@ function chatHistory(messages: readonly Row[], noTools: boolean, jsonProtocol: b
   return normalizeRoleplayHistory(raw, { noTools, jsonProtocol });
 }
 
-export interface RoleplayContext { playthrough: Playthrough; character: Character; preset: Preset; persona: Persona | null; books: WorldBook[] }
+export interface RoleplayContext { playthrough: Playthrough; character: Character; preset: Preset; presetIds: string[]; persona: Persona | null; books: WorldBook[] }
 
 export function roleplayContext(store: TavernStore, ref: string, sessionId: string, fork = false): RoleplayContext | null {
   const playthrough = store.get<Playthrough>("playthroughs", ref);
   if (!playthrough || playthrough.sessionId && playthrough.sessionId !== sessionId && !fork) return null;
   const character = store.get<Character>("characters", playthrough.characterId);
   if (!character) return null;
-  const preset = (playthrough.presetId !== "default" ? store.get<Preset>("presets", playthrough.presetId) : null) ?? defaultPreset();
+  const resolvedPresets = playthroughPresetIds(playthrough)
+    .map(id => id === "default" ? defaultPreset() : store.get<Preset>("presets", id))
+    .filter((item): item is Preset => item !== null);
+  const preset = composePresets(resolvedPresets);
+  const presetIds = resolvedPresets.map(item => item.id);
   const persona = playthrough.personaId ? store.get<Persona>("personas", playthrough.personaId) : null;
   const settings = normalizeSettings(store.settings());
   const books = [...new Set([...playthrough.worldbooks, ...settings.globalWorldbooks])]
     .map(id => store.get<WorldBook>("worldbooks", id)).filter((book): book is WorldBook => book !== null);
-  return { playthrough, character, preset, persona, books };
+  return { playthrough, character, preset, presetIds, persona, books };
 }
 
 export function roleplayPresentation(options: { stateDir: string }, session: Row): Row | null {
@@ -170,7 +174,7 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
   const store = new TavernStore(options.stateDir);
   const context = roleplayContext(store, ref, sessionId, isObject(session.fork_parent));
   if (!context) return request;
-  const { playthrough, character, preset, persona, books } = context;
+  const { playthrough, character, preset, presetIds, persona, books } = context;
 
   const messages = request.messages;
   let lead = 0;
@@ -250,6 +254,7 @@ export function prepareRoleplayRequest(options: { stateDir: string }, session: R
     hostInstructions: [],
     injected: [],
     tavernMeta: {
+      presetIds,
       inferredUserName,
       droppedEntries: assembled.droppedEntries,
       droppedNames: assembled.droppedNames,

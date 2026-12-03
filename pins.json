@@ -60,15 +60,15 @@
   "tavern": {
     "id": "tavern",
     "packageId": "xueness-tavern",
-    "version": "2.5.5",
-    "sha256": "8f3a404ee1dd6348667b87f927bb99e15d03bb71aec071e51a5d095add46a247",
-    "bytes": 382794,
-    "url": "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/xueness-tavern-2.5.5-8f3a404ee1dd6348.json.gz",
+    "version": "2.5.6",
+    "sha256": "9f0bd74baff212d872d3da19158216be3085f56f9fb0658843aee45c485c65b2",
+    "bytes": 398110,
+    "url": "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/xueness-tavern-2.5.6-9f0bd74baff212d8.json.gz",
     "files": [
       {
         "path": "backend/manifest.json",
-        "bytes": 4712,
-        "sha256": "fd9ded81b380bc8827c9f1cadc872be9131f3e49e2fb6d4b981bb9108ee734fc",
+        "bytes": 4804,
+        "sha256": "6c1a26b6c9dc39f5b256471b1e979bb3c38894dfdb0f47982048e46b422f5860",
         "executable": false
       },
       {
@@ -91,8 +91,8 @@
       },
       {
         "path": "backend/src/http.ts",
-        "bytes": 18099,
-        "sha256": "f08a64e02b27bbc444408c2dd4717a8564ec05e3aa94419ab73f18d6d8d107b0",
+        "bytes": 20003,
+        "sha256": "cdad6b85f2275545ec498cd00f68621e4061c591538220767e6a6b424bfdbbf5",
         "executable": false
       },
       {
@@ -109,8 +109,8 @@
       },
       {
         "path": "backend/src/presets.ts",
-        "bytes": 13132,
-        "sha256": "f6aabc0254ac4a6516bbe05de278c6806b8b41a23c3d78ac61d505a778d5058d",
+        "bytes": 17551,
+        "sha256": "c915a115a99189999f1bdeabb8a19ce26996a133bca35eb077141a95b31c9929",
         "executable": false
       },
       {
@@ -121,8 +121,8 @@
       },
       {
         "path": "backend/src/roleplay.ts",
-        "bytes": 17062,
-        "sha256": "3667150d5d94fbbeb2f10f656c3f97fced51cdcb3ab1f437d9db786a0397ba34",
+        "bytes": 17334,
+        "sha256": "ec5f9e7e540a34941c5c9d734c2443f10103ce21b94fb02e92777a9cdc063532",
         "executable": false
       },
       {
@@ -139,14 +139,14 @@
       },
       {
         "path": "frontend/optional-tavern.css",
-        "bytes": 35324,
-        "sha256": "0c59f2e328684131a54dbc73838a98b4400cff02e5db65e3d7a0d10129cb2373",
+        "bytes": 36540,
+        "sha256": "83000f5b9ebd9b03be340525c30bf1c19b84138988055f5bb826f132306bfa9f",
         "executable": false
       },
       {
         "path": "frontend/optional-tavern.js",
-        "bytes": 132185,
-        "sha256": "717d2a6390da166df8b2b9c07cbe05c65e626e974681f306ae7352400160a6e7",
+        "bytes": 135769,
+        "sha256": "61bad341f748b380951b69ae9880fbc9e5a4157bd742f88ad54f0c84fa879be6",
         "executable": false
       }
     ]

@@ -16,6 +16,8 @@ const int = (value: unknown, low: number, high: number, fallback: number): numbe
 };
 const bool = (value: unknown, fallback: boolean): boolean => typeof value === "boolean" ? value : fallback;
 export const newId = (prefix: string): string => `${prefix}_${randomBytes(6).toString("hex")}`;
+export const isPresetId = (value: unknown): value is string => typeof value === "string" && /^(?:default|p_[0-9a-f]{12})$/.test(value);
+export const normalizePresetIds = (value: unknown): string[] => Array.isArray(value) ? [...new Set(value.filter(isPresetId))].slice(0, 16) : [];
 
 export const SECTION_IDS = ["main", "persona", "description", "personality", "scenario", "worldBefore", "examples", "worldAfter"] as const;
 export type SectionId = typeof SECTION_IDS[number];
@@ -64,14 +66,89 @@ export interface Persona {
 }
 export interface TavernSettings {
   activePresetId: string;
+  activePresetIds: string[];
   activePersonaId: string | null;
   globalWorldbooks: string[];
   defaultModelId?: string;
 }
 export interface Playthrough {
-  id: string; title: string; characterId: string; greeting: number; presetId: string; personaId: string | null;
+  id: string; title: string; characterId: string; greeting: number; presetId: string; presetIds?: string[]; personaId: string | null;
   worldbooks: string[]; sessionId: string | null; createdAt: string; lastUsedAt: string;
   modelId?: string;
+}
+
+export function playthroughPresetIds(playthrough: Pick<Playthrough, "presetId" | "presetIds">): string[] {
+  if (Array.isArray(playthrough.presetIds)) return normalizePresetIds(playthrough.presetIds);
+  return isPresetId(playthrough.presetId) ? [playthrough.presetId] : ["default"];
+}
+
+function joinUnique(parts: readonly string[], max: number): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out.join("\n\n").slice(0, max);
+}
+
+/** Merge zero, one, or multiple presets in stacking order (`#1 -> #n`) into one resolved Preset. */
+export function composePresets(presets: readonly Preset[]): Preset {
+  if (presets.length === 0) return defaultPreset();
+  if (presets.length === 1) return presets[0]!;
+  const first = presets[0]!;
+  const orderedIds: SectionId[] = [];
+  for (const s of first.sections) if (!orderedIds.includes(s.id)) orderedIds.push(s.id);
+  for (const id of SECTION_IDS) if (!orderedIds.includes(id)) orderedIds.push(id);
+  const sections: PromptSection[] = orderedIds.map(id => ({
+    id,
+    enabled: presets.some(p => p.sections.find(s => s.id === id)?.enabled === true),
+  }));
+  let noteDepth = first.authorNote.depth;
+  for (const p of presets) if (p.authorNote.text.trim()) noteDepth = p.authorNote.depth;
+  const sampling: PresetSampling = {};
+  for (const p of presets) {
+    if (!p.sampling) continue;
+    if (p.sampling.temperature !== null && p.sampling.temperature !== undefined) sampling.temperature = p.sampling.temperature;
+    if (p.sampling.topP !== null && p.sampling.topP !== undefined) sampling.topP = p.sampling.topP;
+    if (p.sampling.maxOutputTokens !== null && p.sampling.maxOutputTokens !== undefined) sampling.maxOutputTokens = p.sampling.maxOutputTokens;
+    if (p.sampling.reasoningEffort !== null && p.sampling.reasoningEffort !== undefined) sampling.reasoningEffort = p.sampling.reasoningEffort;
+  }
+  const everyOn = (pick: (p: Preset) => boolean | undefined): boolean => presets.every(p => pick(p) !== false);
+  const updatedAt = presets.reduce((latest, item) => (item.updatedAt > latest ? item.updatedAt : latest), first.updatedAt);
+  return {
+    id: first.id,
+    name: presets.map(p => p.name).join(" + "),
+    mainPrompt: joinUnique(presets.map(p => p.mainPrompt), 40_000),
+    sections,
+    preferCardSystemPrompt: everyOn(p => p.preferCardSystemPrompt),
+    postHistory: joinUnique(presets.map(p => p.postHistory), 16_000),
+    preferCardPostHistory: everyOn(p => p.preferCardPostHistory),
+    authorNote: {
+      text: joinUnique(presets.map(p => p.authorNote.text), 8_000),
+      depth: noteDepth,
+    },
+    worldInfo: {
+      scanDepth: Math.max(...presets.map(p => p.worldInfo.scanDepth)),
+      budgetChars: Math.max(...presets.map(p => p.worldInfo.budgetChars)),
+      recursive: presets.some(p => p.worldInfo.recursive),
+      maxRecursion: Math.max(...presets.map(p => p.worldInfo.maxRecursion)),
+      caseSensitive: presets.some(p => p.worldInfo.caseSensitive),
+      matchWholeWords: presets.some(p => p.worldInfo.matchWholeWords),
+      includeCharacterBook: presets.some(p => p.worldInfo.includeCharacterBook),
+    },
+    ...(Object.keys(sampling).length > 0 ? { sampling } : {}),
+    greetingInHistory: everyOn(p => p.greetingInHistory),
+    noTools: everyOn(p => p.noTools),
+    sceneState: everyOn(p => p.sceneState),
+    suggestions: everyOn(p => p.suggestions),
+    continuity: everyOn(p => p.continuity),
+    structuredThinking: everyOn(p => p.structuredThinking),
+    epistemicFog: everyOn(p => p.epistemicFog),
+    updatedAt,
+  };
 }
 
 export const SECTION_TITLES: Readonly<Record<SectionId, string>> = {
@@ -214,11 +291,20 @@ export function normalizePersona(value: unknown, now: string): Persona {
 }
 
 export function normalizeSettings(value: unknown, current: Row = {}): TavernSettings {
-  const raw = { ...current, ...(isObject(value) ? value : {}) };
+  const incoming = isObject(value) ? value : {};
+  const raw = { ...current, ...incoming };
   const ids = (list: unknown): string[] => Array.isArray(list) ? [...new Set(list.filter((item): item is string => typeof item === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(item)))].slice(0, 32) : [];
   const defaultModelId = typeof raw.defaultModelId === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(raw.defaultModelId) ? raw.defaultModelId : undefined;
+  const activePresetIds = Array.isArray(incoming.activePresetIds)
+    ? normalizePresetIds(incoming.activePresetIds)
+    : incoming.activePresetId !== undefined
+      ? [isPresetId(incoming.activePresetId) ? incoming.activePresetId : "default"]
+      : Array.isArray(current.activePresetIds)
+        ? normalizePresetIds(current.activePresetIds)
+        : [isPresetId(current.activePresetId) ? current.activePresetId : "default"];
   return {
-    activePresetId: typeof raw.activePresetId === "string" && /^(?:default|p_[0-9a-f]{12})$/.test(raw.activePresetId) ? raw.activePresetId : "default",
+    activePresetId: activePresetIds[0] ?? "default",
+    activePresetIds,
     activePersonaId: typeof raw.activePersonaId === "string" && /^u_[0-9a-f]{12}$/.test(raw.activePersonaId) ? raw.activePersonaId : null,
     globalWorldbooks: ids(raw.globalWorldbooks),
     ...(defaultModelId ? { defaultModelId } : {}),

@@ -400,4 +400,17 @@
 .xn-tavern-row-switch__thumb { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--bg-card, #fff); transition: transform .15s ease, background .15s ease; }
 .xn-tavern-row-switch--on .xn-tavern-row-switch__thumb { transform: translateX(10px); background: var(--primary-fg, #fff); }
 .xn-tavern-row-switch__label { letter-spacing: .01em; }
+
+/* Multi-select preset stacking order & chips */
+.xn-tavern-list__actions { align-items: center; justify-content: space-between; }
+.xn-tavern-preset-stack { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-surface, var(--bg-subtle)); }
+.xn-tavern-preset-stack__title { color: var(--fg-muted); font-size: 11.5px; font-weight: 500; }
+.xn-tavern-preset-stack > ol { display: grid; gap: 3px; }
+.xn-tavern-preset-stack > ol > li { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 4px; border-radius: var(--radius-sm); }
+.xn-tavern-preset-stack > ol > li[data-selected="true"] { background: var(--bg-active, var(--bg-hover)); }
+.xn-tavern-preset-stack__order { flex: none; padding: 1px 5px; border-radius: var(--radius-full); background: var(--primary-light); color: var(--fg); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.xn-tavern-preset-stack__name { flex: 1; min-width: 0; overflow: hidden; padding: 0; border: 0; background: none; color: var(--fg); font-size: 12px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.xn-tavern-preset-stack__name:hover { text-decoration: underline; text-underline-offset: 2px; }
+.xn-tavern-preset-stack .xn-tavern-icon { width: 22px; height: 22px; }
+.xn-tavern-chip__order { font-variant-numeric: tabular-nums; opacity: .85; }
 }

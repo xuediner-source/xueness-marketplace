@@ -19,11 +19,11 @@
  *   DELETE /api/tavern/presets/:id
  *   POST   /api/tavern/personas                 { persona }           create or update
  *   DELETE /api/tavern/personas/:id
- *   POST   /api/tavern/settings                 { activePresetId?, activePersonaId?, globalWorldbooks? }
- *   POST   /api/tavern/playthroughs             { characterId, greeting?, presetId?, personaId?, worldbooks?, title? }
- *   POST   /api/tavern/playthroughs/:id         { title?, presetId?, personaId?, worldbooks?, greeting? }   takes effect on the next request
+ *   POST   /api/tavern/settings                 { activePresetId?, activePresetIds?, activePersonaId?, globalWorldbooks? }
+ *   POST   /api/tavern/playthroughs             { characterId, greeting?, presetId?, presetIds?, personaId?, worldbooks?, title? }
+ *   POST   /api/tavern/playthroughs/:id         { title?, presetId?, presetIds?, personaId?, worldbooks?, greeting? }   takes effect on the next request
  *   DELETE /api/tavern/playthroughs/:id         forgets the playthrough; the chat session stays
- *   POST   /api/tavern/preview                  { characterId, greeting?, presetId?, personaId?, worldbooks?, sample? }
+ *   POST   /api/tavern/preview                  { characterId, greeting?, presetId?, presetIds?, personaId?, worldbooks?, sample? }
  *   POST   /api/tavern/brief                    Tavern 1's opening message, kept for older pages
  *   GET    /api/tavern/memory/:sessionId        { memory } the story memory of one roleplay chat (empty until it has one)
  *   POST   /api/tavern/memory/:sessionId        { mode?, interval?, entries?, rebuild? }   the user's changes
@@ -33,7 +33,7 @@
 import { avatarData, CardError, editedCharacter, editedWorldBook, MAX_CARD_BYTES, parseCharacter, parseWorldBook, type Character, type WorldBook } from "./cards.ts";
 import { assembleRoleplay, greetingsOf } from "./assemble.ts";
 import { editMemory, memoryFor, publicMemory, saveMemory } from "./memory.ts";
-import { defaultPreset, importSillyTavernPreset, newId, normalizePersona, normalizePreset, normalizeSettings, type Persona, type Playthrough, type Preset } from "./presets.ts";
+import { composePresets, defaultPreset, importSillyTavernPreset, isPresetId, newId, normalizePersona, normalizePreset, normalizePresetIds, normalizeSettings, playthroughPresetIds, type Persona, type Playthrough, type Preset } from "./presets.ts";
 import { roleplayBrief } from "./prompt.ts";
 import { inferUserNameFromHistory } from "./roleplay.ts";
 import { MAX_ITEMS, TavernStore, type TavernKind } from "./store.ts";
@@ -69,9 +69,16 @@ export function createTavernHttp(options: TavernHttpOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const owns = (_method: string, parts: readonly string[]): boolean => parts[0] === "api" && parts[1] === "tavern";
   const presets = (): Preset[] => [defaultPreset(), ...store.list<Preset>("presets")];
-  const preset = (id: unknown): Preset | null => id === "default" || id === undefined ? defaultPreset() : store.get<Preset>("presets", id);
+  const resolvePreset = (id: unknown): Preset | null => id === "default" ? defaultPreset() : typeof id === "string" ? store.get<Preset>("presets", id) : null;
+  const requestedPresetIds = (body: Row, fallback: readonly string[]): string[] => Array.isArray(body.presetIds)
+    ? normalizePresetIds(body.presetIds)
+    : body.presetId !== undefined
+      ? (isPresetId(body.presetId) ? [body.presetId] : [])
+      : [...fallback];
   const listing = () => {
-    const playthroughs = store.list<Playthrough>("playthroughs").sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
+    const playthroughs = store.list<Playthrough>("playthroughs")
+      .map(row => ({ ...row, presetIds: playthroughPresetIds(row) }))
+      .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
     return {
       characters: store.list<Character>("characters").map(item => characterSummary(item, playthroughs)), worldbooks: store.list<WorldBook>("worldbooks").map(bookSummary),
       presets: presets(), personas: store.list<Persona>("personas"), settings: normalizeSettings(store.settings()), playthroughs,
@@ -82,11 +89,13 @@ export function createTavernHttp(options: TavernHttpOptions) {
   const contextFor = (body: Row) => {
     const character = store.get<Character>("characters", body.characterId);
     if (!character) return null;
-    const chosen = preset(body.presetId ?? normalizeSettings(store.settings()).activePresetId) ?? defaultPreset();
-    const persona = typeof body.personaId === "string" ? store.get<Persona>("personas", body.personaId) : null;
     const settings = normalizeSettings(store.settings());
+    const chosenPresets = requestedPresetIds(body, settings.activePresetIds).map(resolvePreset).filter((item): item is Preset => item !== null);
+    const presetIds = chosenPresets.map(item => item.id);
+    const chosen = composePresets(chosenPresets);
+    const persona = typeof body.personaId === "string" ? store.get<Persona>("personas", body.personaId) : null;
     const books = [...new Set([...ids(body.worldbooks), ...settings.globalWorldbooks])].map(id => store.get<WorldBook>("worldbooks", id)).filter((book): book is WorldBook => book !== null);
-    return { character, preset: chosen, persona, books };
+    return { character, preset: chosen, presetIds, persona, books };
   };
 
   return {
@@ -119,6 +128,19 @@ export function createTavernHttp(options: TavernHttpOptions) {
           if (kind === "presets" && id === "default") return refuse("builtin", "the built-in preset cannot be removed");
           if (!store.remove(kind as TavernKind, id)) return refuse("not_found", "that item is not in the library");
           if (kind === "characters") for (const row of store.list<Playthrough>("playthroughs")) if (row.characterId === id) store.remove("playthroughs", row.id);
+          if (kind === "presets") {
+            const settings = normalizeSettings(store.settings());
+            if (settings.activePresetIds.includes(id!)) {
+              store.saveSettings(normalizeSettings({ activePresetIds: settings.activePresetIds.filter(item => item !== id) }, store.settings()) as unknown as Row);
+            }
+            for (const row of store.list<Playthrough>("playthroughs")) {
+              const currentIds = playthroughPresetIds(row);
+              if (currentIds.includes(id!) || row.presetId === id) {
+                const remaining = currentIds.filter(item => item !== id);
+                store.put("playthroughs", { ...row, presetIds: remaining, presetId: remaining[0] ?? "default" });
+              }
+            }
+          }
           return ok();
         }
         if (method !== "POST") return [405, { error: "method not allowed" }];
@@ -193,8 +215,8 @@ export function createTavernHttp(options: TavernHttpOptions) {
           const modelId = validModelId(body.modelId) ?? normalizeSettings(store.settings()).defaultModelId;
           const playthrough: Playthrough = {
             id: newId("pt"), title: typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 80) : `${context.character.name} #${count + 1}`,
-            characterId: context.character.id, greeting: Math.max(0, Math.trunc(Number(body.greeting) || 0)), presetId: context.preset.id,
-            personaId: context.persona?.id ?? null, worldbooks: ids(body.worldbooks), sessionId: null, createdAt: stamp, lastUsedAt: stamp,
+            characterId: context.character.id, greeting: Math.max(0, Math.trunc(Number(body.greeting) || 0)), presetId: context.presetIds[0] ?? "default",
+            presetIds: context.presetIds, personaId: context.persona?.id ?? null, worldbooks: ids(body.worldbooks), sessionId: null, createdAt: stamp, lastUsedAt: stamp,
             ...(modelId ? { modelId } : {}),
           };
           store.put("playthroughs", playthrough);
@@ -205,9 +227,15 @@ export function createTavernHttp(options: TavernHttpOptions) {
           if (!row) return refuse("not_found", "that playthrough no longer exists");
           const next: Playthrough = { ...row };
           if (typeof body.title === "string" && body.title.trim()) next.title = body.title.trim().slice(0, 80);
-          if (body.presetId !== undefined) {
-            if (!preset(body.presetId)) return refuse("not_found", "that preset is not in the library");
+          if (body.presetIds !== undefined) {
+            if (!Array.isArray(body.presetIds)) return refuse("invalid", "presetIds must be an array");
+            const validIds = normalizePresetIds(body.presetIds).filter(pid => resolvePreset(pid) !== null);
+            next.presetIds = validIds;
+            next.presetId = validIds[0] ?? "default";
+          } else if (body.presetId !== undefined) {
+            if (!resolvePreset(body.presetId)) return refuse("not_found", "that preset is not in the library");
             next.presetId = String(body.presetId);
+            next.presetIds = [String(body.presetId)];
           }
           if (body.personaId !== undefined) {
             if (body.personaId !== null && !store.get<Persona>("personas", body.personaId)) return refuse("not_found", "that persona is not in the library");
@@ -233,7 +261,7 @@ export function createTavernHttp(options: TavernHttpOptions) {
           const history = sample ? [{ role: "user", content: sample }] : [];
           const userName = context.persona?.name || inferUserNameFromHistory(history, "User");
           const assembled = assembleRoleplay({ ...context, userName, greeting: Number(body.greeting) || 0, history, seed: "preview" });
-          return [200, { ok: true, ...assembled, systemChars: assembled.system.length }];
+          return [200, { ok: true, ...assembled, presetIds: context.presetIds, systemChars: assembled.system.length }];
         }
         if (kind === "brief" && parts.length === 3) {
           const character = store.get<Character>("characters", body.characterId);

@@ -37,9 +37,9 @@ export type Preset = {
   sceneState: boolean; suggestions: boolean; continuity: boolean; structuredThinking?: boolean; epistemicFog?: boolean; updatedAt: string;
 };
 export type Persona = { id: string; name: string; description: string; updatedAt: string; avatar?: string; characterIds?: string[] };
-export type Settings = { activePresetId: string; activePersonaId: string | null; globalWorldbooks: string[]; defaultModelId?: string };
+export type Settings = { activePresetId: string; activePresetIds: string[]; activePersonaId: string | null; globalWorldbooks: string[]; defaultModelId?: string };
 export type Playthrough = {
-  id: string; title: string; characterId: string; greeting: number; presetId: string; personaId: string | null;
+  id: string; title: string; characterId: string; greeting: number; presetId: string; presetIds?: string[]; personaId: string | null;
   worldbooks: string[]; sessionId: string | null; createdAt: string; lastUsedAt: string; modelId?: string;
 };
 export type ProviderOption = {
@@ -85,10 +85,10 @@ export const savePreset = (preset: Partial<Preset>) => post<Changed | Failure>(`
 export const importPreset = (json: string, name: string) => post<Changed | Failure>(`${API}/presets/import`, { json, name });
 export const savePersona = (persona: Partial<Persona>) => post<Changed | Failure>(`${API}/personas`, { persona });
 export const saveSettings = (settings: Partial<Settings>) => post<Changed | Failure>(`${API}/settings`, settings);
-export const startPlaythrough = (input: { characterId: string; greeting: number; presetId: string; personaId: string | null; worldbooks: string[]; modelId?: string | null }) =>
+export const startPlaythrough = (input: { characterId: string; greeting: number; presetId?: string; presetIds?: string[]; personaId: string | null; worldbooks: string[]; modelId?: string | null }) =>
   post<Changed | Failure>(`${API}/playthroughs`, input);
 export const renamePlaythrough = (id: string, title: string) => post<Changed | Failure>(`${API}/playthroughs/${encodeURIComponent(id)}`, { title });
-export const updatePlaythrough = (id: string, patch: Partial< Omit<Pick<Playthrough, 'title' | 'presetId' | 'personaId' | 'worldbooks' | 'greeting'>, never> & { modelId?: string | null } >) =>
+export const updatePlaythrough = (id: string, patch: Partial< Omit<Pick<Playthrough, 'title' | 'presetId' | 'presetIds' | 'personaId' | 'worldbooks' | 'greeting'>, never> & { modelId?: string | null } >) =>
   post<Changed | Failure>(`${API}/playthroughs/${encodeURIComponent(id)}`, patch);
 
 /** Read configured & Magpie model profiles exposed by `/api/providers`. */
@@ -244,7 +244,7 @@ export function saveFile(name: string, content: Blob | string, type = 'applicati
   document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
-export const preview = (input: { characterId: string; greeting: number; presetId: string; personaId: string | null; worldbooks: string[]; sample?: string }) =>
+export const preview = (input: { characterId: string; greeting: number; presetId?: string; presetIds?: string[]; personaId: string | null; worldbooks: string[]; sample?: string }) =>
   post<Preview | Failure>(`${API}/preview`, input);
 export const remove = (kind: 'characters' | 'worldbooks' | 'presets' | 'personas' | 'playthroughs', id: string) =>
   del<Changed | Failure>(`${API}/${kind}/${encodeURIComponent(id)}`);

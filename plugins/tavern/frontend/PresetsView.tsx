@@ -20,13 +20,16 @@ const SECTION_EN: Record<SectionId, string> = {
 };
 
 export function PresetsView({ library, busy, focus, run, setLibrary, explain, notify }: ViewProps) {
-  const { t } = useTr();
-  const [selectedId, setSelectedId] = useState(focus ?? library.settings.activePresetId);
+  const { t, tf } = useTr();
+  const activeIds = Array.isArray(library.settings.activePresetIds)
+    ? library.settings.activePresetIds
+    : [library.settings.activePresetId || 'default'];
+  const [selectedId, setSelectedId] = useState(focus ?? activeIds[0] ?? library.presets[0]?.id ?? 'default');
   const selected = library.presets.find(item => item.id === selectedId) ?? library.presets[0]!;
   const [draft, setDraft] = useState<Preset>(selected);
   useEffect(() => { setDraft(selected); }, [selected]);
   const english = useLocale() === 'en';
-  const active = library.settings.activePresetId;
+  const draftOn = activeIds.includes(draft.id);
   const readOnly = !!draft.builtin;
   const dirty = JSON.stringify(draft) !== JSON.stringify(selected);
 
@@ -38,10 +41,28 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
     const result = await savePreset(draft);
     if (failed(result)) explain(result); else { setLibrary(result); notify(t('已保存')); }
   });
-  const activate = (id: string) => run(async () => { const result = await saveSettings({ activePresetId: id }); if (failed(result)) explain(result); else setLibrary(result); });
+  const updateActiveIds = (nextIds: string[]) => run(async () => {
+    const result = await saveSettings({ activePresetIds: nextIds });
+    if (failed(result)) explain(result); else setLibrary(result);
+  });
+  const togglePreset = (id: string) => updateActiveIds(
+    activeIds.includes(id) ? activeIds.filter(item => item !== id) : [...activeIds, id],
+  );
+  const moveActive = (id: string, delta: -1 | 1) => {
+    const index = activeIds.indexOf(id), target = index + delta;
+    if (index < 0 || target < 0 || target >= activeIds.length) return;
+    const next = [...activeIds];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved!);
+    void updateActiveIds(next);
+  };
   const drop = (id: string) => run(async () => {
     const result = await remove('presets', id);
-    if (failed(result)) explain(result); else { setLibrary(result); setSelectedId(result.settings.activePresetId); }
+    if (failed(result)) explain(result); else {
+      setLibrary(result);
+      const nextActive = result.settings.activePresetIds?.[0] ?? result.settings.activePresetId;
+      setSelectedId(result.presets.some(item => item.id === nextActive) ? nextActive : result.presets[0]?.id ?? 'default');
+    }
   });
   const set = <K extends keyof Preset>(key: K, value: Preset[K]) => setDraft(current => ({ ...current, [key]: value }));
   const [dragFrom, setDragFrom] = useState<number | null>(null);
@@ -70,23 +91,45 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
     <aside className="xn-tavern-list" aria-label={t('预设')}>
       <div className="xn-tavern-list__actions">
         <button type="button" className="xn-tavern-button" disabled={busy} onClick={() => void create(library.presets[0]!)}><Plus size={14} aria-hidden="true" />{t('新建')}</button>
+        <span className={`xn-tavern-pill${activeIds.length ? ' xn-tavern-pill--accent' : ''}`}>
+          {activeIds.length ? tf('已启用 {0}', [activeIds.length]) : t('默认兜底')}
+        </span>
       </div>
+      {activeIds.length === 0 && <p className="xn-tavern-muted">{t('未启用预设时，对话将自动使用内置默认预设。')}</p>}
+      {activeIds.length >= 2 && <div className="xn-tavern-preset-stack">
+        <div className="xn-tavern-preset-stack__title">{t('叠加顺序（新对话默认）')}</div>
+        <ol>{activeIds.map((id, index) => {
+          const preset = library.presets.find(item => item.id === id);
+          if (!preset) return null;
+          return <li key={id} data-selected={id === selectedId || undefined}>
+            <span className="xn-tavern-preset-stack__order">#{index + 1}</span>
+            <button type="button" className="xn-tavern-preset-stack__name" onClick={() => setSelectedId(id)}>{preset.name}</button>
+            <button type="button" className="xn-tavern-icon" aria-label={`${t('顺序上移')} ${preset.name}`} disabled={busy || index === 0} onClick={() => moveActive(id, -1)}><ArrowUp size={12} aria-hidden="true" /></button>
+            <button type="button" className="xn-tavern-icon" aria-label={`${t('顺序下移')} ${preset.name}`} disabled={busy || index === activeIds.length - 1} onClick={() => moveActive(id, 1)}><ArrowDown size={12} aria-hidden="true" /></button>
+          </li>;
+        })}</ol>
+      </div>}
       <ul>{library.presets.map(item => {
-        const isOn = item.id === active;
+        const activeIndex = activeIds.indexOf(item.id);
+        const isOn = activeIndex >= 0;
+        const meta = [
+          isOn && activeIds.length > 1 ? `#${activeIndex + 1}` : '',
+          item.builtin ? t('内置') : new Date(item.updatedAt).toLocaleDateString(),
+        ].filter(Boolean).join(' · ');
         return <li key={item.id} className="xn-tavern-list-item" data-selected={item.id === selectedId || undefined}>
           <button type="button" className="xn-tavern-row xn-tavern-row--with-switch" aria-current={item.id === selectedId || undefined} onClick={() => setSelectedId(item.id)}>
             <span className="xn-tavern-row__icon" aria-hidden="true"><SlidersHorizontal size={16} /></span>
-            <span className="xn-tavern-row__text"><strong>{item.name}</strong><small>{item.builtin ? t('内置') : new Date(item.updatedAt).toLocaleDateString()}</small></span>
+            <span className="xn-tavern-row__text"><strong>{item.name}</strong><small>{meta}</small></span>
           </button>
           <button
             type="button"
             role="switch"
             aria-checked={isOn}
             aria-label={`${isOn ? t('关闭') : t('打开')} ${item.name}`}
-            title={isOn ? (item.builtin ? t('内置默认预设兜底启用，打开其他预设时会自动切换') : t('当前启用预设（点击关闭并切回默认）')) : t('点击打开并设为当前预设')}
-            disabled={busy || (isOn && !!item.builtin)}
+            title={isOn ? t('已启用（点击关闭；支持多选叠加）') : t('未启用（点击打开，可与已启用预设叠加）')}
+            disabled={busy}
             className={`xn-tavern-row-switch${isOn ? ' xn-tavern-row-switch--on' : ''}`}
-            onClick={() => void activate(isOn ? 'default' : item.id)}
+            onClick={() => void togglePreset(item.id)}
           >
             <span className="xn-tavern-row-switch__track" aria-hidden="true"><span className="xn-tavern-row-switch__thumb" /></span>
             <span className="xn-tavern-row-switch__label">{isOn ? t('打开') : t('关闭')}</span>
@@ -100,7 +143,9 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
           <label className="xn-tavern-field"><span>{t('名称')}</span><input type="text" value={draft.name} maxLength={60} disabled={readOnly} onChange={event => set('name', event.currentTarget.value)} /></label>
         </div>
         <div className="xn-tavern-hero__actions">
-          {draft.id !== active && <button type="button" className="xn-tavern-button" disabled={busy} onClick={() => void activate(draft.id)}><Star size={14} aria-hidden="true" />{t('设为当前')}</button>}
+          <button type="button" className={draftOn ? 'xn-tavern-button xn-tavern-button--primary' : 'xn-tavern-button'} aria-pressed={draftOn} disabled={busy} onClick={() => void togglePreset(draft.id)}>
+            <Star size={14} aria-hidden="true" fill={draftOn ? 'currentColor' : 'none'} />{draftOn ? t('已启用') : t('启用')}
+          </button>
           <button type="button" className="xn-tavern-button" disabled={busy} onClick={() => void create(draft)}><Copy size={14} aria-hidden="true" />{t('复制')}</button>
           {!readOnly && <ConfirmButton label={t('删除预设')} confirm={t('确认删除')} quiet icon={<Trash2 size={15} aria-hidden="true" />} disabled={busy} onConfirm={() => void drop(draft.id)} />}
         </div>

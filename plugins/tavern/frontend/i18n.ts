@@ -135,6 +135,17 @@ const EN: Record<string, string> = {
   // Tavern 2.5.5: conversation branch tree button
   '会话分支': 'Branches',
   '查看和切换会话分支': 'Inspect and switch conversation branches',
+  // Tavern 2.5.6: multi-select & stacked presets
+  '默认兜底': 'Default fallback',
+  '未启用预设时，对话将自动使用内置默认预设。': 'When no presets are turned on, chats fall back to the built-in preset.',
+  '叠加顺序（新对话默认）': 'Stack order (default for new chats)',
+  '已启用（点击关闭；支持多选叠加）': 'Enabled (click to turn off; multiple presets can stack)',
+  '未启用（点击打开，可与已启用预设叠加）': 'Off (click to enable and stack with active presets)',
+  '已启用': 'Enabled',
+  '未选时自动使用内置默认': 'Falls back to built-in default when empty',
+  '可多选叠加': 'Select multiple to stack',
+  '顺序上移': 'Move earlier in stack',
+  '顺序下移': 'Move later in stack',
 };
 const FORMATS: Record<string, string> = {
   '已整理到第 {0} 轮': 'Up to date through turn {0}', '还没有整理：故事满 {0} 轮后，每次回复结束时在后台整理': 'Not updated yet: once the story has {0} turns, it updates in the background after a reply', '第 {0} 轮': 'turn {0}', '你是 {0}': 'You are {0}', '以 {0} 的身份回应…': 'Reply as {0}…',
@@ -150,6 +161,9 @@ const FORMATS: Record<string, string> = {
   'Magpie 运行中 · {0}': 'Magpie running · {0}',
   'Magpie 已就绪，共加载 {0} 个可用模型/路由组。': 'Magpie ready: {0} models / routing groups available.',
   '已创建 Magpie 酒馆防限流路由组（含 {0} 个模型）并自动选用。': 'Created Magpie Tavern failover group ({0} models) and selected it.',
+  '已启用 {0}': '{0} active',
+  '已选 {0} 个 · 按序号叠加': '{0} selected · stacked in order',
+  '{0} 等 {1} 个预设': '{0} + {1} presets',
 };
 
 /** Translation for the current interface language; re-renders when it changes. */
