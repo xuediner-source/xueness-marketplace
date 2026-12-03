@@ -56,8 +56,10 @@ export function MagpiePanel({ embedded, onModelsChanged, onSelectModel }: Magpie
 
   /** Read magpie's models again (this also updates the list the composer shows), then tell the workbench. */
   const syncModels = useCallback(() => {
+    // The console may also have changed account discovery (its Settings › Privacy), which the strip's switch shows.
+    void refresh();
     void getModels().then(() => changed.current?.()).catch(() => undefined);
-  }, []);
+  }, [refresh]);
   const act = (task: (signal: AbortSignal) => Promise<Status>, pending?: Status["state"]) => {
     if (pending) setStatus(s => s && { ...s, state: pending, error: null });
     void action.run(task).then(next => { if (next) setStatus(next); else void refresh(); });
