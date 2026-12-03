@@ -61,9 +61,9 @@
     "id": "tavern",
     "packageId": "xueness-tavern",
     "version": "2.5.6",
-    "sha256": "9f0bd74baff212d872d3da19158216be3085f56f9fb0658843aee45c485c65b2",
-    "bytes": 398110,
-    "url": "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/xueness-tavern-2.5.6-9f0bd74baff212d8.json.gz",
+    "sha256": "eb2f5d6925e0b3d2ff257eeabe82008f3d6ba6756364d9bfdd14ec6e333f321d",
+    "bytes": 398950,
+    "url": "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/xueness-tavern-2.5.6-eb2f5d6925e0b3d2.json.gz",
     "files": [
       {
         "path": "backend/manifest.json",
@@ -139,14 +139,14 @@
       },
       {
         "path": "frontend/optional-tavern.css",
-        "bytes": 36540,
-        "sha256": "83000f5b9ebd9b03be340525c30bf1c19b84138988055f5bb826f132306bfa9f",
+        "bytes": 36640,
+        "sha256": "46f2ed9f88e7490fd7f09d63efff94566de49b152c34b65f2858bd256de9eade",
         "executable": false
       },
       {
         "path": "frontend/optional-tavern.js",
-        "bytes": 135769,
-        "sha256": "61bad341f748b380951b69ae9880fbc9e5a4157bd742f88ad54f0c84fa879be6",
+        "bytes": 136299,
+        "sha256": "03ab11625d87b7360601bf8005af2eff456aa70f5056ff92eae467401c10141d",
         "executable": false
       }
     ]
