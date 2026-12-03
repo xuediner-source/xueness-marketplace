@@ -127,6 +127,11 @@ const EN: Record<string, string> = {
   '内置默认预设兜底启用，打开其他预设时会自动切换': 'Built-in fallback preset (automatically switches off when another preset is turned on)',
   '当前启用预设（点击关闭并切回默认）': 'Active preset (click to turn off and revert to default)',
   '点击打开并设为当前预设': 'Click to enable as the active preset',
+  // Tavern 2.5.4: inline model selector and reasoning effort controls in ChatStage
+  '当前模型不可用：可在上方直接切换模型。': 'Model unavailable: switch to another model above.',
+  '切换模型': 'Switch model',
+  '切换思考强度': 'Switch thinking effort',
+  '默认模型': 'Default model',
 };
 const FORMATS: Record<string, string> = {
   '已整理到第 {0} 轮': 'Up to date through turn {0}', '还没有整理：故事满 {0} 轮后，每次回复结束时在后台整理': 'Not updated yet: once the story has {0} turns, it updates in the background after a reply', '第 {0} 轮': 'turn {0}', '你是 {0}': 'You are {0}', '以 {0} 的身份回应…': 'Reply as {0}…',

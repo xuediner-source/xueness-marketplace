@@ -5,8 +5,8 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, BookMarked, Brain, ChevronLeft, LogOut, PanelLeft, Square } from 'lucide-react';
-import { get, useLocale } from '@xueness/host';
-import { loadLibrary, type Library } from './api';
+import { get, post, useLocale } from '@xueness/host';
+import { failed, loadLibrary, loadProviderOptions, updatePlaythrough, type Library, type ProviderOption, type RoleplayReasoningEffort } from './api';
 import { age, useTr } from './i18n';
 import { Avatar, remembered } from './shared';
 import { StoryMemoryPanel } from './StoryMemory';
@@ -17,9 +17,16 @@ export type ChatStageProps = {
   sessionId: string; title: string;
   presentation: { plugin: string; assistant: Speaker; user: Speaker | null; reply?: { statusPanel: boolean; suggestions: boolean } | null };
   timeline: ReactNode; notices: ReactNode;
-  running: boolean; stopping: boolean; disabled: boolean; sendDisabled: boolean; modelLabel: string | null; error: string;
+  running: boolean; stopping: boolean; disabled: boolean; sendDisabled: boolean; modelLabel: string | null;
+  modelControls?: ReactNode; modelId?: string | null;
+  error: string;
   draft: string; setDraft(text: string): void; send(text: string): Promise<boolean>; stop(): void;
   openSession(id: string, modelId?: string | null): void; openLibrary(): void; exit(): void;
+};
+
+type SessionModelState = {
+  model_selection?: { provider_id?: string | null; model?: string | null; reasoning_effort?: string | null };
+  levels?: string[];
 };
 
 /** A picture the Tavern API serves (`{ avatar }`), as a data URL; null while loading or when there is none. */
@@ -45,7 +52,12 @@ export function ChatStage(props: ChatStageProps) {
   const [storedMemory, storeMemory] = remembered<'open' | 'closed'>('memory', 'closed', ['open', 'closed']);
   const [storiesOpen, setStoriesOpen] = useState(storedStories === 'open');
   const [memoryOpen, setMemoryOpen] = useState(storedMemory === 'open');
+  const [providers, setProviders] = useState<ProviderOption[]>([]);
+  const [fallbackEffort, setFallbackEffort] = useState<string>('');
+  const [fallbackLevels, setFallbackLevels] = useState<string[]>([]);
   const input = useRef<HTMLTextAreaElement>(null);
+  const prevSessionRef = useRef<string>(sessionId);
+  const prevModelRef = useRef<string | null | undefined>(props.modelId);
 
   // The story list follows the library; it is read again when another story opens or a reply finishes.
   useEffect(() => {
@@ -53,6 +65,20 @@ export function ChatStage(props: ChatStageProps) {
     void loadLibrary().then(result => { if (alive) setLibrary(result); }).catch(() => undefined);
     return () => { alive = false; };
   }, [sessionId, running]);
+
+  // Fallback data load only when running inside an older host without `props.modelControls`.
+  useEffect(() => {
+    if (props.modelControls) return;
+    let alive = true;
+    void loadProviderOptions().then(list => { if (alive) setProviders(list); }).catch(() => undefined);
+    void get<SessionModelState>(`/api/sessions/${encodeURIComponent(sessionId)}/model`).then(state => {
+      if (!alive || !state) return;
+      setFallbackEffort(state.model_selection?.reasoning_effort ?? '');
+      setFallbackLevels(Array.isArray(state.levels) ? state.levels : []);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [sessionId, running, props.modelControls]);
+
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, [sessionId]);
   // The composer grows with its text, up to a few lines.
   useEffect(() => {
@@ -67,6 +93,22 @@ export function ChatStage(props: ChatStageProps) {
     item, character: library?.characters.find(row => row.id === item.characterId) ?? null,
   })), [library]);
   const current = stories.find(story => story.item.sessionId === sessionId) ?? null;
+
+  // Keep the playthrough's preferred model in sync when the user switches model in the stage toolbar.
+  useEffect(() => {
+    if (prevSessionRef.current !== sessionId) {
+      prevSessionRef.current = sessionId;
+      prevModelRef.current = props.modelId;
+      return;
+    }
+    if (props.modelId === undefined || props.modelId === prevModelRef.current) return;
+    prevModelRef.current = props.modelId;
+    if (!current || (current.item.modelId ?? null) === props.modelId) return;
+    void updatePlaythrough(current.item.id, { modelId: props.modelId }).then(result => {
+      if (!failed(result)) setLibrary(result);
+    }).catch(() => undefined);
+  }, [sessionId, props.modelId, current]);
+
   const title = current?.item.title ?? props.title;
   const toggleStories = () => setStoriesOpen(value => { storeStories(value ? 'closed' : 'open'); return !value; });
   const toggleMemory = () => setMemoryOpen(value => { storeMemory(value ? 'closed' : 'open'); return !value; });
@@ -75,6 +117,46 @@ export function ChatStage(props: ChatStageProps) {
     void props.send(draft);
   };
   const backdrop = portrait ?? current?.character?.avatar ?? null;
+  const fallbackModelId = current?.item.modelId ?? '';
+  const handleFallbackModel = async (nextId: string) => {
+    const picked = providers.find(item => item.id === nextId);
+    if (current) {
+      const updated = await updatePlaythrough(current.item.id, { modelId: nextId || null }).catch(() => null);
+      if (updated && !failed(updated)) setLibrary(updated);
+    }
+    if (picked) {
+      await post(`/api/sessions/${encodeURIComponent(sessionId)}/model`, { provider_id: picked.id, model: picked.model }).catch(() => undefined);
+    }
+    props.openSession(sessionId, nextId || null);
+  };
+  const handleFallbackEffort = async (nextEffort: string) => {
+    setFallbackEffort(nextEffort);
+    if (!nextEffort) return;
+    await post<SessionModelState>(`/api/sessions/${encodeURIComponent(sessionId)}/model`, {
+      reasoning_effort: nextEffort as RoleplayReasoningEffort,
+    }).catch(() => undefined);
+  };
+  const effortOptions = fallbackLevels.length ? fallbackLevels : ['none', 'minimal', 'low', 'medium', 'high'];
+  const effortLabel = (level: string): string => ({
+    none: t('关闭思考 (none)'),
+    minimal: t('极速响应 (minimal)'),
+    low: t('轻量思考 · 推荐 (low)'),
+    medium: t('均衡思考 (medium)'),
+    high: t('深度推演 (high)'),
+  }[level] ?? level);
+
+  const fallbackControls = <div className="xn-tv-stage-fallback">
+    <select aria-label={t('切换模型')} title={t('切换模型')} disabled={disabled || running || !providers.length} value={fallbackModelId}
+      onChange={event => void handleFallbackModel(event.currentTarget.value)}>
+      {!fallbackModelId && <option value="">{props.modelLabel ?? t('默认模型')}</option>}
+      {providers.map(item => <option key={item.id} value={item.id}>{item.name || item.model}</option>)}
+    </select>
+    <select aria-label={t('切换思考强度')} title={t('思考强度')} disabled={disabled || running} value={fallbackEffort}
+      onChange={event => void handleFallbackEffort(event.currentTarget.value)}>
+      <option value="">{t('跟随会话默认')}</option>
+      {effortOptions.map(level => <option key={level} value={level}>{effortLabel(level)}</option>)}
+    </select>
+  </div>;
 
   return <section className="xn-tavern xn-tv-stage" data-testid="tavern-chat-stage" data-memory={memoryOpen || undefined} data-stories={storiesOpen || undefined}>
     {backdrop && <div className="xn-tv-stage__backdrop" aria-hidden="true" style={{ backgroundImage: `url("${backdrop}")` }} />}
@@ -109,9 +191,10 @@ export function ChatStage(props: ChatStageProps) {
       <div className="xn-tv-dock">
         {props.notices && <div className="xn-tv-notices">{props.notices}</div>}
         {props.error && <p className="xn-tavern-alert" role="alert"><span>{props.error}</span></p>}
+        <div className="xn-tv-stage-bar">{props.modelControls ?? fallbackControls}</div>
         <form className="xn-tv-composer" data-disabled={disabled || undefined} onSubmit={event => { event.preventDefault(); submit(); }}>
           <textarea ref={input} rows={1} value={draft} disabled={disabled} maxLength={20000} aria-label={t('你的回复')}
-            placeholder={sendDisabled ? t('这个故事的模型现在不可用：在酒馆大厅的存档设置里换一个模型。') : tf('以 {0} 的身份回应…', [presentation.user?.name ?? t('你')])}
+            placeholder={sendDisabled ? t('当前模型不可用：可在上方直接切换模型。') : tf('以 {0} 的身份回应…', [presentation.user?.name ?? t('你')])}
             onChange={event => setDraft(event.currentTarget.value)}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
           {running
