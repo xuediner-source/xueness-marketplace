@@ -11,7 +11,7 @@ const EN: Record<string, string> = {
   "启动": "Start", "停止": "Stop", "重启": "Restart", "重试启动": "Retry start", "重试": "Retry",
   "网关地址": "Gateway URL", "复制网关地址": "Copy gateway URL",
   "账号发现": "Account discovery",
-  "读取你自己已登录的命令行工具账号；关闭后订阅登录也会一并停用。更改会重启 magpie。": "Reads the accounts your own signed-in command-line tools already use. Turning it off also disables subscription sign-ins. Changing it restarts magpie.",
+  "读取你本机已登录的命令行工具账号，订阅登录也需要它；关闭后无法登录订阅账号。它和 magpie 控制台「设置 › 隐私」里的「订阅账号」是同一个开关。": "Reads the accounts your signed-in command-line tools already use, and subscription sign-ins need it too: with it off, no subscription can be signed in. It is the same switch as Subscription accounts in magpie's Settings › Privacy.",
   "最近输出": "Recent output",
   "无法读取 magpie 状态": "Could not read magpie status", "正在加载…": "Loading…", "加载失败": "Failed to load",
   "magpie 未运行": "magpie is not running", "magpie 启动失败": "magpie failed to start",

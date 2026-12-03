@@ -42,7 +42,7 @@ export function StatusStrip({ status, busy, error, onStart, onStop, onRestart, o
       <Switch checked={status.accountDiscovery} disabled={busy || moving} label={t("账号发现")} onChange={onDiscovery} />
       <div>
         <strong>{t("账号发现")}</strong>
-        <p className="xn-mp-muted">{t("读取你自己已登录的命令行工具账号；关闭后订阅登录也会一并停用。更改会重启 magpie。")}</p>
+        <p className="xn-mp-muted">{t("读取你本机已登录的命令行工具账号，订阅登录也需要它；关闭后无法登录订阅账号。它和 magpie 控制台「设置 › 隐私」里的「订阅账号」是同一个开关。")}</p>
       </div>
     </div>
     {error && <Alert text={error} />}

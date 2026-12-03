@@ -22,7 +22,7 @@ Routes marked *(starts)* start magpie on demand when it is stopped; the others n
 | `POST /start` | – | `Status` (waits until ready, at most 60 s) |
 | `POST /stop` | – | `Status` |
 | `POST /restart` | – | `Status` |
-| `POST /settings` | `{accountDiscovery?: boolean}` | `Status` (restarts a running magpie when the value changes) |
+| `POST /settings` | `{accountDiscovery?: boolean}` | `Status` (saved as magpie's own Settings › Privacy › Subscription accounts; a running magpie applies it without a restart) |
 | `GET /console` *(starts)* | – | `{url}`: magpie's own web console, `http://127.0.0.1:<webPort>/?k=<key>` |
 
 ```ts
@@ -33,7 +33,7 @@ type Status = {
   gatewayUrl: string;              // "http://127.0.0.1:<port>/v1" (also while stopped)
   pid: number | null;
   startedAt: string | null;        // ISO time
-  accountDiscovery: boolean;       // false = MAGPIE_NO_ACCOUNTS=1 (also disables subscription sign-ins)
+  accountDiscovery: boolean;       // magpie's own setting (`magpie accounts discovery`); false also refuses subscription sign-ins
   error: string | null;            // last start/stop failure, user-readable
   log: string[];                   // last ≤ 40 lines of magpie's stdout/stderr, secrets not included
 };

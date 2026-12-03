@@ -268,7 +268,11 @@ export function createMagpie(options: MagpieOptions) {
     stop: async () => { await supervisor.stop(); return status(); },
     restart: async () => { await ensure(); await supervisor.restart(); return status(); },
     settings: async (accountDiscovery) => {
-      if (accountDiscovery !== undefined) await supervisor.setAccountDiscovery(accountDiscovery);
+      if (accountDiscovery !== undefined) {
+        await supervisor.setAccountDiscovery(accountDiscovery);
+        // Subscriptions come and go with it, and magpie no longer restarts for it, so read the models again.
+        if (supervisor.status().state === "running") void readModels(false).catch(() => undefined);
+      }
       return status();
     },
     console: async () => {

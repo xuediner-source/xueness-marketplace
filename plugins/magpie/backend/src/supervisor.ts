@@ -10,8 +10,8 @@
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { bundledVersion, ensureLayout, readRuntime, writeRuntime, type Layout, type Runtime } from "./layout.ts";
-import { portBusy, probeGateway, probeWeb, webCall, type Endpoint } from "./client.ts";
+import { bundledVersion, ensureLayout, readAccountDiscovery, readRuntime, writeRuntime, type Layout, type Runtime } from "./layout.ts";
+import { isDict, portBusy, probeGateway, probeWeb, webCall, type Endpoint } from "./client.ts";
 
 const READY_TIMEOUT_MS = 60_000;
 const POLL_MS = 250;
@@ -71,10 +71,19 @@ export class Supervisor {
   private error: string | null = null;
   private version: string | null = null;
   private log: string[] = [];
+  /** The last account-discovery value read from magpie's settings; kept while the file can't be read. */
+  private discovery = true;
+  /**
+   * runtime.json was left by plugin 1.2 or older with discovery off, so a magpie still running from then was
+   * started with MAGPIE_NO_ACCOUNTS=1. magpie reports that variable (`noAccountsEnv`) only while its own
+   * setting is on, so this is the one sure sign. Cleared once such an instance is ended or ours is started.
+   */
+  private legacyInstance: boolean;
 
   constructor(layout: Layout) {
     this.layout = layout;
     this.runtime = readRuntime(layout);
+    this.legacyInstance = this.runtime.legacyDiscoveryOff === true;
   }
 
   get endpoint(): Endpoint {
@@ -84,7 +93,13 @@ export class Supervisor {
   /** The OpenAI-compatible base URL of the gateway, known before it starts. */
   get gatewayUrl(): string { return `http://127.0.0.1:${this.runtime.gatewayPort}/v1`; }
 
-  get accountDiscovery(): boolean { return this.runtime.accountDiscovery; }
+  /** magpie's own setting, so a change made in its console or CLI shows here too. */
+  get accountDiscovery(): boolean {
+    if (this.runtime.legacyDiscoveryOff) return false;
+    const saved = readAccountDiscovery(this.layout);
+    if (saved !== null) this.discovery = saved;
+    return this.discovery;
+  }
 
   private get alive(): boolean {
     if (this.child !== null) return this.child.exitCode === null && this.child.signalCode === null;
@@ -96,11 +111,11 @@ export class Supervisor {
     return {
       state: this.state, version: this.state === "running" ? this.version : null, bundledVersion: bundledVersion(this.layout),
       gatewayUrl: this.gatewayUrl, pid: this.state === "running" || this.state === "starting" ? pid ?? null : null,
-      startedAt: this.startedAt, accountDiscovery: this.runtime.accountDiscovery, error: this.error, log: [...this.log],
+      startedAt: this.startedAt, accountDiscovery: this.accountDiscovery, error: this.error, log: [...this.log],
     };
   }
 
-  /** Adopt a still-running instance of ours without starting anything. */
+  /** Adopt a still-running instance of ours without starting anything (one with discovery forced off is ended instead). */
   async peek(): Promise<void> {
     if (this.starting || this.stopping || this.state === "running" || this.state === "starting") return;
     if (await this.adopt()) { this.state = "running"; this.ready = true; this.error = null; }
@@ -130,13 +145,45 @@ export class Supervisor {
     await this.ensure();
   }
 
-  /** Persist the sign-in discovery choice; a running magpie restarts to pick it up. */
+  /**
+   * Save account discovery as magpie's own setting, so this switch, magpie's Settings › Privacy and
+   * `magpie accounts discovery` are one value. A running magpie takes it through its web API and applies
+   * it at once (no restart); a stopped one through its CLI.
+   */
   async setAccountDiscovery(value: boolean): Promise<void> {
-    if (value === this.runtime.accountDiscovery) return;
-    const wasRunning = this.alive;
-    this.runtime = { ...this.runtime, accountDiscovery: value };
+    if (this.state === "running" && this.ready && this.alive) {
+      await webCall(this.endpoint, "POST", "/api/settings/account-discovery", { off: !value }, SETTINGS_TIMEOUT_MS);
+    } else {
+      if (!existsSync(this.layout.binary)) throw new MagpieStartError("内置的 magpie 程序缺失");
+      ensureLayout(this.layout);
+      await this.discoveryCli(value);
+    }
+    this.discovery = value;
+    this.dropLegacyDiscovery();
+  }
+
+  /** `magpie accounts discovery on|off` with the instance's own environment. */
+  private discoveryCli(value: boolean): Promise<void> {
+    return new Promise((resolve, reject) => {
+      execFile(this.layout.binary, ["accounts", "discovery", value ? "on" : "off"], {
+        cwd: this.layout.root, env: this.childEnv(this.runtime), timeout: SETTINGS_TIMEOUT_MS, windowsHide: true,
+      }, (error) => { if (error) reject(new Error(`magpie accounts discovery ${value ? "on" : "off"} failed: ${error.message}`)); else resolve(); });
+    });
+  }
+
+  /** Carry an "off" saved by plugin 1.2 or older into magpie's own setting, once. */
+  private async moveLegacyDiscovery(): Promise<void> {
+    if (!this.runtime.legacyDiscoveryOff) return;
+    try { await this.discoveryCli(false); } catch (error) { this.note(error instanceof Error ? error.message : String(error)); return; }
+    this.discovery = false;
+    this.dropLegacyDiscovery();
+  }
+
+  private dropLegacyDiscovery(): void {
+    if (!this.runtime.legacyDiscoveryOff) return;
+    const { legacyDiscoveryOff: _moved, ...rest } = this.runtime;
+    this.runtime = rest;
     writeRuntime(this.layout, this.runtime);
-    if (wasRunning) await this.restart();
   }
 
   private async begin(): Promise<void> {
@@ -160,6 +207,7 @@ export class Supervisor {
   private async launch(): Promise<void> {
     if (!existsSync(this.layout.binary)) throw new MagpieStartError("内置的 magpie 程序缺失");
     ensureLayout(this.layout);
+    await this.moveLegacyDiscovery();
     if (await this.adopt()) return;
     const base = this.runtime;
     for (let index = 0; index < PORT_ATTEMPTS; index += 1) {
@@ -171,6 +219,7 @@ export class Supervisor {
       const child = this.spawnServe(next);
       this.child = child;
       if (await this.waitReady(child, next)) {
+        this.legacyInstance = false;
         writeRuntime(this.layout, next);
         this.startedAt = new Date().toISOString();
         await this.afterReady();
@@ -189,7 +238,26 @@ export class Supervisor {
     this.adoptedPid = health.pid;
     this.version = health.version;
     if (health.pid === null) this.adoptedPid = -1;
+    if (this.legacyInstance || await this.discoveryForced()) {
+      // Left by plugin 1.2 or older, started with MAGPIE_NO_ACCOUNTS=1: that variable locks magpie's
+      // Settings › Privacy and refuses every subscription sign-in, so end it and start one without.
+      this.legacyInstance = false;
+      this.note("ending an earlier magpie started with account discovery forced off");
+      try { await webCall(this.endpoint, "POST", "/api/window/quit?now=1", undefined, 3000); } catch { /* fall back to ending the process */ }
+      if (!await this.gone(QUIT_WAIT_MS)) await this.kill();
+      this.adoptedPid = null;
+      this.version = null;
+      return false;
+    }
     return true;
+  }
+
+  /** Whether the running instance has discovery forced off by its environment rather than its setting. */
+  private async discoveryForced(): Promise<boolean> {
+    try {
+      const settings = await webCall(this.endpoint, "GET", "/api/settings", undefined, 3000);
+      return isDict(settings) && settings["noAccountsEnv"] === true;
+    } catch { return false; }
   }
 
   private childEnv(runtime: Runtime): NodeJS.ProcessEnv {
@@ -206,7 +274,8 @@ export class Supervisor {
     env["MAGPIE_WEB_KEY"] = runtime.webKey;
     env["DO_NOT_TRACK"] = "1";
     env["MAGPIE_NO_STATS"] = "1";
-    if (!runtime.accountDiscovery) env["MAGPIE_NO_ACCOUNTS"] = "1";
+    // Never MAGPIE_NO_ACCOUNTS: it would override magpie's own Privacy setting, which its console and its
+    // "accounts are off" error tell the user to change. Discovery is that setting alone (setAccountDiscovery).
     return env;
   }
 

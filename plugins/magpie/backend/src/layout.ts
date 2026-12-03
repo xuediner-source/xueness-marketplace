@@ -46,7 +46,12 @@ export interface Runtime {
   readonly gatewayPort: number;
   readonly webPort: number;
   readonly webKey: string;
-  readonly accountDiscovery: boolean;
+  /**
+   * Plugin 1.2 and older kept account discovery here (`accountDiscovery: false`) and forced it off with
+   * MAGPIE_NO_ACCOUNTS, which also locked magpie's own Settings › Privacy. An "off" left here is moved
+   * into magpie's own setting at the next start (`Supervisor.moveLegacyDiscovery`).
+   */
+  readonly legacyDiscoveryOff?: true;
 }
 
 function port(value: unknown): number | null {
@@ -63,7 +68,6 @@ function freshRuntime(env: NodeJS.ProcessEnv): Runtime {
     gatewayPort: configuredPort(env["XUENESS_MAGPIE_PORT"], DEFAULT_GATEWAY_PORT),
     webPort: configuredPort(env["XUENESS_MAGPIE_WEB_PORT"], DEFAULT_WEB_PORT),
     webKey: randomBytes(16).toString("hex"),
-    accountDiscovery: true,
   };
 }
 
@@ -76,7 +80,7 @@ export function readRuntime(layout: Layout): Runtime {
     const webKey = value["webKey"];
     if (gatewayPort !== null && webPort !== null && gatewayPort !== webPort
       && typeof webKey === "string" && KEY_PATTERN.test(webKey)) {
-      return { apiVersion: 1, gatewayPort, webPort, webKey, accountDiscovery: value["accountDiscovery"] !== false };
+      return { apiVersion: 1, gatewayPort, webPort, webKey, ...(value["accountDiscovery"] === false ? { legacyDiscoveryOff: true } : {}) };
     }
   } catch { /* first run, or a corrupt file: start from a fresh identity */ }
   return freshRuntime(layout.env);
@@ -93,7 +97,26 @@ export function ensureLayout(layout: Layout): void {
 
 export function writeRuntime(layout: Layout, runtime: Runtime): void {
   ensureLayout(layout);
-  writeAtomic(join(layout.root, RUNTIME_FILE), `${JSON.stringify(runtime, null, 2)}\n`);
+  const { legacyDiscoveryOff, ...rest } = runtime;
+  // An "off" not yet moved into magpie stays in the file in its old form, so it is moved at a later start.
+  const saved = legacyDiscoveryOff ? { ...rest, accountDiscovery: false } : rest;
+  writeAtomic(join(layout.root, RUNTIME_FILE), `${JSON.stringify(saved, null, 2)}\n`);
+}
+
+/**
+ * Whether magpie reads agents' sign-ins and serves subscriptions: magpie's own saved setting
+ * (Settings › Privacy › Subscription accounts, `magpie accounts discovery on|off`), which the console,
+ * the CLI and the panel's switch all change. No settings file yet means on (magpie's default);
+ * null when the file can't be read or parsed, so the caller keeps what it knew.
+ */
+export function readAccountDiscovery(layout: Layout): boolean | null {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(layout.config, "magpie", "settings.json"), "utf8"));
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+    return (value as Record<string, unknown>)["noAccountDiscovery"] !== true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? true : null;
+  }
 }
 
 /** The version pinned in `upstream.json`, which the packaging step copies next to the program. */
