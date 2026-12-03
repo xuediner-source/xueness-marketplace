@@ -1,3 +1,11 @@
+/**
+ * Tavern: roleplay with SillyTavern-compatible character cards, world books, prompt presets and personas.
+ * An official optional plugin, downloaded from the plugin center; off until installed and enabled.
+ *
+ * Cards and books are imported as data. A roleplay chat is an ordinary Xueness session that the Tavern
+ * starts and tags with a playthrough; for those sessions the host calls `prepareRoleplayRequest` before
+ * each model request, and the request is rebuilt from the character, persona, preset and world books.
+ */
 import { definePlugin, type BundledPlugin } from "@xueness/kernel";
 import manifest from "../manifest.json" with { type: "json" };
 

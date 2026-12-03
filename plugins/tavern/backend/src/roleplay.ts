@@ -1,6 +1,21 @@
 /**
- * Roleplay mode (Tavern v2.5):
- * - Automatically infers protagonist `userName` from first-turn character sheets when Persona is unset.
+ * Roleplay mode: the request hook the host calls for sessions the Tavern started.
+ *
+ * A Tavern chat is an ordinary Xueness session tagged `plugin_refs.tavern = <playthrough id>`. Before each
+ * model request the host hands the request here. The playthrough names the character, preset, persona and
+ * world books; this module rebuilds the request around them:
+ *
+ *   system      the preset's sections (main prompt, persona, character, world information, examples)
+ *   greeting    the chosen opening, as the character's first message (the journal never holds it)
+ *   history     the chat itself; workspace context, memory and tool catalogs are left out
+ *   author's note  appended to the user turn at the preset's depth
+ *   post-history   appended to the latest user turn
+ *
+ * Workspace tools are removed unless the preset keeps them. The session journal is never rewritten:
+ * this is the request view only.
+ *
+ * Since Tavern 2.5:
+ * - Infers the protagonist's name from the chat (「姓名：…」) when no persona is set.
  * - Injects `atDepthEntries` (`position: 4`) into chat history at their requested depth (preserving strict
  *   user/assistant role alternation so OpenAI/Spark/Claude/Gemini gateways never reject mid-chat system turns).
  * - Exposes `tavernMeta` telemetry (inferred name, dropped count/names, active/at-depth counts).
@@ -132,7 +147,9 @@ export function roleplayPresentation(options: { stateDir: string }, session: Row
   const { playthrough, character, preset, persona } = context;
   const greetings = greetingsOf(character), index = Math.max(0, Math.min(greetings.length - 1, Math.trunc(playthrough.greeting) || 0));
   const messages = Array.isArray(session.messages) ? session.messages.filter(isObject) : [];
-  const inferredName = persona?.name || inferUserNameFromHistory(messages, "User");
+  // Without a persona, a name the user gave in the chat (「姓名：…」) labels them; with neither, no label is shown.
+  const inferred = persona ? "" : inferUserNameFromHistory(messages, "");
+  const inferredName = persona?.name || inferred || "User";
   const values = { char: character.name, user: inferredName, persona: persona?.description ?? "", description: character.description, personality: character.personality, scenario: character.scenario };
   const seed = `${sessionId}:0`;
   const text = greetings.length && preset.greetingInHistory ? fillMacros(fillMacros(greetings[index]!, values, seed), values, seed).trim() : "";
@@ -140,7 +157,7 @@ export function roleplayPresentation(options: { stateDir: string }, session: Row
   return {
     plugin: "tavern", panel: "tavern", chat: true, stage: true,
     assistant: { name: character.name, avatarUrl: picture("characters", character.id, !!character.avatar) },
-    user: persona ? { name: persona.name, avatarUrl: picture("personas", persona.id, !!persona.avatar) } : { name: inferredName, avatarUrl: null },
+    user: persona ? { name: persona.name, avatarUrl: picture("personas", persona.id, !!persona.avatar) } : inferred ? { name: inferred, avatarUrl: null } : null,
     opening: text ? { text, index, total: greetings.length } : null,
     reply: { statusPanel: preset.sceneState, suggestions: preset.suggestions },
   };

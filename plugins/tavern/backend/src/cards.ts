@@ -1,8 +1,14 @@
 /**
- * SillyTavern-compatible character cards and world books, read as data (Tavern v2.5).
+ * SillyTavern-compatible character cards and world books, read as data.
  *
- * Adds first-class support for `at_depth` (`position: 4`), per-entry `depth`/`role`,
- * per-entry `scanDepth`, and `ignoreBudget` while remaining backwards-compatible with v2.4 cards/books.
+ * Accepted character cards: V1 (flat fields), V2 (`spec: "chara_card_v2"`, fields under `data`) and V3
+ * (`chara_card_v3`). A PNG card carries the same JSON in a text chunk; the page extracts it in the browser, so
+ * this module only ever sees JSON text. World books are SillyTavern world-info files (`entries` as a map or a
+ * list) and the `character_book` embedded in a V2/V3 card. Everything is bounded and copied field by field;
+ * unknown fields are dropped, and nothing in a card is executed or fetched.
+ *
+ * Since Tavern 2.5: `at_depth` (`position: 4`) with per-entry `depth`/`role`, per-entry `scanDepth`, and
+ * `ignoreBudget`, backwards-compatible with 2.4 cards and books.
  */
 import { createHash, randomBytes } from "node:crypto";
 

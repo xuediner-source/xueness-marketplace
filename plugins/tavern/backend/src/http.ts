@@ -1,3 +1,35 @@
+/**
+ * `/api/tavern`: the library, presets, personas, settings, playthroughs and the prompt preview.
+ *
+ *   GET    /api/tavern                          everything the panel lists (summaries)
+ *   GET    /api/tavern/characters/:id           one character in full
+ *   GET    /api/tavern/avatars/:kind/:id        { avatar } of a character or persona (the conversation view reads it)
+ *   POST   /api/tavern/characters               { card, fileName?, avatar? }   card is JSON text (the page reads PNG cards)
+ *                                               { character }                  a new character written in the panel
+ *   POST   /api/tavern/characters/:id           { character }                  change the fields it names (favorite, avatar: null, …)
+ *   DELETE /api/tavern/characters/:id
+ *   GET    /api/tavern/worldbooks/:id           one book with its entries
+ *   POST   /api/tavern/worldbooks               { book, fileName? }            import
+ *                                               { create: { name, description? } }   a new, empty book
+ *   POST   /api/tavern/worldbooks/:id           { book: { name?, description?, entries? } }   edit; or the older
+ *                                               { entries: [{ index, enabled?, constant? }] } switches
+ *   DELETE /api/tavern/worldbooks/:id
+ *   POST   /api/tavern/presets                  { preset }            create or update
+ *   POST   /api/tavern/presets/import           { json, name? }       a SillyTavern chat-completion preset
+ *   DELETE /api/tavern/presets/:id
+ *   POST   /api/tavern/personas                 { persona }           create or update
+ *   DELETE /api/tavern/personas/:id
+ *   POST   /api/tavern/settings                 { activePresetId?, activePersonaId?, globalWorldbooks? }
+ *   POST   /api/tavern/playthroughs             { characterId, greeting?, presetId?, personaId?, worldbooks?, title? }
+ *   POST   /api/tavern/playthroughs/:id         { title?, presetId?, personaId?, worldbooks?, greeting? }   takes effect on the next request
+ *   DELETE /api/tavern/playthroughs/:id         forgets the playthrough; the chat session stays
+ *   POST   /api/tavern/preview                  { characterId, greeting?, presetId?, personaId?, worldbooks?, sample? }
+ *   POST   /api/tavern/brief                    Tavern 1's opening message, kept for older pages
+ *   GET    /api/tavern/memory/:sessionId        { memory } the story memory of one roleplay chat (empty until it has one)
+ *   POST   /api/tavern/memory/:sessionId        { mode?, interval?, entries?, rebuild? }   the user's changes
+ *
+ * Refused requests answer 200 with `ok: false` and a stable code. No model request is made here.
+ */
 import { avatarData, CardError, editedCharacter, editedWorldBook, MAX_CARD_BYTES, parseCharacter, parseWorldBook, type Character, type WorldBook } from "./cards.ts";
 import { assembleRoleplay, greetingsOf } from "./assemble.ts";
 import { editMemory, memoryFor, publicMemory, saveMemory } from "./memory.ts";

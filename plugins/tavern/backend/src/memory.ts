@@ -1,9 +1,24 @@
 /**
- * Story memory (Tavern v2.5):
- * - Strips `<StatusBlocks>` and `<details><summary>查看状态栏...</summary>...</details>` before summarizing
- *   so long status panels don't eat story-memory token budgets.
- * - Requests `reasoningEffort: "none"` and raises `maxOutputTokens` to `6000` so thinking models never truncate JSON.
- * - Fixes silent turn-skip bug: failed jobs increment `failures` + `lastError` without advancing `turnHashes`.
+ * Story memory: what one roleplay chat must not forget once the scene has moved on — key events, relationships,
+ * promises, important items and lasting facts. It is kept per chat (session), in the Tavern's own store, and is
+ * separate from Xueness's cross-session memory (记忆之海), which a roleplay request never carries.
+ *
+ * Modes:
+ *   auto     after a reply, once `interval` new turns have gone by, the host asks the chat's own model (in the
+ *            background, off the reply's path) for the updated list; entries the user wrote are never rewritten
+ *   manual   only what the user writes
+ *   off      nothing is kept or sent
+ *
+ * Every entry remembers the turn it comes from, and the memory keeps a short hash of each turn it has read, so a
+ * rewind, an edited message or another version of a reply drops what came from the changed turns.
+ *
+ * Since Tavern 2.5:
+ * - Status blocks, reply options and inventory JSON are stripped before summarizing (`cleanStoryReplyForMemory`).
+ * - The job asks for `reasoningEffort: "none"` (honoured by hosts that pass it on, Xueness 0.2.6 and later) and
+ *   allows 6000 output tokens, so a thinking model does not cut the JSON short.
+ * - A failed update never skips turns. It is retried once on the next reply; after that it waits for more new
+ *   turns before asking again (`retryAt`, doubling up to a cap), so a model that keeps failing does not get one
+ *   extra background request after every reply. "Rebuild" in the memory drawer clears the back-off.
  */
 import { createHash } from "node:crypto";
 import { newId } from "./presets.ts";
@@ -18,6 +33,8 @@ export interface MemoryEntry { id: string; kind: MemoryKind; text: string; turn:
 export interface StoryMemory {
   id: string; title: string; mode: MemoryMode; interval: number; entries: MemoryEntry[];
   turnHashes: string[]; coveredTurns: number; updatedAt: string | null; lastError: string | null; failures: number;
+  /** After repeated failures: the completed-turn count at which the next automatic update may run (0: no wait). */
+  retryAt: number;
 }
 export interface StoryTurn { turn: number; user: string; reply: string }
 export interface MemoryJob {
@@ -30,6 +47,11 @@ export interface MemoryJob {
 export const DEFAULT_INTERVAL = 4;
 export const MAX_ENTRIES = 80;
 const MAX_AUTO = 40, MAX_TEXT = 240, MAX_TURNS_PER_JOB = 12, JOB_CHARS = 24_000;
+/** Longest wait, in new turns, between automatic retries of a failing update. */
+const MAX_RETRY_WAIT = 64;
+/** Turns to wait after the `failures`-th failure in a row: none after the first, then `interval`, doubling. */
+export const retryWait = (failures: number, interval: number): number =>
+  failures < 2 ? 0 : Math.min(MAX_RETRY_WAIT, interval * 2 ** Math.min(failures - 2, 4));
 const SESSION_ID = /^[0-9a-f]{32}$/;
 const isObject = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const oneLine = (value: unknown, max: number): string => typeof value === "string"
@@ -52,7 +74,7 @@ function normalizeEntry(raw: unknown, fallback: "auto" | "user", maxTurn = Numbe
 }
 
 export function emptyMemory(sessionId: string): StoryMemory {
-  return { id: sessionId, title: "story memory", mode: "auto", interval: DEFAULT_INTERVAL, entries: [], turnHashes: [], coveredTurns: 0, updatedAt: null, lastError: null, failures: 0 };
+  return { id: sessionId, title: "story memory", mode: "auto", interval: DEFAULT_INTERVAL, entries: [], turnHashes: [], coveredTurns: 0, updatedAt: null, lastError: null, failures: 0, retryAt: 0 };
 }
 
 export function normalizeMemory(raw: unknown, sessionId: string): StoryMemory {
@@ -67,6 +89,7 @@ export function normalizeMemory(raw: unknown, sessionId: string): StoryMemory {
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : null,
     lastError: typeof raw.lastError === "string" ? raw.lastError.slice(0, 300) : null,
     failures: Math.min(99, whole(raw.failures)),
+    retryAt: Math.min(100_000, whole(raw.retryAt)),
   };
 }
 
@@ -82,7 +105,7 @@ export function memoryFor(store: TavernStore, sessionId: string, forkParent?: un
     const source = readMemory(store, forkParent.sourceId), turn = whole(forkParent.turn);
     if (source) {
       const turnHashes = source.turnHashes.slice(0, turn);
-      return { stored: false, memory: { ...source, id: sessionId, turnHashes, coveredTurns: turnHashes.length, lastError: null, failures: 0,
+      return { stored: false, memory: { ...source, id: sessionId, turnHashes, coveredTurns: turnHashes.length, lastError: null, failures: 0, retryAt: 0,
         entries: source.entries.filter(entry => entry.source === "user" || entry.turn <= turn).map(entry => ({ ...entry })) } };
     }
   }
@@ -94,7 +117,7 @@ export function saveMemory(store: TavernStore, memory: StoryMemory): void {
 }
 
 export const publicMemory = (memory: StoryMemory) => {
-  const { turnHashes: _hashes, failures: _failures, ...shown } = memory;
+  const { turnHashes: _hashes, failures: _failures, retryAt: _retryAt, ...shown } = memory;
   return { ...shown, coveredTurns: memory.turnHashes.length };
 };
 
@@ -105,7 +128,7 @@ export function editMemory(current: StoryMemory, body: Row): StoryMemory {
   if (Array.isArray(body.entries)) next.entries = body.entries.map(entry => normalizeEntry(entry, "user")).filter((entry): entry is MemoryEntry => entry !== null).slice(0, MAX_ENTRIES);
   if (body.rebuild === true) {
     next.entries = next.entries.filter(entry => entry.source === "user");
-    next.turnHashes = []; next.lastError = null; next.failures = 0;
+    next.turnHashes = []; next.lastError = null; next.failures = 0; next.retryAt = 0;
   }
   next.coveredTurns = next.turnHashes.length;
   return next;
@@ -193,8 +216,9 @@ export function memoryJob(store: TavernStore, input: MemoryJobInput): MemoryJob 
   while (same < memory.turnHashes.length && same < hashes.length && memory.turnHashes[same] === hashes[same]) same += 1;
   const keep = (entry: MemoryEntry): boolean => entry.source === "user" || entry.turn <= same;
   if (same < memory.turnHashes.length) {
-    saveMemory(store, { ...memory, entries: memory.entries.filter(keep), turnHashes: hashes.slice(0, same), lastError: null, failures: 0 });
-  }
+    // Turns it had read changed: forget what came from them; the next update reads them again.
+    saveMemory(store, { ...memory, entries: memory.entries.filter(keep), turnHashes: hashes.slice(0, same), lastError: null, failures: 0, retryAt: 0 });
+  } else if (memory.retryAt > 0 && hashes.length < memory.retryAt) return null; // backing off after repeated failures
   if (hashes.length - same < memory.interval) return null;
 
   const batch: StoryTurn[] = [];
@@ -226,17 +250,17 @@ export function memoryJob(store: TavernStore, input: MemoryJobInput): MemoryJob 
       if (latest.mode !== "auto" || latest.turnHashes.join() !== hashes.slice(0, same).join()) return false;
       const parsed = text === null ? null : parseMemoryReply(text, through);
       if (!parsed) {
-        // Never advance `turnHashes` on failure: keep uncovered turns intact so retries never permanently drop story beats.
+        // Never advance `turnHashes` on failure, so no story turn is skipped; back off instead of asking after every reply.
+        const failures = Math.min(99, latest.failures + 1), wait = retryWait(failures, latest.interval);
         saveMemory(store, {
-          ...latest,
-          failures: Math.min(99, latest.failures + 1),
+          ...latest, failures, retryAt: wait ? hashes.length + wait : 0,
           lastError: text === null ? "model_request_failed" : "unusable_reply",
         });
         return false;
       }
       const userEntries = latest.entries.filter(entry => entry.source === "user");
       const autoEntries: MemoryEntry[] = parsed.map(entry => ({ ...entry, id: newId("mem"), source: "auto" }));
-      saveMemory(store, { ...latest, entries: [...autoEntries, ...userEntries].slice(0, MAX_ENTRIES), turnHashes: hashes.slice(0, through), updatedAt: now(), lastError: null, failures: 0 });
+      saveMemory(store, { ...latest, entries: [...autoEntries, ...userEntries].slice(0, MAX_ENTRIES), turnHashes: hashes.slice(0, through), updatedAt: now(), lastError: null, failures: 0, retryAt: 0 });
       return hashes.length - through >= latest.interval;
     },
   };

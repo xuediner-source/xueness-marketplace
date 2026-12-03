@@ -1,3 +1,11 @@
+/**
+ * The opening brief of a roleplay: the character, the scenario, the world information that applies at the
+ * start, example dialogue and the greeting to open with. It is ordinary text that the person sends as the
+ * first message of a new chat, so the session, its permissions and its model are the workbench's own.
+ *
+ * World information is chosen once, here: entries marked constant, plus entries whose keys occur in the
+ * scenario or the chosen greeting. Entries are not re-evaluated on later turns.
+ */
 import type { BookEntry, Character, WorldBook } from "./cards.ts";
 
 const MAX_WORLD_CHARS = 16_000, MAX_BRIEF_CHARS = 60_000;
@@ -34,7 +42,7 @@ export function roleplayBrief(input: BriefInput): Brief {
   const section = (title: string, body: string): string => body ? `## ${title}\n${body}` : "";
   const parts = [
     `# Roleplay: ${character.name}`,
-    `You are playing ${character.name} in an interactive story with ${user}. Stay in character for the whole conversation. Render outcomes for ${user}'s explicitly stated actions without inventing unprompted decisions or lines for ${user}.`,
+    `You are playing ${character.name} in an interactive story with ${user}. Stay in character for the whole conversation. Write only ${character.name}'s words, actions and narration; never write ${user}'s lines or decide what ${user} does, but do narrate the immediate result of what ${user} just did. This is a conversation, not a workspace task: do not call tools, read files or run commands unless ${user} explicitly asks for that.`,
     section("Instructions from the card", fill(character.systemPrompt)),
     section(`Who ${character.name} is`, fill(character.description)),
     section("Personality", fill(character.personality)),
