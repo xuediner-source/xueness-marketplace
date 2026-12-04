@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Xueness Remote</string>
+    <string name="default_computer_name">Computer</string>
+
+    <!-- Onboarding & idle panels -->
+    <string name="onboarding_guide">1. Open Xueness on your computer and enable "Phone Remote" in Settings → Plugins.\n2. Open Settings → Phone Remote and verify the service is listening (allow "Private networks" if Windows Firewall prompts).\n3. Click "Generate pairing QR code", then scan it or paste the pairing link below.</string>
+    <string name="ready_to_connect">Paired with "%1$s". Tap "Reconnect" to open your computer\'s workspace.</string>
+    <string name="status_connecting">Connecting to "%1$s"…</string>
+    <string name="status_pairing">Pairing with "%1$s"…</string>
+
+    <!-- Buttons -->
+    <string name="btn_scan">Scan QR Code</string>
+    <string name="btn_paste">Paste Pairing Link</string>
+    <string name="btn_retry">Reconnect</string>
+    <string name="btn_forget">Forget This Computer</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="btn_pair">Pair</string>
+    <string name="btn_confirm_pair">Confirm Pairing</string>
+    <string name="btn_forget_confirm">Forget</string>
+    <string name="btn_open_settings">Open Settings</string>
+    <string name="btn_ok">OK</string>
+    <string name="btn_connection_menu">Manage</string>
+
+    <!-- Connection strip & menu -->
+    <string name="network_lan">LAN</string>
+    <string name="network_tailscale">Tailscale</string>
+    <string name="connection_bar_label">%1$s · %2$s</string>
+    <string name="cd_connection_menu">Connection management and re-pairing</string>
+    <string name="connection_menu_message">Address: %1$s (%2$s)\n\nCertificate Fingerprint (SHA-256):\n%3$s</string>
+    <string name="toast_switched_origin">Switched "%1$s" to %2$s</string>
+
+    <!-- Dialogs -->
+    <string name="forget_confirm_message">Forgetting this computer clears cached session data and requires scanning a new QR code. Please also remove this phone on your computer.</string>
+    <string name="paste_dialog_title">Paste Pairing Link</string>
+    <string name="paste_dialog_hint">xueness-remote://v1?…</string>
+    <string name="scan_prompt">Scan the QR code in Settings → Phone Remote on your computer</string>
+
+    <!-- External deep-link confirmation -->
+    <string name="confirm_pair_title">Confirm New Computer Pairing</string>
+    <string name="confirm_pair_message">Computer: %1$s\nAddress &amp; Port: %2$s (port %3$d)\n\nCertificate Fingerprint (SHA-256):\n%4$s\n\nVerify that this matches Settings → Phone Remote on your computer.</string>
+    <string name="confirm_pair_replace_warning">Warning: Currently paired with "%1$s". Confirming will replace it and clear your current session.\n\n</string>
+
+    <!-- Camera & photo dialogs -->
+    <string name="camera_permission_title">Camera Permission Needed</string>
+    <string name="camera_permission_photo_message">Camera permission is required to take a photo. You can open App Settings to enable it, or pick a photo from your gallery instead.</string>
+    <string name="camera_permission_scan_message">Camera permission is required to scan the pairing QR code. Open App Settings to enable it, or tap "Paste Pairing Link" instead.</string>
+    <string name="camera_unavailable_title">Camera Unavailable</string>
+    <string name="camera_unavailable_message">No camera app was found on this device. Please choose a photo from your gallery instead.</string>
+
+    <!-- Errors -->
+    <string name="err_invalid_link">This is not a valid Xueness pairing QR code or link.\n\nEnable "Phone Remote" in Settings → Plugins on your computer, then open Settings → Phone Remote and generate a pairing QR code.</string>
+    <string name="err_invalid_link_title">Invalid Pairing Link</string>
+    <string name="err_revoked">This phone has been removed on the computer and local session data has been cleared.\n\nGenerate a new QR code in Settings → Phone Remote on your computer to pair again.</string>
+    <string name="err_plugin_disabled">"Phone Remote" is currently disabled on your computer.\n\nRe-enable it in Xueness Settings → Plugins on your computer, then tap Reconnect.</string>
+    <string name="err_rate_limited">Too many failed attempts. The computer has paused connections from this address for 10 minutes.</string>
+    <string name="err_too_many_devices">The computer has reached the paired device limit. Remove a phone in Settings → Phone Remote on your computer first.</string>
+    <string name="err_code_invalid">The pairing code is invalid or expired (valid for 5 minutes). Generate a new QR code in Settings → Phone Remote on your computer.</string>
+    <string name="err_source_refused">The computer refused this network source (only LAN or Tailscale addresses are allowed). Make sure both devices share a local network or Tailscale without a public proxy.</string>
+    <string name="err_cert_mismatch">The computer\'s certificate does not match the paired fingerprint, so the connection was refused.\n\nIf the computer regenerated its certificate, tap "Forget This Computer" and pair again.</string>
+    <string name="err_pairing_rejected">The computer rejected the pairing request (HTTP %1$d). Generate a new QR code in Settings → Phone Remote and try again.</string>
+    <string name="err_save_failed">Failed to save pairing credentials securely on this device. Please try again.</string>
+    <string name="err_disconnected">Connection to "%1$s" was interrupted. Tap "Reconnect" to try again.</string>
+    <string name="err_renderer_gone">The page renderer exited unexpectedly. Tap "Reconnect" to recover.</string>
+    <string name="err_unreachable_timeout">Timed out connecting to "%1$s" (tried: %2$s).\n\nCheck that:\n• Xueness is running on your computer and "Phone Remote" is enabled in Settings → Plugins\n• Both devices are on the same Wi-Fi or the same Tailscale account\n• Windows Firewall allows Xueness on "Private networks"\n• If your computer\'s IP changed (DHCP), tap "Forget This Computer" and re-scan</string>
+    <string name="err_unreachable_refused">Connection refused by "%1$s" (tried: %2$s).\n\nCheck that:\n• Xueness is running and "Phone Remote" is listening\n• Windows Firewall allows Xueness on "Private networks"\n• If the IP or port changed, tap "Forget This Computer" and re-scan</string>
+    <string name="err_unreachable_generic">Unable to reach "%1$s" (tried: %2$s).\n\nCheck that:\n• Xueness is running and "Phone Remote" is enabled in Settings → Plugins\n• Both devices share the same Wi-Fi or Tailscale account\n• Windows Firewall allows Xueness on "Private networks"\n• If your computer\'s IP changed, forget this computer and re-scan</string>
+    <string name="err_pair_unreachable_timeout">Timed out while pairing with "%1$s" (tried: %2$s).\n\nEnsure both devices share Wi-Fi or Tailscale and Windows Firewall allows Xueness on "Private networks".</string>
+    <string name="err_pair_unreachable_refused">Pairing connection was refused by "%1$s" (tried: %2$s).\n\nEnsure Xueness is running, "Phone Remote" is listening, and Windows Firewall allows "Private networks".</string>
+    <string name="err_pair_unreachable_generic">Could not reach "%1$s" to pair (tried: %2$s).\n\nEnsure both devices share Wi-Fi or Tailscale and your computer\'s firewall allows "Private networks".</string>
+</resources>

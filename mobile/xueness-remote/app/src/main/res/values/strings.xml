@@ -1,4 +1,71 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Xueness 遥控</string>
+    <string name="default_computer_name">电脑</string>
+
+    <!-- Onboarding & idle panels -->
+    <string name="onboarding_guide">1. 在电脑上打开 Xueness，先到「设置 → 插件」启用「手机遥控」。\n2. 打开「设置 → 手机遥控」，确认服务已开启（Windows 首次弹出防火墙提示时请勾选「专用网络」）。\n3. 点击「生成配对二维码」，再用下方按钮扫码或粘贴配对链接。</string>
+    <string name="ready_to_connect">已配对「%1$s」。点击「重新连接」即可打开电脑页面。</string>
+    <string name="status_connecting">正在连接「%1$s」…</string>
+    <string name="status_pairing">正在与「%1$s」配对…</string>
+
+    <!-- Buttons -->
+    <string name="btn_scan">扫码配对</string>
+    <string name="btn_paste">粘贴配对链接</string>
+    <string name="btn_retry">重新连接</string>
+    <string name="btn_forget">忘记这台电脑</string>
+    <string name="btn_cancel">取消</string>
+    <string name="btn_pair">配对</string>
+    <string name="btn_confirm_pair">确认配对</string>
+    <string name="btn_forget_confirm">忘记</string>
+    <string name="btn_open_settings">去设置开启</string>
+    <string name="btn_ok">知道了</string>
+    <string name="btn_connection_menu">管理</string>
+
+    <!-- Connection strip & menu -->
+    <string name="network_lan">局域网</string>
+    <string name="network_tailscale">Tailscale</string>
+    <string name="connection_bar_label">%1$s · %2$s</string>
+    <string name="cd_connection_menu">连接管理与重新配对</string>
+    <string name="connection_menu_message">当前地址：%1$s（%2$s）\n\n证书指纹（SHA-256）：\n%3$s</string>
+    <string name="toast_switched_origin">已切换至「%1$s」的 %2$s 连接</string>
+
+    <!-- Dialogs -->
+    <string name="forget_confirm_message">忘记这台电脑后需要重新扫码配对，并会清除当前页面缓存与登录状态。也请在电脑上移除这台手机。</string>
+    <string name="paste_dialog_title">粘贴配对链接</string>
+    <string name="paste_dialog_hint">xueness-remote://v1?…</string>
+    <string name="scan_prompt">扫描电脑「设置 → 手机遥控」里的二维码</string>
+
+    <!-- External deep-link confirmation -->
+    <string name="confirm_pair_title">确认配对新电脑</string>
+    <string name="confirm_pair_message">电脑名称：%1$s\n地址与端口：%2$s（端口 %3$d）\n\n证书指纹（SHA-256）：\n%4$s\n\n请核对是否与电脑「设置 → 手机遥控」显示一致。</string>
+    <string name="confirm_pair_replace_warning">注意：当前已配对「%1$s」，确认后将替换为这台新电脑并清除当前会话。\n\n</string>
+
+    <!-- Camera & photo dialogs -->
+    <string name="camera_permission_title">需要相机权限</string>
+    <string name="camera_permission_photo_message">拍照发送图片需要相机权限。你也可以在下方直接选择「去设置开启」，或改用相册选择照片。</string>
+    <string name="camera_permission_scan_message">扫描电脑上的配对二维码需要相机权限。你可以点击「去设置开启」，也可以直接点击「粘贴配对链接」完成配对。</string>
+    <string name="camera_unavailable_title">无法打开相机</string>
+    <string name="camera_unavailable_message">没有找到可用的相机应用，请改用相册选择照片。</string>
+
+    <!-- Errors -->
+    <string name="err_invalid_link">这不是有效的 Xueness 配对二维码或链接。\n\n请先在电脑的 Xueness「设置 → 插件」启用「手机遥控」，再到「设置 → 手机遥控」点击「生成配对二维码」后重试。</string>
+    <string name="err_invalid_link_title">配对链接无效</string>
+    <string name="err_revoked">这台手机已在电脑上被移除，本地登录信息已清除。\n\n请在电脑「设置 → 手机遥控」重新生成二维码配对。</string>
+    <string name="err_plugin_disabled">电脑上的「手机遥控」插件当前已关闭。\n\n请在电脑 Xueness「设置 → 插件」重新启用「手机遥控」后再点「重新连接」。</string>
+    <string name="err_rate_limited">尝试次数过多，电脑端已暂时暂停当前网络地址的连接请求。请 10 分钟后再试。</string>
+    <string name="err_too_many_devices">电脑上已配对的手机数量达到上限，请先在电脑「设置 → 手机遥控」移除一台设备后再配对。</string>
+    <string name="err_code_invalid">配对码不对或已过期（二维码 5 分钟内有效）。请在电脑「设置 → 手机遥控」重新生成二维码。</string>
+    <string name="err_source_refused">电脑拒绝了当前网络来源（仅允许局域网或 Tailscale 地址）。请确认手机与电脑在同一局域网或 Tailscale 网络中，未经过公网代理。</string>
+    <string name="err_cert_mismatch">电脑的证书与配对时不同，已拒绝连接。\n\n若电脑重新生成过证书或重装过服务，请点击「忘记这台电脑」后重新扫码配对。</string>
+    <string name="err_pairing_rejected">电脑拒绝了配对请求（HTTP %1$d）。请在电脑「设置 → 手机遥控」重新生成二维码后再试。</string>
+    <string name="err_save_failed">本机保存配对信息失败，请重试。若多次失败请重启应用后再试。</string>
+    <string name="err_disconnected">与「%1$s」的连接中断了。请点击「重新连接」重试。</string>
+    <string name="err_renderer_gone">页面渲染进程意外中断，请点击「重新连接」恢复。</string>
+    <string name="err_unreachable_timeout">连接「%1$s」超时（已尝试：%2$s）。\n\n请检查：\n• 电脑上的 Xueness 正在运行，且「设置 → 插件」已启用「手机遥控」\n• 手机和电脑在同一个 Wi-Fi，或都登录了同一个 Tailscale 账号\n• Windows 防火墙已允许 Xueness 通过「专用网络」\n• 若电脑局域网 IP 发生变动，请点击「忘记这台电脑」后重新扫码</string>
+    <string name="err_unreachable_refused">无法连接到「%1$s」（连接被拒绝，已尝试：%2$s）。\n\n请检查：\n• 电脑上的 Xueness 正在运行，且「设置 → 手机遥控」已开启监听\n• Windows 防火墙已允许 Xueness 通过「专用网络」\n• 若电脑局域网 IP 或端口已更改，请点击「忘记这台电脑」后重新扫码</string>
+    <string name="err_unreachable_generic">连不上「%1$s」（已尝试：%2$s）。\n\n请确认：\n• 电脑上的 Xueness 正在运行，且「设置 → 插件」已启用「手机遥控」\n• 手机和电脑在同一个 Wi-Fi，或都登录了同一个 Tailscale 账号\n• Windows 防火墙已允许 Xueness 通过「专用网络」\n• 若电脑 IP 变动，请忘记这台电脑后重新扫码</string>
+    <string name="err_pair_unreachable_timeout">配对连接「%1$s」超时（已尝试：%2$s）。\n\n请确认手机和电脑在同一 Wi-Fi 或同一 Tailscale 网络，并检查 Windows 防火墙是否允许 Xueness 通过「专用网络」。</string>
+    <string name="err_pair_unreachable_refused">配对被「%1$s」拒绝连接（已尝试：%2$s）。\n\n请确认电脑上的 Xueness 正在运行、「手机遥控」正在监听，且 Windows 防火墙已允许「专用网络」。</string>
+    <string name="err_pair_unreachable_generic">无法连接到「%1$s」完成配对（已尝试：%2$s）。\n\n请确认手机和电脑在同一 Wi-Fi 或 Tailscale 网络，且电脑防火墙允许「专用网络」。</string>
 </resources>
