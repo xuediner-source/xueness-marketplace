@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Xueness mark (webapp/public/xueness-mark.svg): a solid diagonal, a dotted probability diagonal and the
+     observed centre, scaled into the adaptive icon's safe zone (66 of 108 dp). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="2.75" android:scaleY="2.75" android:translateX="21" android:translateY="21">
+        <path android:pathData="M5.5,5.5 L18.5,18.5" android:strokeColor="#111111" android:strokeWidth="2.4" android:strokeLineCap="round" />
+        <path android:fillColor="#888888" android:pathData="M18.5,5.5 m-1.2,0 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0" />
+        <path android:fillColor="#888888" android:pathData="M15.742,8.258 m-1.2,0 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0" />
+        <path android:fillColor="#888888" android:pathData="M12.985,11.015 m-1.2,0 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0" />
+        <path android:fillColor="#888888" android:pathData="M10.227,13.773 m-1.2,0 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0" />
+        <path android:fillColor="#888888" android:pathData="M7.469,16.531 m-1.2,0 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0" />
+        <path android:pathData="M12,9.6 a2.4,2.4 0 1,0 0.001,0 z" android:strokeColor="#111111" android:strokeWidth="1.5" />
+    </group>
+</vector>

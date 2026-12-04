@@ -1,0 +1,50 @@
+plugins {
+    id "com.android.application"
+}
+
+// The release key stays on the owner's computer: ~/.xueness-release/xueness-remote.properties names the keystore
+// and its passwords (or XUENESS_REMOTE_KEYSTORE_PROPS points elsewhere). Without it only debug builds are signed.
+def signing = new Properties()
+def signingFile = file(System.getenv("XUENESS_REMOTE_KEYSTORE_PROPS") ?: "${System.getProperty("user.home")}/.xueness-release/xueness-remote.properties")
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+
+android {
+    namespace "com.xueness.remote"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.xueness.remote"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            if (signing["storeFile"]) {
+                storeFile file(signing["storeFile"])
+                storePassword signing["storePassword"]
+                keyAlias signing["keyAlias"]
+                keyPassword signing["keyPassword"]
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signing["storeFile"]) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // QR scanning without Google Play services (many phones sold in China have none). Apache-2.0.
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
+}
