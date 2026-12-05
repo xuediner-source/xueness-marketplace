@@ -1,11 +1,14 @@
 /**
  * Build the downloadable plugin packages and their pins.
  *
- *   node scripts/build.ts [--core <path>] [--write-core] [--prune]
+ *   node scripts/build.ts [--core <path>] [--only <id>] [--write-core] [--prune]
  *
  * --core        the Xueness checkout to build against (default: ../xueness). Its
  *               webapp toolchain builds the interfaces, and its descriptors are
  *               checked against the manifests here.
+ * --only        comma-separated or repeated plugin id(s) to rebuild; preserves
+ *               existing pins.json entries for all other plugins so local builds
+ *               succeed even without other plugins' upstream vendor binaries.
  * --write-core  copy the new pins into the checkout's kernel
  *               (ts/packages/kernel/src/optional-packages.json), which is what
  *               makes a core build trust these exact packages.
@@ -47,6 +50,11 @@ const HOST_GLOBALS = { react: "__xnHostReact", "react/jsx-runtime": "__xnHostJsx
 const args = process.argv.slice(2);
 const flag = (name: string): boolean => args.includes(name);
 const option = (name: string): string | undefined => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : undefined; };
+function options(name: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i += 1) if (args[i] === name && args[i + 1] !== undefined) out.push(args[i + 1]!);
+  return out;
+}
 const core = resolve(REPO, option("--core") ?? "../xueness");
 if (!existsSync(join(core, "ts/packages/kernel/src/optional-packages.ts"))) throw new Error(`Not a Xueness checkout: ${core} (pass --core <path>)`);
 
@@ -127,9 +135,23 @@ function upstreamVariants(id: string, backend: string): { platform: string | nul
   });
 }
 
+const onlyRaw = options("--only").flatMap((item) => item.split(",")).map((item) => item.trim()).filter(Boolean);
+const only = onlyRaw.length ? new Set(onlyRaw) : null;
+if (only) {
+  const unknown = [...only].filter((id) => !ids.includes(id));
+  if (unknown.length) throw new Error(`Unknown --only plugin(s): ${unknown.join(", ")} (expected subset of ${ids.join(", ")})`);
+}
+
 const packages = join(REPO, "packages"); mkdirSync(packages, { recursive: true });
+const existingPins = only && existsSync(join(REPO, "pins.json")) ? readJson(join(REPO, "pins.json")) : {};
 const pins: Record<string, unknown> = {};
 for (const id of ids) {
+  if (only && !only.has(id)) {
+    const kept = Object.entries(existingPins).filter(([key]) => key === id || key.startsWith(`${id}@`));
+    if (!kept.length) throw new Error(`Cannot preserve ${id} with --only: pins.json has no existing entry for ${id}`);
+    for (const [key, value] of kept) pins[key] = value;
+    continue;
+  }
   const backend = join(REPO, "plugins", id, "backend");
   const manifest = readJson(join(backend, "manifest.json"));
   // Core keeps each plugin's descriptor (catalog, routes, features). It must be the manifest that ships.
