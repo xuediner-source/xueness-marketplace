@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <color name="surface_bg">#F8FAFC</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="bar_bg">#F1F5F9</color>
+    <color name="bar_divider">#CBD5E1</color>
+    <color name="status_online">#16A34A</color>
+</resources>
