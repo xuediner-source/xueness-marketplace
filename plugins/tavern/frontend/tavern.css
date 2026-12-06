@@ -319,7 +319,9 @@
 .xn-tv-stage::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 38%, transparent), color-mix(in srgb, var(--bg) 70%, transparent) 45%, color-mix(in srgb, var(--bg) 86%, transparent)); }
 
+.xn-tv-scrim { display: none; }
 .xn-tv-stories { display: flex; flex: 0 0 248px; flex-direction: column; gap: 6px; min-height: 0; padding: 14px 10px 12px; border-right: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: color-mix(in srgb, var(--bg-panel, var(--bg)) 70%, transparent); backdrop-filter: blur(14px); }
+.xn-tv-stories__head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .xn-tv-stories h3 { padding: 8px 8px 2px; color: var(--fg-muted); font-size: 12px; font-weight: 600; }
 .xn-tv-stories ul { display: grid; flex: 1; align-content: start; gap: 2px; min-height: 0; overflow-y: auto; }
 .xn-tv-stories__back, .xn-tv-stories__exit { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 8px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--fg-muted); font-size: 12.5px; cursor: pointer; }
@@ -381,8 +383,10 @@
 .xn-tv-memory__foot { display: grid; justify-items: start; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 
 @media (max-width: 960px) {
-  .xn-tv-stories { position: absolute; inset: 0 auto 0 0; z-index: 3; width: 248px; background: var(--bg-panel, var(--bg)); box-shadow: var(--shadow-md); }
-  .xn-tv-memory { position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(340px, 100%); background: var(--bg-panel, var(--bg)); box-shadow: var(--shadow-md); }
+  .xn-tv-scrim { display: block; position: absolute; inset: 0; z-index: 7; width: 100%; height: 100%; padding: 0; border: 0; background: rgb(0 0 0 / .36); cursor: pointer; }
+  .xn-tv-stories { position: absolute; inset: 0 auto 0 0; z-index: 8; width: min(248px, calc(100% - 48px)); padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)); background: var(--bg-panel, var(--bg)); box-shadow: var(--shadow-md); }
+  .xn-tv-memory { position: absolute; inset: 0 0 0 auto; z-index: 8; width: min(340px, 100%); padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); background: var(--bg-panel, var(--bg)); box-shadow: var(--shadow-md); }
+  .xn-tv-stories__close, .xn-tv-memory__head .xn-tavern-icon { width: 36px; height: 36px; }
 }
 @media (max-width: 560px) { .xn-tv-head .xn-tavern-button--quiet { display: none; } }
 

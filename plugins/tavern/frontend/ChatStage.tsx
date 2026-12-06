@@ -4,7 +4,7 @@
  * left, the story memory drawer on the right, and a plain composer. No coding workbench control is shown.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, BookMarked, Brain, ChevronLeft, GitBranch, LogOut, PanelLeft, Square } from 'lucide-react';
+import { ArrowUp, BookMarked, Brain, ChevronLeft, GitBranch, LogOut, PanelLeft, Square, X } from 'lucide-react';
 import { get, post, useLocale } from '@xueness/host';
 import { failed, loadLibrary, loadProviderOptions, updatePlaythrough, type Library, type ProviderOption, type RoleplayReasoningEffort } from './api';
 import { age, useTr } from './i18n';
@@ -43,6 +43,10 @@ function usePicture(url: string | null): string | null {
   return picture;
 }
 
+const NARROW_MEDIA = '(max-width: 960px)';
+const isNarrowViewport = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW_MEDIA).matches;
+const isFinePointer = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
+
 export function ChatStage(props: ChatStageProps) {
   const { sessionId, presentation, running, stopping, disabled, sendDisabled, draft, setDraft } = props;
   const { t, tf } = useTr();
@@ -51,8 +55,8 @@ export function ChatStage(props: ChatStageProps) {
   const [library, setLibrary] = useState<Library | null>(null);
   const [storedStories, storeStories] = remembered<'open' | 'closed'>('stories', 'open', ['open', 'closed']);
   const [storedMemory, storeMemory] = remembered<'open' | 'closed'>('memory', 'closed', ['open', 'closed']);
-  const [storiesOpen, setStoriesOpen] = useState(storedStories === 'open');
-  const [memoryOpen, setMemoryOpen] = useState(storedMemory === 'open');
+  const [storiesOpen, setStoriesOpen] = useState(() => !isNarrowViewport() && storedStories === 'open');
+  const [memoryOpen, setMemoryOpen] = useState(() => !isNarrowViewport() && storedMemory === 'open');
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [fallbackEffort, setFallbackEffort] = useState<string>('');
   const [fallbackLevels, setFallbackLevels] = useState<string[]>([]);
@@ -81,7 +85,21 @@ export function ChatStage(props: ChatStageProps) {
     return () => { alive = false; };
   }, [sessionId, running, props.modelControls]);
 
-  useEffect(() => { input.current?.focus({ preventScroll: true }); }, [sessionId]);
+  useEffect(() => {
+    if (isFinePointer()) input.current?.focus({ preventScroll: true });
+  }, [sessionId]);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(NARROW_MEDIA);
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        setStoriesOpen(false);
+        setMemoryOpen(false);
+      }
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   // The composer grows with its text, up to a few lines.
   useEffect(() => {
     const box = input.current;
@@ -112,8 +130,32 @@ export function ChatStage(props: ChatStageProps) {
   }, [sessionId, props.modelId, current]);
 
   const title = current?.item.title ?? props.title;
-  const toggleStories = () => setStoriesOpen(value => { storeStories(value ? 'closed' : 'open'); return !value; });
-  const toggleMemory = () => setMemoryOpen(value => { storeMemory(value ? 'closed' : 'open'); return !value; });
+  const closeStories = () => {
+    setStoriesOpen(false);
+    storeStories('closed');
+  };
+  const closeMemory = () => {
+    setMemoryOpen(false);
+    storeMemory('closed');
+  };
+  const closeDrawers = () => {
+    if (storiesOpen) closeStories();
+    if (memoryOpen) closeMemory();
+  };
+  const toggleStories = () => {
+    const narrow = isNarrowViewport();
+    const next = !storiesOpen;
+    setStoriesOpen(next);
+    if (!next || !narrow) storeStories(next ? 'open' : 'closed');
+    if (next && narrow) setMemoryOpen(false);
+  };
+  const toggleMemory = () => {
+    const narrow = isNarrowViewport();
+    const next = !memoryOpen;
+    setMemoryOpen(next);
+    if (!next || !narrow) storeMemory(next ? 'open' : 'closed');
+    if (next && narrow) setStoriesOpen(false);
+  };
   const submit = () => {
     if (running || disabled || sendDisabled || !draft.trim()) return;
     void props.send(draft);
@@ -169,12 +211,19 @@ export function ChatStage(props: ChatStageProps) {
 
   return <section className="xn-tavern xn-tv-stage" data-testid="tavern-chat-stage" data-memory={memoryOpen || undefined} data-stories={storiesOpen || undefined}>
     {backdrop && <div className="xn-tv-stage__backdrop" aria-hidden="true" style={{ backgroundImage: `url("${backdrop}")` }} />}
+    {(storiesOpen || memoryOpen) && <button type="button" className="xn-tv-scrim" aria-label={t('关闭')} onClick={closeDrawers} />}
     {storiesOpen && <aside className="xn-tv-stories" aria-label={t('故事')}>
-      <button type="button" className="xn-tv-stories__back" onClick={props.openLibrary}><ChevronLeft size={15} aria-hidden="true" />{t('酒馆大厅')}</button>
+      <header className="xn-tv-stories__head">
+        <button type="button" className="xn-tv-stories__back" onClick={props.openLibrary}><ChevronLeft size={15} aria-hidden="true" />{t('酒馆大厅')}</button>
+        <button type="button" className="xn-tavern-icon xn-tv-stories__close" aria-label={t('关闭')} title={t('关闭')} onClick={closeStories}><X size={15} aria-hidden="true" /></button>
+      </header>
       <h3>{t('故事')}</h3>
       <ul>{stories.map(({ item, character }) => <li key={item.id}>
         <button type="button" className="xn-tv-story" aria-current={item.sessionId === sessionId || undefined}
-          onClick={() => { if (item.sessionId !== sessionId) props.openSession(item.sessionId!, item.modelId ?? null); }}>
+          onClick={() => {
+            if (isNarrowViewport()) closeStories();
+            if (item.sessionId !== sessionId) props.openSession(item.sessionId!, item.modelId ?? null);
+          }}>
           <Avatar src={character?.avatar} name={character?.name ?? item.title} size={34} />
           <span><strong>{item.title}</strong><small>{[character?.name, age(item.lastUsedAt, locale)].filter(Boolean).join(' · ')}</small></span>
         </button>
@@ -218,6 +267,6 @@ export function ChatStage(props: ChatStageProps) {
       </div>
     </div>
 
-    {memoryOpen && <StoryMemoryPanel sessionId={sessionId} running={running} onClose={toggleMemory} />}
+    {memoryOpen && <StoryMemoryPanel sessionId={sessionId} running={running} onClose={closeMemory} />}
   </section>;
 }
