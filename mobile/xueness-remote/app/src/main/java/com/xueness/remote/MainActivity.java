@@ -17,10 +17,13 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.View;
@@ -54,9 +57,7 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
-import com.journeyapps.barcodescanner.ScanIntentResult;
-import com.journeyapps.barcodescanner.ScanOptions;
-
+import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
@@ -79,10 +80,16 @@ public final class MainActivity extends Activity {
     private static final int REQ_CAMERA_PERMISSION = 13;
     private static final int REQ_SCAN = 14;
     private static final int REQ_SCAN_PERMISSION = 15;
+    private static final int REQ_INSTALL_PERMISSION = 16;
+    private static final int REQ_SAVE_FILE = 17;
+    private static final int MAX_NATIVE_SAVE_BASE64_CHARS = 32 * 1024 * 1024;
     private static final long PHOTO_MAX_AGE_MS = 60L * 60L * 1000L;
     private static final int MAX_CAPTURED_PHOTO_PX = 2048;
     private static final long RESUME_CHECK_COOLDOWN_MS = 3000L;
     private static final long RENDER_CRASH_LOOP_WINDOW_MS = 10000L;
+    private static final long BACK_DISPATCH_TIMEOUT_MS = 400L;
+    private static final String JS_HANDLE_BACK =
+        "(function(){try{return typeof window.__xnHandleBack==='function'&&window.__xnHandleBack()===true;}catch(e){return false;}})()";
     private static final String[] ALLOWED_IMAGE_MIME_TYPES = {
         "image/jpeg", "image/png", "image/gif", "image/webp"
     };
@@ -91,6 +98,15 @@ public final class MainActivity extends Activity {
     private final AtomicInteger requestGen = new AtomicInteger(0);
     private volatile Remote.Cancellation activeCancellation;
     private volatile Remote.Cancellation resumeCancellation;
+    private volatile Remote.Cancellation updateCheckCancel;
+    private volatile Remote.Cancellation updateDownloadCancel;
+    private boolean updateCheckInFlight;
+    private boolean updateDownloadInFlight;
+    private AppUpdater.ReleaseInfo availableUpdate;
+    private AlertDialog updateProgressDialog;
+    private Uri pendingInstallApkUri;
+    private byte[] pendingSaveBytes;
+    private String pendingSaveName;
 
     private PairingStore store;
     private PairingStore.Pairing pairing;
@@ -115,18 +131,25 @@ public final class MainActivity extends Activity {
     private TextView titleView;
     private TextView status;
     private ProgressBar spinner;
-    private Button scan, paste, retry, cancelBtn, forget;
+    private Button scan, paste, retry, cancelBtn, forget, checkUpdateBtn;
 
     private ValueCallback<Uri[]> fileCallback;
     private Uri pendingPhoto;
     private boolean captureAfterPermission;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private OnBackInvokedCallback backCallback;
     private boolean backCallbackRegistered;
+    private boolean backDispatchInFlight;
+    private int backDispatchSeq;
+    private Runnable backDispatchTimeout;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         store = new PairingStore(this);
-        io.execute(() -> PhotoProvider.cleanupOldPhotos(getApplicationContext(), PHOTO_MAX_AGE_MS));
+        io.execute(() -> {
+            PhotoProvider.cleanupOldPhotos(getApplicationContext(), PHOTO_MAX_AGE_MS);
+            UpdateProvider.cleanupUpdates(getApplicationContext(), null);
+        });
         buildViews();
         initBackCallback();
         // Always load stored pairing BEFORE inspecting any external deep link so a bad/cancelled link never hides it.
@@ -134,6 +157,7 @@ public final class MainActivity extends Activity {
         if (!openLinkFrom(getIntent())) {
             start();
         }
+        maybeAutoCheckForUpdate();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -149,6 +173,7 @@ public final class MainActivity extends Activity {
                 checkReachabilityOnResume();
             }
         }
+        maybeAutoCheckForUpdate();
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -159,6 +184,12 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         nextRequestGen();
         cancelResumeCheck();
+        cancelUpdateOperations();
+        dismissUpdateProgressDialog();
+        pendingInstallApkUri = null;
+        pendingSaveBytes = null;
+        pendingSaveName = null;
+        cancelPendingBackDispatch();
         updateBackNavigation(false);
         deliver(null);
         if (pendingPhoto != null) {
@@ -197,6 +228,15 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void cancelPendingBackDispatch() {
+        backDispatchInFlight = false;
+        backDispatchSeq++;
+        if (backDispatchTimeout != null) {
+            mainHandler.removeCallbacks(backDispatchTimeout);
+            backDispatchTimeout = null;
+        }
+    }
+
     private boolean canWebGoBackWithinOrigin() {
         if (web == null || origin == null || !web.canGoBack()) return false;
         WebBackForwardList list = web.copyBackForwardList();
@@ -207,18 +247,53 @@ public final class MainActivity extends Activity {
         return prev != null && isSameOrigin(prev.getUrl(), origin);
     }
 
-    private void handleWebBack() {
+    private void fallbackWebBack() {
+        if (isFinishing() || isDestroyed()) return;
         if (webContainer != null && webContainer.getVisibility() == View.VISIBLE && web != null) {
             if (canWebGoBackWithinOrigin()) web.goBack();
             else moveTaskToBack(true);
         }
     }
 
+    private void handleWebBack() {
+        if (isFinishing() || isDestroyed()) return;
+        if (webContainer == null || webContainer.getVisibility() != View.VISIBLE || web == null) return;
+        if (origin == null || !isSameOrigin(web.getUrl(), origin)) {
+            fallbackWebBack();
+            return;
+        }
+        if (backDispatchInFlight) return;
+
+        final WebView targetWeb = web;
+        final int seq = ++backDispatchSeq;
+        backDispatchInFlight = true;
+        Runnable timeout = () -> {
+            if (seq != backDispatchSeq || !backDispatchInFlight) return;
+            cancelPendingBackDispatch();
+            if (web == targetWeb) fallbackWebBack();
+        };
+        backDispatchTimeout = timeout;
+        mainHandler.postDelayed(timeout, BACK_DISPATCH_TIMEOUT_MS);
+
+        try {
+            targetWeb.evaluateJavascript(JS_HANDLE_BACK, result -> {
+                if (seq != backDispatchSeq) return;
+                cancelPendingBackDispatch();
+                if (isFinishing() || isDestroyed() || web != targetWeb) return;
+                if (webContainer == null || webContainer.getVisibility() != View.VISIBLE) return;
+                if ("true".equals(result == null ? "" : result.trim())) return;
+                fallbackWebBack();
+            });
+        } catch (RuntimeException e) {
+            cancelPendingBackDispatch();
+            fallbackWebBack();
+        }
+    }
+
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         if (webContainer != null && webContainer.getVisibility() == View.VISIBLE && web != null) {
-            if (canWebGoBackWithinOrigin()) web.goBack();
-            else moveTaskToBack(true);
+            handleWebBack();
         } else {
             super.onBackPressed();
         }
@@ -327,11 +402,14 @@ public final class MainActivity extends Activity {
         retry = button(R.string.btn_retry, v -> connect());
         cancelBtn = button(R.string.btn_cancel, v -> cancelActiveOperation());
         forget = button(R.string.btn_forget, v -> confirmForget());
+        checkUpdateBtn = button(R.string.btn_check_update, v -> onCheckUpdateAction());
+        updateCheckUpdateButtonLabel();
         panel.addView(scan);
         panel.addView(paste);
         panel.addView(retry);
         panel.addView(cancelBtn);
         panel.addView(forget);
+        panel.addView(checkUpdateBtn);
 
         panelScroll.addView(panel, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -457,23 +535,69 @@ public final class MainActivity extends Activity {
     }
 
     private void updateConnectionBarLabel() {
-        if (connectionLabel == null || pairing == null || origin == null) return;
-        String netLabel = getString(Remote.isTailscaleOrigin(origin) ? R.string.network_tailscale : R.string.network_lan);
-        connectionLabel.setText(getString(R.string.connection_bar_label, displayName(pairing.name), netLabel));
+        if (connectionLabel != null && pairing != null && origin != null) {
+            String netLabel = getString(Remote.isTailscaleOrigin(origin) ? R.string.network_tailscale : R.string.network_lan);
+            connectionLabel.setText(getString(R.string.connection_bar_label, displayName(pairing.name), netLabel));
+        }
+        if (connectionAction != null) {
+            connectionAction.setText(availableUpdate != null ? R.string.btn_connection_menu_update : R.string.btn_connection_menu);
+        }
+    }
+
+    private void updateCheckUpdateButtonLabel() {
+        if (checkUpdateBtn == null) return;
+        if (availableUpdate != null) {
+            checkUpdateBtn.setText(getString(R.string.connection_menu_update_available, availableUpdate.version));
+        } else {
+            checkUpdateBtn.setText(getString(R.string.btn_check_update, AppUpdater.currentVersionName(this)));
+        }
     }
 
     private void showConnectionMenu() {
         if (pairing == null || isFinishing() || isDestroyed()) return;
         String addr = origin == null ? "" : origin;
         String netLabel = getString(Remote.isTailscaleOrigin(addr) ? R.string.network_tailscale : R.string.network_lan);
-        String msg = getString(R.string.connection_menu_message, addr, netLabel, PinnedTls.formatFingerprint(pairing.fingerprint));
-        new AlertDialog.Builder(this)
+        String ver = AppUpdater.currentVersionName(this);
+        String msg = getString(R.string.connection_menu_message, addr, netLabel, ver, PinnedTls.formatFingerprint(pairing.fingerprint));
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24), dp(12), dp(24), dp(4));
+
+        TextView info = new TextView(this);
+        info.setText(msg);
+        info.setTextSize(14);
+        info.setLineSpacing(0, 1.3f);
+        info.setTextColor(getColor(R.color.text_secondary));
+        info.setPadding(0, 0, 0, dp(12));
+        content.addView(info);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle(displayName(pairing.name))
-            .setMessage(msg)
-            .setPositiveButton(R.string.btn_retry, (d, w) -> connect())
-            .setNeutralButton(R.string.btn_forget, (d, w) -> confirmForget())
+            .setView(content)
             .setNegativeButton(R.string.btn_cancel, null)
-            .show();
+            .create();
+
+        Button reconnectBtn = button(R.string.btn_retry, v -> {
+            dialog.dismiss();
+            connect();
+        });
+        Button updateBtn = button(R.string.btn_update_now, v -> {
+            dialog.dismiss();
+            onCheckUpdateAction();
+        });
+        updateBtn.setText(availableUpdate != null
+            ? getString(R.string.connection_menu_update_available, availableUpdate.version)
+            : getString(R.string.connection_menu_check_update, ver));
+        Button forgetMenuBtn = button(R.string.btn_forget, v -> {
+            dialog.dismiss();
+            confirmForget();
+        });
+        content.addView(reconnectBtn);
+        content.addView(updateBtn);
+        content.addView(forgetMenuBtn);
+
+        dialog.show();
     }
 
     /** Show the native pairing/status panel; Cancel and Forget remain available while connecting. */
@@ -483,6 +607,7 @@ public final class MainActivity extends Activity {
         boolean paired = pairing != null;
         webContainer.setVisibility(View.GONE);
         panelScroll.setVisibility(View.VISIBLE);
+        cancelPendingBackDispatch();
         updateBackNavigation(false);
         spinner.setVisibility(busy ? View.VISIBLE : View.GONE);
         status.setText(message);
@@ -491,6 +616,10 @@ public final class MainActivity extends Activity {
         retry.setVisibility(!busy && paired ? View.VISIBLE : View.GONE);
         cancelBtn.setVisibility(busy ? View.VISIBLE : View.GONE);
         forget.setVisibility(paired ? View.VISIBLE : View.GONE);
+        if (checkUpdateBtn != null) {
+            checkUpdateBtn.setVisibility(busy ? View.GONE : View.VISIBLE);
+            updateCheckUpdateButtonLabel();
+        }
     }
 
     private void cancelActiveOperation() {
@@ -750,6 +879,7 @@ public final class MainActivity extends Activity {
             if (!isCurrentUi(gen) || pairing != current || web == null) return;
             origin = found;
             clearHistoryOnLoad = true;
+            cancelPendingBackDispatch();
             initialized = true;
             panelBusy = false;
             lastOpenedAtMs = SystemClock.elapsedRealtime();
@@ -763,6 +893,7 @@ public final class MainActivity extends Activity {
 
     private void wipeWebSession() {
         clearHistoryOnLoad = false;
+        cancelPendingBackDispatch();
         CookieManager cookies = CookieManager.getInstance();
         cookies.removeAllCookies(null);
         cookies.flush();
@@ -840,14 +971,9 @@ public final class MainActivity extends Activity {
     }
 
     private void launchQrScanner() {
-        ScanOptions options = new ScanOptions();
-        options.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
-        options.setPrompt(getString(R.string.scan_prompt));
-        options.setBeepEnabled(false);
-        options.setOrientationLocked(false);
         try {
-            startActivityForResult(options.createScanIntent(this), REQ_SCAN);
-        } catch (ActivityNotFoundException e) {
+            startActivityForResult(new Intent(this, QrScanActivity.class), REQ_SCAN);
+        } catch (RuntimeException e) {
             showCameraUnavailableDialog(false);
         }
     }
@@ -1094,6 +1220,20 @@ public final class MainActivity extends Activity {
                 if (isSameOrigin(web.getUrl(), origin)) connect();
             });
         }
+
+        @JavascriptInterface public void checkForUpdate() {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || web == null || origin == null) return;
+                if (isSameOrigin(web.getUrl(), origin)) onCheckUpdateAction();
+            });
+        }
+
+        @JavascriptInterface public void saveDownload(String filename, String mimeType, String base64Data) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || web == null || origin == null) return;
+                if (isSameOrigin(web.getUrl(), origin)) startNativeSaveDownload(filename, mimeType, base64Data);
+            });
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1146,7 +1286,10 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView webView, String url) {
                 if (webView == web && clearHistoryOnLoad && origin != null && isSameOrigin(url, origin)) {
                     clearHistoryOnLoad = false;
-                    webView.clearHistory();
+                    WebBackForwardList history = webView.copyBackForwardList();
+                    if (history != null && history.getSize() <= 1) {
+                        webView.clearHistory();
+                    }
                 }
             }
 
@@ -1187,14 +1330,29 @@ public final class MainActivity extends Activity {
                     }
                     return true;
                 }
-                Intent pick = params.createIntent();
-                if (acceptsImages(params.getAcceptTypes())) {
+                boolean allowMultiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                Intent pick;
+                if (isImageOnly(params.getAcceptTypes())) {
+                    pick = params.createIntent();
                     pick.setType("image/*");
                     pick.putExtra(Intent.EXTRA_MIME_TYPES, ALLOWED_IMAGE_MIME_TYPES);
+                    pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
+                } else {
+                    pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    pick.addCategory(Intent.CATEGORY_OPENABLE);
+                    pick.setType("*/*");
+                    pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
                 }
-                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 try {
                     startActivityForResult(pick, REQ_FILES);
+                } catch (ActivityNotFoundException fallbackNeeded) {
+                    try {
+                        Intent fallback = params.createIntent();
+                        fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
+                        startActivityForResult(fallback, REQ_FILES);
+                    } catch (Exception e) {
+                        deliver(null);
+                    }
                 } catch (Exception e) {
                     deliver(null);
                 }
@@ -1208,6 +1366,7 @@ public final class MainActivity extends Activity {
     private void recoverFromRenderProcessGone() {
         deliver(null);
         clearHistoryOnLoad = false;
+        cancelPendingBackDispatch();
         if (web != null) {
             webContainer.removeView(web);
             web.destroy();
@@ -1230,14 +1389,87 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static boolean acceptsImages(String[] acceptTypes) {
-        if (acceptTypes == null || acceptTypes.length == 0) return true;
+    /** True only when every declared accept filter is an image type (so mixed .json/.png pickers keep document access). */
+    private static boolean isImageOnly(String[] acceptTypes) {
+        if (acceptTypes == null || acceptTypes.length == 0) return false;
+        boolean foundAny = false;
         for (String raw : acceptTypes) {
             if (raw == null) continue;
-            String lower = raw.trim().toLowerCase(Locale.ROOT);
-            if (lower.isEmpty() || lower.startsWith("image/") || "*/*".equals(lower)) return true;
+            for (String token : raw.split(",")) {
+                String lower = token.trim().toLowerCase(Locale.ROOT);
+                if (lower.isEmpty()) continue;
+                foundAny = true;
+                boolean isImg = lower.startsWith("image/")
+                    || ".png".equals(lower) || ".jpg".equals(lower) || ".jpeg".equals(lower)
+                    || ".webp".equals(lower) || ".gif".equals(lower);
+                if (!isImg) return false;
+            }
         }
-        return false;
+        return foundAny;
+    }
+
+    private static String resolveSafeSaveMime(String rawMime, String fileName) {
+        String mime = rawMime == null ? "" : rawMime.trim().toLowerCase(Locale.ROOT);
+        int semi = mime.indexOf(';');
+        if (semi >= 0) mime = mime.substring(0, semi).trim();
+        if ("application/json".equals(mime)
+            || "image/png".equals(mime)
+            || "text/plain".equals(mime)
+            || "text/markdown".equals(mime)
+            || "application/x-ndjson".equals(mime)) {
+            return mime;
+        }
+        String lowerName = fileName.toLowerCase(Locale.ROOT);
+        if (lowerName.endsWith(".png")) return "image/png";
+        if (lowerName.endsWith(".md") || lowerName.endsWith(".markdown")) return "text/markdown";
+        if (lowerName.endsWith(".txt")) return "text/plain";
+        if (lowerName.endsWith(".jsonl") || lowerName.endsWith(".ndjson")) return "application/x-ndjson";
+        if (lowerName.endsWith(".json")) return "application/json";
+        return "application/json";
+    }
+
+    private void startNativeSaveDownload(String rawName, String rawMime, String base64Data) {
+        if (base64Data == null || base64Data.isEmpty() || base64Data.length() > MAX_NATIVE_SAVE_BASE64_CHARS) {
+            Toast.makeText(this, R.string.toast_file_save_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String sanitized = (rawName == null ? "" : rawName)
+            .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", "_")
+            .trim();
+        if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) sanitized = "xueness-export.json";
+        if (sanitized.length() > 120) sanitized = sanitized.substring(0, 120);
+        final String fileName = sanitized;
+        final String safeMime = resolveSafeSaveMime(rawMime, fileName);
+        io.execute(() -> {
+            final byte[] decoded;
+            try {
+                decoded = Base64.decode(base64Data, Base64.DEFAULT);
+            } catch (IllegalArgumentException badBase64) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, R.string.toast_file_save_failed, Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return;
+            }
+            if (decoded == null || decoded.length == 0) return;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                pendingSaveBytes = decoded;
+                pendingSaveName = fileName;
+                Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                create.addCategory(Intent.CATEGORY_OPENABLE);
+                create.setType(safeMime);
+                create.putExtra(Intent.EXTRA_TITLE, fileName);
+                try {
+                    startActivityForResult(create, REQ_SAVE_FILE);
+                } catch (Exception e) {
+                    pendingSaveBytes = null;
+                    pendingSaveName = null;
+                    Toast.makeText(this, R.string.toast_file_save_failed, Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
     }
 
     // ---- camera & gallery ---------------------------------------------------------------------------------------
@@ -1327,10 +1559,49 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_INSTALL_PERMISSION) {
+            Uri apkUri = pendingInstallApkUri;
+            if (apkUri != null && getPackageManager().canRequestPackageInstalls()) {
+                pendingInstallApkUri = null;
+                launchApkInstaller(apkUri);
+            }
+            return;
+        }
+        if (requestCode == REQ_SAVE_FILE) {
+            byte[] bytes = pendingSaveBytes;
+            String savedName = pendingSaveName != null ? pendingSaveName : "export";
+            pendingSaveBytes = null;
+            pendingSaveName = null;
+            Uri target = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (target == null || bytes == null) return;
+            io.execute(() -> {
+                boolean ok = false;
+                try (OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+                    if (out != null) {
+                        out.write(bytes);
+                        out.flush();
+                        ok = true;
+                    }
+                } catch (Exception ignored) {
+                }
+                final boolean succeeded = ok;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Toast.makeText(
+                        this,
+                        succeeded ? getString(R.string.toast_file_saved, savedName) : getString(R.string.toast_file_save_failed),
+                        Toast.LENGTH_SHORT
+                    ).show();
+                });
+            });
+            return;
+        }
         if (requestCode == REQ_SCAN) {
-            ScanIntentResult result = ScanIntentResult.parseActivityResult(resultCode, data);
-            if (result != null && result.getContents() != null) {
-                handleUserProvidedLink(result.getContents());
+            if (resultCode == RESULT_OK && data != null) {
+                String scanned = data.getStringExtra(QrScanActivity.EXTRA_SCAN_RESULT);
+                if (scanned != null && !scanned.trim().isEmpty()) {
+                    handleUserProvidedLink(scanned);
+                }
             }
             return;
         }
@@ -1376,5 +1647,258 @@ public final class MainActivity extends Activity {
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    // ---- in-app updates -----------------------------------------------------------------------------------------
+
+    private void cancelUpdateOperations() {
+        Remote.Cancellation c1 = updateCheckCancel;
+        updateCheckCancel = null;
+        if (c1 != null) c1.cancel();
+        Remote.Cancellation c2 = updateDownloadCancel;
+        updateDownloadCancel = null;
+        if (c2 != null) c2.cancel();
+    }
+
+    private void dismissUpdateProgressDialog() {
+        if (updateProgressDialog != null) {
+            try {
+                if (updateProgressDialog.isShowing()) updateProgressDialog.dismiss();
+            } catch (Exception ignored) {
+            }
+            updateProgressDialog = null;
+        }
+    }
+
+    private void maybeAutoCheckForUpdate() {
+        if (updateCheckInFlight || updateDownloadInFlight || isFinishing() || isDestroyed()) return;
+        if (!AppUpdater.shouldAutoCheck(this, System.currentTimeMillis())) return;
+        checkForUpdate(false);
+    }
+
+    private void onCheckUpdateAction() {
+        if (availableUpdate != null) {
+            showUpdateAvailableDialog(availableUpdate, true);
+        } else {
+            checkForUpdate(true);
+        }
+    }
+
+    private void checkForUpdate(boolean manual) {
+        if (updateDownloadInFlight || isFinishing() || isDestroyed()) return;
+        if (updateCheckInFlight) {
+            if (manual) Toast.makeText(this, R.string.toast_checking_update, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        updateCheckInFlight = true;
+        final Remote.Cancellation cancel = new Remote.Cancellation();
+        updateCheckCancel = cancel;
+        final String currentVer = AppUpdater.currentVersionName(this);
+        if (manual) {
+            Toast.makeText(this, R.string.toast_checking_update, Toast.LENGTH_SHORT).show();
+        }
+
+        io.execute(() -> {
+            try {
+                AppUpdater.ReleaseInfo found = AppUpdater.checkLatest(currentVer, cancel);
+                AppUpdater.markChecked(getApplicationContext(), System.currentTimeMillis());
+                runOnUiThread(() -> {
+                    updateCheckInFlight = false;
+                    if (updateCheckCancel == cancel) updateCheckCancel = null;
+                    if (isFinishing() || isDestroyed()) return;
+                    availableUpdate = found;
+                    updateConnectionBarLabel();
+                    updateCheckUpdateButtonLabel();
+                    if (found == null) {
+                        if (manual) {
+                            Toast.makeText(this, getString(R.string.toast_up_to_date, currentVer), Toast.LENGTH_SHORT).show();
+                        }
+                        return;
+                    }
+                    if (!manual && AppUpdater.isVersionSkipped(this, found.version)) {
+                        return;
+                    }
+                    showUpdateAvailableDialog(found, manual);
+                });
+            } catch (Remote.Cancelled cancelled) {
+                runOnUiThread(() -> {
+                    updateCheckInFlight = false;
+                    if (updateCheckCancel == cancel) updateCheckCancel = null;
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    updateCheckInFlight = false;
+                    if (updateCheckCancel == cancel) updateCheckCancel = null;
+                    if (isFinishing() || isDestroyed() || !manual) return;
+                    showUpdateErrorDialog(formatUpdateError(e));
+                });
+            }
+        });
+    }
+
+    private void showUpdateAvailableDialog(AppUpdater.ReleaseInfo info, boolean manual) {
+        if (info == null || isFinishing() || isDestroyed()) return;
+        String currentVer = AppUpdater.currentVersionName(this);
+        String summary = getString(R.string.update_available_summary, currentVer, info.version, formatSize(info.bytes));
+        String notes = info.notes.isEmpty() ? getString(R.string.update_default_notes) : info.notes;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+            .setTitle(getString(R.string.update_available_title, info.version))
+            .setMessage(summary + "\n\n" + notes)
+            .setPositiveButton(R.string.btn_update_now, (d, w) -> {
+                AppUpdater.clearSkippedVersion(this);
+                startUpdateDownload(info);
+            })
+            .setNegativeButton(R.string.btn_update_later, null);
+        if (!manual) {
+            builder.setNeutralButton(R.string.btn_update_skip, (d, w) -> AppUpdater.skipVersion(this, info.version));
+        }
+        builder.show();
+    }
+
+    private void startUpdateDownload(AppUpdater.ReleaseInfo info) {
+        if (info == null || updateDownloadInFlight || isFinishing() || isDestroyed()) return;
+        updateDownloadInFlight = true;
+        final Remote.Cancellation cancel = new Remote.Cancellation();
+        updateDownloadCancel = cancel;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(16), dp(24), dp(8));
+
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setIndeterminate(true);
+        box.addView(bar, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView progressText = new TextView(this);
+        progressText.setText(R.string.update_downloading_indeterminate);
+        progressText.setTextSize(13.5f);
+        progressText.setTextColor(getColor(R.color.text_secondary));
+        progressText.setPadding(0, dp(10), 0, 0);
+        box.addView(progressText);
+
+        dismissUpdateProgressDialog();
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle(getString(R.string.update_downloading_title, info.version))
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton(R.string.btn_cancel, (d, w) -> cancel.cancel())
+            .create();
+        updateProgressDialog = dialog;
+        dialog.show();
+
+        final long[] lastUiUpdate = { 0L };
+        io.execute(() -> {
+            try {
+                Uri apkUri = AppUpdater.downloadAndVerify(getApplicationContext(), info, cancel, (done, total) -> {
+                    long now = SystemClock.elapsedRealtime();
+                    if (done < total && (now - lastUiUpdate[0]) < 120L) return;
+                    lastUiUpdate[0] = now;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed() || updateProgressDialog != dialog) return;
+                        if (total > 0L) {
+                            int pct = (int) Math.min(100L, Math.max(0L, (done * 100L) / total));
+                            bar.setIndeterminate(false);
+                            bar.setProgress(pct);
+                            progressText.setText(getString(R.string.update_downloading_progress, formatSize(done), formatSize(total), pct));
+                        }
+                    });
+                });
+                runOnUiThread(() -> {
+                    updateDownloadInFlight = false;
+                    if (updateDownloadCancel == cancel) updateDownloadCancel = null;
+                    dismissUpdateProgressDialog();
+                    if (isFinishing() || isDestroyed()) return;
+                    installVerifiedApk(apkUri);
+                });
+            } catch (Remote.Cancelled cancelled) {
+                runOnUiThread(() -> {
+                    updateDownloadInFlight = false;
+                    if (updateDownloadCancel == cancel) updateDownloadCancel = null;
+                    dismissUpdateProgressDialog();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    updateDownloadInFlight = false;
+                    if (updateDownloadCancel == cancel) updateDownloadCancel = null;
+                    dismissUpdateProgressDialog();
+                    if (isFinishing() || isDestroyed()) return;
+                    showUpdateErrorDialog(formatUpdateError(e));
+                });
+            }
+        });
+    }
+
+    private void installVerifiedApk(Uri apkUri) {
+        if (apkUri == null || isFinishing() || isDestroyed()) return;
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallApkUri = apkUri;
+            new AlertDialog.Builder(this)
+                .setTitle(R.string.update_install_perm_title)
+                .setMessage(R.string.update_install_perm_message)
+                .setPositiveButton(R.string.btn_allow_install, (d, w) -> openUnknownSourcesSettings())
+                .setNegativeButton(R.string.btn_cancel, (d, w) -> pendingInstallApkUri = null)
+                .show();
+            return;
+        }
+        launchApkInstaller(apkUri);
+    }
+
+    private void openUnknownSourcesSettings() {
+        Intent intent = new Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:" + getPackageName())
+        );
+        try {
+            startActivityForResult(intent, REQ_INSTALL_PERMISSION);
+        } catch (Exception e) {
+            pendingInstallApkUri = null;
+            showUpdateErrorDialog(getString(R.string.update_err_installer));
+        }
+    }
+
+    private void launchApkInstaller(Uri apkUri) {
+        Intent install = new Intent(Intent.ACTION_VIEW);
+        install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(install);
+        } catch (Exception e) {
+            showUpdateErrorDialog(getString(R.string.update_err_installer));
+        }
+    }
+
+    private void showUpdateErrorDialog(String message) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.update_error_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.btn_ok, null)
+            .show();
+    }
+
+    private String formatUpdateError(Exception e) {
+        if (e instanceof AppUpdater.UpdateException ue) {
+            if ("checksum_mismatch".equals(ue.reason) || "missing_checksum".equals(ue.reason)) {
+                return getString(R.string.update_err_checksum);
+            }
+            if ("signature_mismatch".equals(ue.reason)) {
+                return getString(R.string.update_err_signature);
+            }
+            if ("invalid_apk".equals(ue.reason) || "package_mismatch".equals(ue.reason)
+                || "downgrade".equals(ue.reason) || "version_mismatch".equals(ue.reason)) {
+                return getString(R.string.update_err_invalid);
+            }
+        }
+        return getString(R.string.update_err_network);
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes <= 0L) return "0 KB";
+        if (bytes < 1024L * 1024L) {
+            return String.format(Locale.ROOT, "%.0f KB", Math.max(1.0, bytes / 1024.0));
+        }
+        return String.format(Locale.ROOT, "%.2f MB", bytes / (1024.0 * 1024.0));
     }
 }

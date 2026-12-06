@@ -7,6 +7,7 @@
 - **只认这台电脑**：与电脑之间走 HTTPS，电脑的证书是自签的，App 只接受配对时记下指纹的那张证书。
 - **选择地址**：先试局域网地址，连不上再试 Tailscale 地址。
 - **拍照与相册**：页面要照片时，App 调用相机或系统相册。
+- **应用内更新**：启动/回到前台时（每 6 小时最多自动检查一次，也可在顶部「管理」菜单或首页手动点击「检查更新」）从本仓库 GitHub Releases 检查 `xueness-remote-vMAJOR.MINOR.PATCH` 版本。只信任 GitHub 官方 HTTPS 域名，下载前校验 SHA-256、包名、版本号及与当前应用一致的发布签名，校验通过后直接拉起系统安装器原地覆盖升级。
 
 扫码用 [zxing-android-embedded](https://github.com/journeyapps/zxing-android-embedded)（Apache-2.0），不依赖谷歌服务。
 
@@ -28,3 +29,12 @@ cd mobile/xueness-remote
 ```
 
 发布签名用的密钥只放在维护者电脑上：`~/.xueness-release/xueness-remote.properties` 写明 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`（也可用环境变量 `XUENESS_REMOTE_KEYSTORE_PROPS` 指向别处）。没有这个文件时只能构建 debug 包。**一定要一直用同一个密钥签名**：签名不同的新版本无法覆盖安装，只能卸载旧版重装。
+
+## 发布手机端更新
+
+1. 递增 `app/build.gradle` 中的 `versionCode` 与 `versionName`（例如 `2` / `1.0.1`），运行 `./gradlew assembleRelease` 生成签名后的 Release APK，重命名为 `xueness.apk`。
+2. 计算 SHA-256 写入 `SHA256SUMS.txt`（格式：`<64位小写hex>  xueness.apk`），在 `xuediner-source/xueness-marketplace` 创建正式 Release（tag 为 `xueness-remote-v1.0.1`）并上传 `xueness.apk`（推荐同时上传 `SHA256SUMS.txt`）：
+   ```sh
+   gh release create xueness-remote-v1.0.1 xueness.apk SHA256SUMS.txt --repo xuediner-source/xueness-marketplace --title "Xueness 遥控 v1.0.1" --notes "更新说明"
+   ```
+3. 已安装旧版签名 APK 的手机打开 App 或点「检查更新」即可收到弹窗，一键下载校验并覆盖升级。

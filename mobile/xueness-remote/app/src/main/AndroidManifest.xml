@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Scanning the pairing QR code and taking photos to send. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Installing verified in-app updates downloaded from GitHub Releases. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- No cloud backup or device-to-device copy: the device token must not leave this phone. -->
@@ -39,17 +41,31 @@
             </intent-filter>
         </activity>
 
-        <!-- Allow portrait and sensor rotation when scanning QR codes instead of ZXing's default landscape lock. -->
+        <!-- Native QR scanner using ZXing DecoratedBarcodeView directly (no androidx.core dependency). -->
+        <activity
+            android:name=".QrScanActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:screenOrientation="fullSensor"
+            android:theme="@style/Theme.XuenessRemote.Scanner"
+            tools:ignore="DiscouragedApi" />
+
+        <!-- Remove ZXing's default CaptureActivity whose CaptureManager requires androidx.core at runtime. -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="fullSensor"
-            tools:ignore="DiscouragedApi"
-            tools:replace="screenOrientation" />
+            tools:node="remove" />
 
         <!-- Where the camera app writes a photo the page asked for. -->
         <provider
             android:name=".PhotoProvider"
             android:authorities="com.xueness.remote.photos"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- Read-only provider handing verified update APKs to Android's package installer. -->
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="com.xueness.remote.updates"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

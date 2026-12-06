@@ -21,14 +21,45 @@
     <string name="btn_open_settings">Open Settings</string>
     <string name="btn_ok">OK</string>
     <string name="btn_connection_menu">Manage</string>
+    <string name="btn_connection_menu_update">Manage · Update</string>
+    <string name="btn_check_update">Check for Updates (v%1$s)</string>
+    <string name="btn_update_now">Update Now</string>
+    <string name="btn_update_later">Later</string>
+    <string name="btn_update_skip">Skip This Version</string>
+    <string name="btn_allow_install">Allow Installs</string>
+    <string name="btn_back">Back</string>
+    <string name="btn_torch_on">Flashlight</string>
+    <string name="btn_torch_off">Light Off</string>
 
     <!-- Connection strip & menu -->
     <string name="network_lan">LAN</string>
     <string name="network_tailscale">Tailscale</string>
     <string name="connection_bar_label">%1$s · %2$s</string>
     <string name="cd_connection_menu">Connection management and re-pairing</string>
-    <string name="connection_menu_message">Address: %1$s (%2$s)\n\nCertificate Fingerprint (SHA-256):\n%3$s</string>
+    <string name="connection_menu_message">Address: %1$s (%2$s)\nVersion: v%3$s\n\nCertificate Fingerprint (SHA-256):\n%4$s</string>
+    <string name="connection_menu_check_update">Check for Updates (v%1$s)</string>
+    <string name="connection_menu_update_available">Update to v%1$s</string>
     <string name="toast_switched_origin">Switched "%1$s" to %2$s</string>
+    <string name="toast_checking_update">Checking for updates…</string>
+    <string name="toast_up_to_date">You are on the latest version (v%1$s)</string>
+    <string name="toast_file_saved">Saved: %1$s</string>
+    <string name="toast_file_save_failed">Failed to save file. Please try again.</string>
+
+    <!-- In-app updates -->
+    <string name="update_available_title">Update Available: v%1$s</string>
+    <string name="update_available_summary">Installed: v%1$s → New: v%2$s (%3$s)</string>
+    <string name="update_default_notes">Includes the latest security fixes, stability improvements, and UX updates.</string>
+    <string name="update_downloading_title">Downloading v%1$s</string>
+    <string name="update_downloading_progress">Downloaded %1$s / %2$s (%3$d%%)</string>
+    <string name="update_downloading_indeterminate">Connecting and verifying update package…</string>
+    <string name="update_install_perm_title">Install Permission Required</string>
+    <string name="update_install_perm_message">Android requires permission for Xueness Remote to install updates. After enabling it in Settings, return here to continue automatically.</string>
+    <string name="update_error_title">Update Failed</string>
+    <string name="update_err_network">Could not reach GitHub to check or download the update. Check your network and try again.</string>
+    <string name="update_err_checksum">Update package SHA-256 verification failed. Installation aborted.</string>
+    <string name="update_err_signature">The update signature does not match the installed app and cannot overwrite it safely.</string>
+    <string name="update_err_invalid">The update package is invalid or older than the installed version. Installation aborted.</string>
+    <string name="update_err_installer">Could not launch the Android package installer.</string>
 
     <!-- Dialogs -->
     <string name="forget_confirm_message">Forgetting this computer clears cached session data and requires scanning a new QR code. Please also remove this phone on your computer.</string>
@@ -47,6 +78,7 @@
     <string name="camera_permission_scan_message">Camera permission is required to scan the pairing QR code. Open App Settings to enable it, or tap "Paste Pairing Link" instead.</string>
     <string name="camera_unavailable_title">Camera Unavailable</string>
     <string name="camera_unavailable_message">No camera app was found on this device. Please choose a photo from your gallery instead.</string>
+    <string name="scan_camera_error">Unable to open the camera for QR scanning. Check camera permission or use "Paste Pairing Link" instead.</string>
 
     <!-- Errors -->
     <string name="err_invalid_link">This is not a valid Xueness pairing QR code or link.\n\nEnable "Phone Remote" in Settings → Plugins on your computer, then open Settings → Phone Remote and generate a pairing QR code.</string>
