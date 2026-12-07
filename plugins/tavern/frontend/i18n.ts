@@ -2,7 +2,7 @@
  * The Tavern's own English strings. The workbench translates only its own text, so a downloaded plugin
  * carries the translations of what it adds; anything not listed here falls back to the workbench.
  */
-import { t as hostT, tf as hostTf, useLocale } from '@xueness/host';
+import { t as hostT, tf as hostTf, useLocale as useHostLocale } from '@xueness/host';
 
 const EN: Record<string, string> = {
   '酒馆': 'Tavern', '角色': 'Characters', '世界书': 'World books', '预设': 'Presets', '人设': 'Personas',
@@ -149,6 +149,139 @@ const EN: Record<string, string> = {
   '可多选叠加': 'Select multiple to stack',
   '顺序上移': 'Move earlier in stack',
   '顺序下移': 'Move later in stack',
+  // Phone views (the Tavern space and chat stage on the phone page)
+  '（继续）': '(Continue)',
+  '无法分叉：请先等待本轮完成。': 'Cannot branch while a reply is in progress.',
+  '分支': 'Branches',
+  '返回': 'Back',
+  '搜索对话': 'Search conversation',
+  '故事与分支': 'Stories & Branches',
+  '对话设置': 'Chat Settings',
+  '上一个匹配项': 'Previous match',
+  '下一个匹配项': 'Next match',
+  '清空搜索': 'Clear search',
+  '正在加载更早的消息…': 'Loading older messages…',
+  '加载更早的消息': 'Load older messages',
+  '常用语': 'Quick phrases',
+  '续写': 'Continue',
+  '状态栏': 'Status panel',
+  '管理常用语': 'Manage quick phrases',
+  '输入你的回应…': 'Write your reply…',
+  '演艺中': 'In scene',
+  '等待中': 'Waiting',
+  '正在停止': 'Stopping',
+  '已排队': 'Queued',
+  '已完成': 'Completed',
+  '已中断': 'Interrupted',
+  '失败': 'Failed',
+  '已停止': 'Stopped',
+  '已暂停': 'Paused',
+  '空闲': 'Idle',
+  '等你回应': 'Your turn',
+  '连接失败': 'Connection failed',
+  '需要复核': 'Review needed',
+  '已取消': 'Cancelled',
+  '未知': 'Unknown',
+  '未命名故事': 'Untitled story',
+  '电脑上还没有选择工作区。': 'No workspace is selected on this computer.',
+  '电脑上还没有可用的模型，请先在电脑上配置模型。': 'No model is available on this computer. Configure one on your desktop first.',
+  '独立角色扮演空间': 'Dedicated roleplay space',
+  '酒馆导航': 'Tavern navigation',
+  '大厅': 'Lobby',
+  '导入导出': 'Import & Export',
+  '去大厅挑角色开新故事': 'Pick a character in Lobby',
+  '导入 / 导出卡与预设': 'Import / Export cards & presets',
+  '酒馆里还没有故事': 'No Tavern stories yet',
+  '在「大厅」挑选或新建角色开始一段角色扮演，或到「导入导出」导入你的角色卡、世界书与预设。': 'Pick or create a character in Lobby to start a story, or import character cards, worldbooks, and presets in Import & Export.',
+  '正在加载酒馆…': 'Loading Tavern…',
+  '分支已归档': 'Branch archived',
+  '确认归档': 'Confirm archive',
+  '归档分支': 'Archive branch',
+  '完成': 'Done',
+  '剧情分支': 'Story Branches',
+  '当前故事': 'Current story',
+  '正在加载分支…': 'Loading branches…',
+  '原主线': 'Main timeline',
+  '返回主线': 'Back to main timeline',
+  '同级分支': 'Sibling branches',
+  '子分支': 'Child branches',
+  '还没有剧情分支。': 'No story branches yet.',
+  '从此对话创建新分支': 'Create a new branch from this chat',
+  '会话运行中，结束后可创建分支。': 'Story is running. Wait until it finishes to create a branch.',
+  '当前还没有可分叉的完整回合。': 'No completed turns available to branch from yet.',
+  '自定义分支名称（可选）': 'Custom branch title (optional)',
+  '从此轮分叉': 'Branch from this turn',
+  '操作没有完成': 'The action did not complete',
+  '减少轮数': 'Decrease turns',
+  '增加轮数': 'Increase turns',
+  '已保存名称': 'Name saved',
+  '已保存采样参数': 'Sampling parameters saved',
+  '电脑上还没有可用的模型或工作区。': 'No configured model or workspace is available on this computer yet.',
+  '对话配置': 'Configuration',
+  '阅读外观': 'Reader & Display',
+  '导出对话': 'Export Chat',
+  '故事模型': 'Story model',
+  '电脑上还没有配置好的模型。': 'No configured models on this computer yet.',
+  '重命名故事': 'Rename story',
+  '保存名称': 'Save name',
+  '不设定人设': 'No persona',
+  '预设叠加': 'Preset stack',
+  '按点击顺序生效（#1 → #n）': 'Applied in selection order (#1 → #n)',
+  '全局生效': 'Global',
+  '重开新档': 'Start new playthrough',
+  '用当前角色与配置开启一段全新的故事。': 'Start a brand-new story with this character and current setup.',
+  '确认重开新档': 'Confirm new playthrough',
+  '紧凑': 'Compact',
+  '舒适': 'Comfortable',
+  '宽松': 'Relaxed',
+  '关': 'Off',
+  '轻': 'Light',
+  '中': 'Medium',
+  '浓': 'Strong',
+  '字号': 'Font size',
+  '行距': 'Line height',
+  '人物背景图': 'Portrait backdrop',
+  '背景虚化': 'Backdrop blur',
+  '开': 'On',
+  '显示模型思考过程': 'Show model reasoning',
+  '已唤起系统保存面板…': 'Opened system save dialog…',
+  '剥离状态栏与可选回复': 'Strip status panel & reply suggestions',
+  '导出 Markdown 小说版 (.md)': 'Export Markdown novel (.md)',
+  '含开场白与角色名，适合阅读与整理': 'Includes opening greeting and speaker names, ideal for reading',
+  '导出 SillyTavern / DZMM 记录 (.jsonl)': 'Export SillyTavern / DZMM log (.jsonl)',
+  '兼容酒馆与 SillyTavern 聊天记录导入': 'Compatible with Tavern & SillyTavern chat log import',
+  '导出 Xueness 便携存档 (.json)': 'Export Xueness portable archive (.json)',
+  '可在电脑端会话管理中重新导入': 'Can be re-imported in desktop session management',
+  '采样参数': 'Sampling parameters',
+  '内置预设不可直接改参，可一键复制为自定义预设。': 'Built-in presets are read-only. Duplicate as a custom preset to adjust parameters.',
+  '复制为自定义预设并调参': 'Duplicate as custom preset to tune',
+  '温度': 'Temperature',
+  '最大输出': 'Max output',
+  '预设思考强度': 'Preset reasoning effort',
+  '保存采样参数': 'Save sampling settings',
+  '已激活世界书': 'Activated worldbooks',
+  '正在组装提示词…': 'Assembling prompt…',
+  '输入常用语，例如 *微微点头*': 'Enter a quick phrase, e.g. *nods slightly*',
+  '添加常用语': 'Add quick phrase',
+  '还没有自定义常用语。': 'No custom quick phrases yet.',
+  '这个人设文件格式无效，需要包含名称。': 'Invalid persona file: a name is required.',
+  '批量导入': 'Batch import',
+  '导入资源': 'Import resources',
+  '支持 SillyTavern / 酒馆兼容格式，可一次多选文件导入到电脑端资料库。': 'Supports SillyTavern & Tavern formats. Select multiple files to import directly into your computer\'s library.',
+  '导入预设': 'Import Presets',
+  '导入人设': 'Import Personas',
+  '导出资料库': 'Export library',
+  '导出分类': 'Export category',
+  '角色卡': 'Characters',
+  '对话记录': 'Transcript',
+  '正在读取资料库…': 'Loading library…',
+  '还没有角色卡，点击上方「导入角色卡」或在「大厅」新建。': 'No character cards yet. Tap Import Characters above or create one in Lobby.',
+  '还没有世界书，点击上方「导入世界书」或在「大厅」新建。': 'No worldbooks yet. Tap Import Worldbooks above or create one in Lobby.',
+  '导出 JSON': 'Export JSON',
+  '还没有可导出的预设。': 'No presets available to export.',
+  '自定义预设': 'Custom preset',
+  '还没有可导出的人设。': 'No personas available to export.',
+  '还没有可导出的对话记录。': 'No story transcripts available to export.',
 };
 const FORMATS: Record<string, string> = {
   '已整理到第 {0} 轮': 'Up to date through turn {0}', '还没有整理：故事满 {0} 轮后，每次回复结束时在后台整理': 'Not updated yet: once the story has {0} turns, it updates in the background after a reply', '第 {0} 轮': 'turn {0}', '你是 {0}': 'You are {0}', '以 {0} 的身份回应…': 'Reply as {0}…',
@@ -167,15 +300,35 @@ const FORMATS: Record<string, string> = {
   '已启用 {0}': '{0} active',
   '已选 {0} 个 · 按序号叠加': '{0} selected · stacked in order',
   '{0} 等 {1} 个预设': '{0} + {1} presets',
+  '{0} 角色 · {1} 世界书 · {2} 预设': '{0} characters · {1} worldbooks · {2} presets',
+  '分叉自第 {0} 轮': 'Branched from turn {0}',
+  '开场白 #{0}': 'Greeting #{0}',
+  '已导出：{0}': 'Exported: {0}',
+  '共 {0} 字': '{0} characters total',
+  '丢弃 {0} 条超预算世界书': 'Dropped {0} over-budget worldbook entries',
+  '已导入 {0} 个人设': 'Imported {0} persona(s)',
 };
+
+let currentLocale: 'zh' | 'en' = 'zh';
+/** The interface language, re-rendering when it changes; also what `tr` and `tf` follow. */
+export function useLocale(): 'zh' | 'en' {
+  const locale = useHostLocale();
+  currentLocale = locale;
+  return locale;
+}
+
+const translate = (locale: 'zh' | 'en', text: string): string => locale === 'en' ? EN[text] ?? hostT(text) : text;
+const translateFormat = (locale: 'zh' | 'en', text: string, values: unknown[]): string =>
+  locale === 'en' && FORMATS[text] ? FORMATS[text]!.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? '')) : hostTf(text, values);
+
+/** Translation for helpers and handlers outside render; follows the language of the latest render that called `useLocale`. */
+export const tr = (text: string): string => translate(currentLocale, text);
+export const tf = (text: string, values: unknown[]): string => translateFormat(currentLocale, text, values);
 
 /** Translation for the current interface language; re-renders when it changes. */
 export function useTr(): { t: (text: string) => string; tf: (text: string, values: unknown[]) => string } {
   const locale = useLocale();
-  return {
-    t: (text) => locale === 'en' ? EN[text] ?? hostT(text) : text,
-    tf: (text, values) => locale === 'en' && FORMATS[text] ? FORMATS[text]!.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? '')) : hostTf(text, values),
-  };
+  return { t: (text) => translate(locale, text), tf: (text, values) => translateFormat(locale, text, values) };
 }
 
 /** "3 分钟前"-style age. */

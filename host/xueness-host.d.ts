@@ -22,6 +22,12 @@ declare module "@xueness/host" {
   export function post<T>(path: string, body: object, signal?: AbortSignal): Promise<T>;
   export function del<T>(path: string, signal?: AbortSignal): Promise<T>;
 
+  /**
+   * Page-specific helpers: only the phone page lends them (`webapp/.../phone_remote/mobile/phonePluginHost.ts`);
+   * null on the desktop. Typed by the plugin that reads them.
+   */
+  export const phone: unknown;
+
   /** The workbench's empty/error state block. */
   export function EmptyState(props: {
     title: string; hint?: string; icon?: ReactNode; action?: ReactNode;
