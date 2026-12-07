@@ -14,10 +14,11 @@
  *               makes a core build trust these exact packages.
  * --prune       delete package files in packages/ that the new pins do not name.
  *               Leave them by default: a released core pins its own versions.
- * --sign        write plugin-index.json: every package in packages/ (each released version, with the oldest host
+ * --sign        write plugin-index-2.json: every package in packages/ (each released version, with the oldest host
  *               it runs on: plugins/<id>/release.json `minHost`, else 0.0.0), signed with the Ed25519 release key
- *               (env XUENESS_MARKET_SIGNING_KEY, else ~/.xueness-release/marketplace-ed25519.pem). Hosts 0.2.4+
- *               trust what it lists, so plugins update without a new application. The key never enters a repo.
+ *               (env XUENESS_MARKET_SIGNING_KEY, else ~/.xueness-release/marketplace-ed25519.pem), and
+ *               plugin-index.json, the same index limited to the plugins hosts 0.2.4 and 0.2.5 know. Hosts trust
+ *               what their index lists, so plugins update without a new application. The key never enters a repo.
  *
  * --bin-dir     where the upstream programs named in a plugin's backend/upstream.json
  *               are read from (default: ../vendor-src/<name>-release-v<version>).
@@ -44,6 +45,11 @@ import { gunzipSync, gzipSync } from "node:zlib";
 
 const REPO = resolve(import.meta.dirname, "..");
 const URL_BASE = "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/";
+/**
+ * Hosts 0.2.4 and 0.2.5 read plugin-index.json and refuse the whole index when it names a plugin they do not know,
+ * so that file only ever lists these plugins. Never add to this list: later plugins go to plugin-index-2.json only.
+ */
+const LEGACY_INDEX_IDS: readonly string[] = ["model_monitor", "tavern", "magpie"];
 /** Globals the workbench sets before it loads a plugin (webapp/src/plugins/extensions/optionalFrontend.ts in core). */
 const HOST_GLOBALS = { react: "__xnHostReact", "react/jsx-runtime": "__xnHostJsx", "@xueness/host": "__xnHost" } as const;
 
@@ -200,19 +206,21 @@ if (flag("--write-core")) {
 type IndexEntry = { key?: string; id: string; packageId: string; version: string; minHost?: string; sha256: string; bytes: number; url: string; files: { path: string; bytes: number; sha256: string; executable: boolean }[] };
 
 /**
- * plugin-index.json: every package in packages/, signed. Entries already in the previous index are kept as they
- * were (a released package never changes, and old hosts' installs are verified against them); a package not listed
- * yet is read once. The result is checked with the core's own verifier before it is written.
+ * plugin-index-2.json: every package in packages/, signed; plugin-index.json: the same, limited to LEGACY_INDEX_IDS.
+ * Both carry the same sequence. Entries already in a previous index are kept as they were (a released package never
+ * changes, and old hosts' installs are verified against them); a package not listed yet is read once. Both results
+ * are checked with the core's own verifier before they are written.
  */
 async function writeSignedIndex(current: Record<string, IndexEntry>): Promise<void> {
   const keyPath = process.env.XUENESS_MARKET_SIGNING_KEY || join(homedir(), ".xueness-release", "marketplace-ed25519.pem");
   if (!existsSync(keyPath)) throw new Error(`Signing key not found: ${keyPath} (set XUENESS_MARKET_SIGNING_KEY)`);
   const privateKey = createPrivateKey(readFileSync(keyPath));
   const keyId = sha(createPublicKey(privateKey).export({ type: "spki", format: "der" })).slice(0, 16);
-  const indexPath = join(REPO, "plugin-index.json");
-  let previous: { sequence: number; artifacts: IndexEntry[] } | null = null;
-  if (existsSync(indexPath)) previous = JSON.parse(JSON.parse(readFileSync(indexPath, "utf8")).payload);
-  const known = new Map((previous?.artifacts ?? []).map((entry) => [entry.url, entry]));
+  const indexPath = join(REPO, "plugin-index-2.json"), legacyPath = join(REPO, "plugin-index.json");
+  const previous = [indexPath, legacyPath].filter((path) => existsSync(path))
+    .map((path) => JSON.parse(JSON.parse(readFileSync(path, "utf8")).payload) as { sequence: number; artifacts: IndexEntry[] });
+  const sequence = Math.max(0, ...previous.map((index) => index.sequence)) + 1;
+  const known = new Map(previous.flatMap((index) => index.artifacts).map((entry) => [entry.url, entry]));
   const fresh = new Map(Object.entries(current).map(([key, pin]) => [pin.url, { ...pin, key }]));
   const minHost = (id: string): string => {
     const path = join(REPO, "plugins", id, "release.json");
@@ -240,12 +248,21 @@ async function writeSignedIndex(current: Record<string, IndexEntry>): Promise<vo
     process.stdout.write(`indexed ${name}\n`);
   }
   artifacts.sort((a, b) => String(a.key).localeCompare(String(b.key), "en") || a.version.localeCompare(b.version, "en", { numeric: true }));
-  const payload = JSON.stringify({ schema: 1, sequence: (previous?.sequence ?? 0) + 1, issuedAt: new Date().toISOString(), artifacts });
-  const envelope = JSON.stringify({ schema: 1, keyId, payload, signature: sign(null, Buffer.from(payload, "utf8"), privateKey).toString("base64") }) + "\n";
-  // The core must accept exactly this file: its verifier, its keys, its plugin allowlist.
+  const issuedAt = new Date().toISOString();
+  const envelope = (listed: IndexEntry[]): string => {
+    const payload = JSON.stringify({ schema: 1, sequence, issuedAt, artifacts: listed });
+    return JSON.stringify({ schema: 1, keyId, payload, signature: sign(null, Buffer.from(payload, "utf8"), privateKey).toString("base64") }) + "\n";
+  };
+  const legacy = artifacts.filter((entry) => LEGACY_INDEX_IDS.includes(entry.id));
+  const full = envelope(artifacts), old = envelope(legacy);
+  // The core must accept exactly these files, every entry of them: its verifier, its keys, its plugin allowlist.
+  // An old host's allowlist is LEGACY_INDEX_IDS, and it refuses what it does not know, which the filter rules out.
   const { parseOptionalIndex } = await import(pathToFileURL(join(core, "ts/packages/kernel/src/optional-index.ts")).href) as { parseOptionalIndex(text: string, ids: readonly string[]): { sequence: number; artifacts: unknown[] } | null };
-  const checked = parseOptionalIndex(envelope, ids);
-  if (!checked) throw new Error(`The core at ${core} does not accept the signed index (key ${keyId} not trusted there, or an entry is malformed)`);
-  writeFileSync(indexPath, envelope);
-  process.stdout.write(`plugin-index.json: sequence ${checked.sequence}, ${checked.artifacts.length} packages, key ${keyId}\n`);
+  for (const [name, text, allowed, count] of [["plugin-index-2.json", full, ids, artifacts.length], ["plugin-index.json", old, LEGACY_INDEX_IDS, legacy.length]] as const) {
+    const checked = parseOptionalIndex(text, allowed);
+    if (!checked || checked.artifacts.length !== count) throw new Error(`The core at ${core} does not accept every entry of ${name} (key ${keyId} not trusted there, or an entry is malformed)`);
+  }
+  writeFileSync(indexPath, full);
+  writeFileSync(legacyPath, old);
+  process.stdout.write(`plugin-index-2.json: sequence ${sequence}, ${artifacts.length} packages; plugin-index.json: ${legacy.length} packages (${LEGACY_INDEX_IDS.join(", ")}); key ${keyId}\n`);
 }
