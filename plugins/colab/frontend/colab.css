@@ -313,6 +313,13 @@
 }
 .xn-cb-settings-form__actions { display: flex; }
 
+/* Sign-in methods side by side (gcloud ADC | own OAuth client) */
+.xn-cb-signin { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.xn-cb-signin__method { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.xn-cb-signin__method h3 { display: inline-flex; align-items: center; gap: 7px; margin: 0; }
+.xn-cb-signin__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.xn-cb-signin__row > input { flex: 1 1 200px; }
+
 .xn-cb-oauth { border-color: var(--info-border); }
 .xn-cb-oauth__title { display: inline-flex; align-items: center; gap: 7px; color: var(--fg); }
 .xn-cb-oauth-step { display: flex; align-items: flex-start; gap: 10px; }

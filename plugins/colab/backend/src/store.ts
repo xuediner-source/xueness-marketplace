@@ -1,39 +1,35 @@
 /**
  * Jailed state storage under `<stateDir>/colab/` (0o700 directories, 0o600 files).
  *
- * Refuses symlinks/reparse points, writes atomically via mkstemp + fsync + replace,
- * always creates `config/` before invoking `colab --config <path>` (preventing
- * google-colab-cli Discussion #271), and never exposes Colab runtime proxy tokens
- * stored in `config/sessions.json`.
+ * Refuses symlinks/reparse points and writes atomically via mkstemp + fsync + replace. It holds the plugin
+ * settings, the deployment records, the dedicated SSH key and (for the own-OAuth-client sign-in) the refresh
+ * token. Access tokens and runtime proxy tokens are never written to disk.
  */
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isLink, mkstemp, protectPrivateFile, readRegularBytes, realish, replaceFile, writeAll } from "@xueness/sessions";
 import {
-  ColabError, DEPLOYMENT_ID_PATTERN, validateAuthMode, validateEngine, validateModelId, validatePort, validateSessionName,
+  ColabError, DEPLOYMENT_ID_PATTERN, validateEngine, validateModelId, validatePort, validateStopTarget,
   type ColabSettings, type DeploymentRecord, type Dict,
 } from "./types.ts";
 
 const SETTINGS_FILE = "settings.json";
 const DEPLOYMENTS_FILE = "deployments.json";
+const OAUTH_TOKEN_FILE = "oauth-token.json";
 
 export interface ColabPaths {
   readonly root: string;
-  readonly configDir: string;
-  readonly sessionsConfigPath: string;
   readonly settingsPath: string;
   readonly deploymentsPath: string;
+  readonly oauthTokenPath: string;
   readonly sshKeyPath: string;
   readonly sshPubKeyPath: string;
 }
 
-export interface StoredSessionMeta {
-  readonly name: string;
-  readonly endpoint: string | null;
-  readonly url: string | null;
-  readonly variant: string | null;
-  readonly accelerator: string | null;
-  readonly machineShape: string | null;
+/** The refresh token of the own OAuth client sign-in. */
+export interface StoredOAuthToken {
+  readonly refreshToken: string;
+  readonly scope: string | null;
 }
 
 function assertNotLink(path: string, label: string): void {
@@ -90,7 +86,7 @@ function sanitizeDeployment(raw: unknown): DeploymentRecord | null {
   try {
     const id = typeof raw["id"] === "string" ? raw["id"].trim() : "";
     if (!DEPLOYMENT_ID_PATTERN.test(id)) return null;
-    const session = validateSessionName(typeof raw["session"] === "string" ? raw["session"] : "");
+    const session = validateStopTarget(typeof raw["session"] === "string" ? raw["session"] : "");
     const engine = validateEngine(typeof raw["engine"] === "string" ? raw["engine"] : "");
     const model = validateModelId(typeof raw["model"] === "string" ? raw["model"] : "");
     const remotePort = validatePort(Number(raw["remotePort"]), "remotePort");
@@ -137,24 +133,14 @@ export class ColabStore {
   constructor(stateDir: string) {
     const base = realish(stateDir);
     const root = join(base, "colab");
-    const configDir = join(root, "config");
     this.paths = {
       root,
-      configDir,
-      sessionsConfigPath: join(configDir, "sessions.json"),
       settingsPath: join(root, SETTINGS_FILE),
       deploymentsPath: join(root, DEPLOYMENTS_FILE),
+      oauthTokenPath: join(root, OAUTH_TOKEN_FILE),
       sshKeyPath: join(root, "id_ed25519"),
       sshPubKeyPath: join(root, "id_ed25519.pub"),
     };
-  }
-
-  /** Create `<stateDir>/colab/` and `<stateDir>/colab/config/` (0o700) before any `colab --config` call. */
-  ensureConfigDir(): string {
-    ensurePrivateDir(this.paths.root, "colab state directory");
-    ensurePrivateDir(this.paths.configDir, "colab config directory");
-    assertNotLink(this.paths.sessionsConfigPath, "colab sessions.json");
-    return this.paths.sessionsConfigPath;
   }
 
   ensureRootDir(): string {
@@ -165,29 +151,38 @@ export class ColabStore {
   readSettings(): ColabSettings {
     if (this.cachedSettings) return { ...this.cachedSettings };
     const raw = readJsonFile(this.paths.settingsPath, "settings.json");
-    let colabBinary: string | null = null;
-    let authMode: ColabSettings["authMode"] = "oauth2";
-    if (isObject(raw)) {
-      if (typeof raw["colabBinary"] === "string" && raw["colabBinary"].trim() !== "") {
-        colabBinary = raw["colabBinary"].trim();
-      }
-      if (typeof raw["authMode"] === "string") {
-        try { authMode = validateAuthMode(raw["authMode"]); } catch { authMode = "oauth2"; }
-      }
-    }
-    this.cachedSettings = { colabBinary, authMode };
+    const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
+    this.cachedSettings = isObject(raw)
+      ? { oauthClientId: text(raw["oauthClientId"]), oauthClientSecret: text(raw["oauthClientSecret"]), adcDisabled: raw["adcDisabled"] === true }
+      : { oauthClientId: null, oauthClientSecret: null, adcDisabled: false };
     return { ...this.cachedSettings };
   }
 
   writeSettings(next: ColabSettings): ColabSettings {
+    const text = (value: string | null): string | null => (value && value.trim() !== "" ? value.trim() : null);
     const saved: ColabSettings = {
-      colabBinary: next.colabBinary && next.colabBinary.trim() !== "" ? next.colabBinary.trim() : null,
-      authMode: validateAuthMode(next.authMode),
+      oauthClientId: text(next.oauthClientId), oauthClientSecret: text(next.oauthClientSecret), adcDisabled: next.adcDisabled === true,
     };
     this.ensureRootDir();
     writeJsonAtomic(this.paths.settingsPath, saved, "settings.json");
     this.cachedSettings = saved;
     return { ...saved };
+  }
+
+  readOAuthToken(): StoredOAuthToken | null {
+    const raw = readJsonFile(this.paths.oauthTokenPath, "oauth-token.json");
+    if (!isObject(raw) || typeof raw["refreshToken"] !== "string" || raw["refreshToken"] === "") return null;
+    return { refreshToken: raw["refreshToken"], scope: typeof raw["scope"] === "string" ? raw["scope"] : null };
+  }
+
+  writeOAuthToken(token: StoredOAuthToken): void {
+    this.ensureRootDir();
+    writeJsonAtomic(this.paths.oauthTokenPath, { refreshToken: token.refreshToken, scope: token.scope }, "oauth-token.json");
+  }
+
+  deleteOAuthToken(): void {
+    assertNotLink(this.paths.oauthTokenPath, "oauth-token.json");
+    if (existsSync(this.paths.oauthTokenPath)) unlinkSync(this.paths.oauthTokenPath);
   }
 
   listDeployments(): DeploymentRecord[] {
@@ -227,29 +222,11 @@ export class ColabStore {
     return found;
   }
 
-  /**
-   * Read ONLY safe metadata from `config/sessions.json` (never returns or logs `token`!).
-   * Used to verify a session exists before opening `colab ssh --proxy-mode` (avoiding stray CPU VM creation)
-   * and to attach Colab browser URLs when available.
-   */
-  readLocalSessionMeta(): Map<string, StoredSessionMeta> {
-    const map = new Map<string, StoredSessionMeta>();
-    const raw = readJsonFile(this.paths.sessionsConfigPath, "sessions.json");
-    if (!isObject(raw)) return map;
-    for (const [key, entry] of Object.entries(raw)) {
-      if (!isObject(entry)) continue;
-      const name = typeof entry["name"] === "string" && entry["name"].trim() !== "" ? entry["name"].trim() : key;
-      const endpoint = typeof entry["endpoint"] === "string" && entry["endpoint"].trim() !== "" ? entry["endpoint"].trim() : null;
-      const rawUrl = typeof entry["url"] === "string" && /^https:\/\/[^\s]+$/u.test(entry["url"].trim()) ? entry["url"].trim() : null;
-      const variant = typeof entry["variant"] === "string" ? entry["variant"] : null;
-      const accelerator = typeof entry["accelerator"] === "string" ? entry["accelerator"] : null;
-      const machineShape = typeof entry["machine_shape"] === "string" ? entry["machine_shape"] : null;
-      map.set(name, { name, endpoint, url: rawUrl, variant, accelerator, machineShape });
-    }
-    return map;
-  }
-
-  hasLocalSession(name: string): boolean {
-    return this.readLocalSessionMeta().has(name);
+  /** Remove every deployment on one runtime; returns the removed records. */
+  removeDeploymentsOfSession(session: string): DeploymentRecord[] {
+    const all = this.listDeployments();
+    const removed = all.filter((item) => item.session === session);
+    if (removed.length > 0) this.saveDeployments(all.filter((item) => item.session !== session));
+    return removed;
   }
 }

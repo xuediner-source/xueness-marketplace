@@ -7,8 +7,8 @@ import { t as hostT, tf as hostTf, useLocale, type Locale } from "@xueness/host"
 const EN: Record<string, string> = {
   // Header & general
   "Google Colab 模型部署": "Google Colab model deployment",
-  "一键在 Colab GPU 运行时部署开源模型，通过本机 SSH 隧道直连 Xueness 对话。":
-    "Deploy open models on Google Colab GPUs in one click and connect them straight to Xueness over a local SSH tunnel.",
+  "直接连接 Colab：创建 GPU 运行时、一键部署开源模型，并通过本机 SSH 隧道接入 Xueness 对话，也供 Agent 调用。":
+    "Talks to Colab directly: create GPU runtimes, deploy open models in one click and connect them to Xueness chat over a local SSH tunnel. Agents can use it too.",
   "刷新": "Refresh",
   "刷新中…": "Refreshing…",
   "正在加载…": "Loading…",
@@ -23,55 +23,49 @@ const EN: Record<string, string> = {
   "关闭": "Dismiss",
   "无法读取 Colab 状态": "Could not load Colab status",
 
-  // Readiness strip — CLI
+  // Readiness strip — local tunnel tools
   "准备状态": "Readiness",
-  "Colab CLI": "Colab CLI",
   "已就绪": "Ready",
-  "未安装": "Not installed",
-  "版本过低": "Outdated",
-  "需要 >= 0.8.1": "Requires >= 0.8.1",
-  "SSH 就绪": "SSH ready",
+  "本机 SSH": "Local SSH",
   "缺少 SSH": "SSH missing",
-  "安装指引": "Setup guide",
-  "安装或升级 google-colab-cli": "Install or upgrade google-colab-cli",
-  "在终端执行以下任一命令安装官方 CLI（需要 Python 3.12+ 与 >= 0.8.1），完成后点击「重新检测」。":
-    "Run either command in your terminal to install the official CLI (requires Python 3.12+ and >= 0.8.1), then click Recheck.",
-  "推荐": "Recommended",
-  "备选": "Alternative",
-  "复制 uv 安装命令": "Copy uv install command",
-  "复制 pip 安装命令": "Copy pip install command",
-  "自定义 CLI 路径（可选）": "Custom CLI path (optional)",
-  "留空则自动从 PATH 与常见安装目录查找": "Leave blank to auto-detect from PATH and standard install dirs",
-  "认证方式": "Auth mode",
-  "OAuth2（推荐，免装 gcloud）": "OAuth2 (recommended, no gcloud)",
-  "ADC（gcloud 应用默认凭据）": "ADC (gcloud Application Default)",
-  "保存并重新检测": "Save & recheck",
-  "未检测到本机 ssh 或 ssh-keygen，请先安装 OpenSSH 客户端以建立安全隧道。":
-    "Local ssh or ssh-keygen was not found. Install OpenSSH client to establish secure tunnels.",
+  "模型隧道需要 OpenSSH 客户端": "Model tunnels need an OpenSSH client",
+  "未检测到本机 ssh 或 ssh-keygen，请先安装 OpenSSH 客户端（Windows 可在“可选功能”中启用）以建立安全隧道。":
+    "Local ssh or ssh-keygen was not found. Install an OpenSSH client (on Windows enable it under Optional features) to open secure tunnels.",
 
   // Readiness strip — Auth
   "Google 账号": "Google account",
   "已登录": "Signed in",
   "未登录": "Signed out",
   "授权中": "Authorizing",
-  "登录 Google Colab": "Sign in to Google Colab",
-  "继续授权": "Continue sign-in",
+  "自有 OAuth 客户端": "Own OAuth client",
+  "登录方式": "Sign-in methods",
+  "选择下方任一登录方式": "Pick a sign-in method below",
   "退出登录": "Sign out",
   "确认退出 Google Colab 登录？运行中的云端 GPU 不会受影响。":
     "Sign out of Google Colab? Running cloud GPUs will keep running.",
   "确认退出": "Confirm sign out",
-  "两步完成 Google Colab 授权": "Authorize Google Colab in 2 steps",
-  "第一步：在浏览器中打开 Google 授权页并同意访问": "Step 1: Open the Google authorization page in your browser and approve access",
+  "gcloud 应用默认凭据（ADC）": "gcloud Application Default Credentials (ADC)",
+  "在终端运行下面的命令登录（需要已安装 gcloud），然后点击「重新检测」。":
+    "Run the command below in a terminal (gcloud must be installed), then click Re-detect.",
+  "复制 gcloud 登录命令": "Copy gcloud sign-in command",
+  "重新检测": "Re-detect",
+  "已找到 ADC 凭据文件": "ADC credential file found",
+  "未找到可用的 ADC 凭据": "No usable ADC credentials found",
+  "Xueness OAuth 客户端": "Xueness OAuth client",
+  "填写你在 Google Cloud 注册的「桌面应用」OAuth 客户端。登录通过本机回环地址完成，不会借用 gcloud 的客户端。":
+    "Enter a Desktop-type OAuth client you registered in Google Cloud. Sign-in completes on a loopback address; gcloud's own client is never borrowed.",
+  "客户端 ID": "Client ID",
+  "客户端密钥": "Client secret",
+  "已保存（留空则不修改）": "Saved (leave blank to keep)",
+  "登录": "Sign in",
   "打开 Google 授权页面": "Open Google authorization",
   "复制授权链接": "Copy authorization URL",
   "正在生成授权链接…": "Generating authorization URL…",
-  "第二步：复制页面显示的授权码并粘贴到下方": "Step 2: Copy the authorization code from that page and paste it below",
-  "粘贴 Google 授权码…": "Paste Google authorization code…",
-  "提交授权码": "Submit code",
-  "正在验证授权码…": "Verifying authorization code…",
-  "请先安装并配置 Colab CLI 后再登录。": "Install and configure Colab CLI before signing in.",
-  "当前使用 ADC 模式，请在终端执行 gcloud auth application-default login 后刷新。":
-    "Using ADC mode. Run gcloud auth application-default login in your terminal, then refresh.",
+  "若授权后浏览器没有自动完成，请把地址栏里的 http://127.0.0.1 开头的完整地址粘贴到这里：":
+    "If the browser did not finish by itself, paste the full address starting with http://127.0.0.1 from the address bar here:",
+  "提交地址": "Submit address",
+  "正在验证…": "Verifying…",
+  "ADC 缺少 Colab 权限，请用上面的命令重新登录": "ADC lacks Colab permission; sign in again with the command above",
 
   // Readiness strip — Compute & connections
   "算力与连接": "Compute & tunnels",
@@ -109,8 +103,6 @@ const EN: Record<string, string> = {
   "选择已有运行时": "Select runtime",
   "加速器": "Accelerator",
   "高内存 (High-RAM)": "High-RAM",
-  "运行时名称（可选）": "Runtime name (optional)",
-  "自动生成，如 colab-qwen": "Auto-generated, e.g. colab-qwen",
   "推理引擎": "Inference engine",
   "模型 ID": "Model ID",
   "显示名称（可选）": "Display name (optional)",
@@ -123,8 +115,7 @@ const EN: Record<string, string> = {
   "请输入有效的模型 ID（仅允许字母、数字及 . _ : / @ -）":
     "Enter a valid model ID (letters, digits, and . _ : / @ - only).",
   "端口号必须在 1024 到 65535 之间": "Port must be between 1024 and 65535.",
-  "上下文窗口必须是 2048 到 131072 之间的整数": "Context window must be an integer between 2048 and 131072.",
-  "运行时名称仅支持字母、数字及 . _ -": "Runtime name may only contain letters, digits, and . _ -.",
+  "上下文窗口必须是 2048 到 262144 之间的整数": "Context window must be an integer between 2048 and 262144.",
   "请先选择一个已有的运行时": "Select an existing runtime first.",
 
   // Active models & tunnels

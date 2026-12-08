@@ -8,11 +8,34 @@
  *   (preventing google-colab-cli `execution.py:349` JSONL history leakage).
  */
 import {
-  validateEngine, validateModelId, validatePort,
+  MAX_DEPLOY_CONTEXT, MIN_DEPLOY_CONTEXT, validateEngine, validateModelId, validatePort,
   type ColabEngine, type ColabGpu, type ColabPreset,
 } from "./types.ts";
 
 export const REMOTE_HF_TOKEN_PATH = "/tmp/.xn_hf_token";
+
+/**
+ * The prebuilt llama.cpp server, pinned by release tag and SHA-256. ggml-org publishes no Linux CUDA
+ * build (its CPU build would silently leave the GPU idle); PrismML's fork of llama.cpp (upstream b12335
+ * plus the ternary kernels Bonsai needs) does. Its CUDA 12.8 build runs on Colab's driver with the
+ * CUDA 12 runtime libraries Colab ships for PyTorch, installed from pip when missing.
+ */
+export const LLAMA_BUILD = {
+  repo: "PrismML-Eng/llama.cpp",
+  tag: "prism-b12335-2a9effa",
+  cuda: {
+    name: "llama-prism-b12335-2a9effa-bin-linux-cuda-12.8-x64.tar.gz",
+    sha256: "112a934ac4e381aabce56d2a3e1dbec1c98cf9ce6f1b1a24a7fb1297af29cfe8",
+    libs: ["libcudart.so.12", "libcublas.so.12", "libcublasLt.so.12"],
+    pip: ["nvidia-cuda-runtime-cu12", "nvidia-cublas-cu12"],
+  },
+  cpu: {
+    name: "llama-prism-b12335-2a9effa-bin-ubuntu-x64.tar.gz",
+    sha256: "69f290439cd48e3cc567f96cc23d3c780a51f7bc3b4288db515cb8a6a9f7ef40",
+    libs: [],
+    pip: [],
+  },
+} as const;
 
 export const PRESETS: readonly ColabPreset[] = [
   {
@@ -85,10 +108,28 @@ export const PRESETS: readonly ColabPreset[] = [
     model: "Qwen/Qwen2.5-7B-Instruct-GGUF:Q4_K_M",
     gpu: "T4",
     highMem: false,
-    remotePort: 8080,
+    remotePort: 8181,
     contextWindow: 16384,
     badge: "轻量 GGUF",
     badgeEn: "Lightweight GGUF",
+  },
+  {
+    // Measured on a Colab T4 (2026-12-07): about 10 GB of 15 GB VRAM at 64K context, ~300 tokens/s
+    // prompt processing, ~30 tokens/s generation. The flags follow the model card.
+    id: "llama-bonsai25-27b-t4",
+    title: "Bonsai 2.5 27B · llama-server",
+    titleEn: "Bonsai 2.5 27B · llama-server",
+    subtitle: "T4 可运行 · Qwen3.8 27B 三值量化，64K 上下文，默认思考",
+    subtitleEn: "Runs on T4 · Ternary Qwen3.8 27B, 64K context, thinks by default",
+    engine: "llama",
+    model: "prism-ml/Ternary-Bonsai-2.5-27B-GGUF/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
+    gpu: "T4",
+    highMem: false,
+    remotePort: 8181,
+    contextWindow: 65536,
+    badge: "27B · 三值",
+    badgeEn: "27B · Ternary",
+    serverArgs: ["-fa", "on", "--chat-template-kwargs", "{\"reasoning_effort\":\"medium\"}", "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0"],
   },
 ] as const;
 
@@ -103,6 +144,8 @@ export interface LauncherParams {
   contextWindow: number;
   gpu?: ColabGpu | null;
   hasRemoteHfTokenFile?: boolean;
+  /** A curated preset's extra server flags (llama only); never taken from user input. */
+  serverArgs?: readonly string[];
 }
 
 /**
@@ -117,6 +160,7 @@ function commonPythonPrelude(params: {
   contextWindow: number;
   gpu: string | null;
   useTokenFile: boolean;
+  serverArgs: readonly string[];
 }): string {
   const cfg = JSON.stringify({
     model: params.model,
@@ -124,6 +168,7 @@ function commonPythonPrelude(params: {
     ctx: params.contextWindow,
     gpu: params.gpu ?? "",
     tokenFile: params.useTokenFile ? REMOTE_HF_TOKEN_PATH : "",
+    serverArgs: params.serverArgs,
   });
   return [
     "import json, os, shutil, subprocess, sys, time, urllib.request",
@@ -133,6 +178,7 @@ function commonPythonPrelude(params: {
     "CTX = int(CFG['ctx'])",
     "GPU = str(CFG['gpu']).upper()",
     "TOKEN_FILE = str(CFG['tokenFile'])",
+    "SERVER_ARGS = [str(item) for item in CFG['serverArgs']]",
     "",
     "def load_env():",
     "    env = os.environ.copy()",
@@ -174,6 +220,7 @@ function buildOllamaScript(prelude: string): string {
     "env = load_env()",
     "env['OLLAMA_HOST'] = f'127.0.0.1:{PORT}'",
     "env['OLLAMA_KEEP_ALIVE'] = '30m'",
+    "env['OLLAMA_CONTEXT_LENGTH'] = str(CTX)",
     "if not shutil.which('ollama'):",
     "    print('Installing Ollama...', flush=True)",
     "    subprocess.run(['sh', '-c', 'curl -fsSL https://ollama.com/install.sh | sh'], check=True, env=env)",
@@ -228,62 +275,103 @@ function buildVllmScript(prelude: string): string {
 function buildLlamaScript(prelude: string): string {
   return [
     prelude,
-    "import glob, tarfile, zipfile",
+    "import glob, hashlib, site, tarfile",
+    `BUILD = json.loads(${JSON.stringify(JSON.stringify(LLAMA_BUILD))})`,
     "LOG = '/content/xueness-llama.log'",
-    "BIN_DIR = '/content/xueness-llama-bin'",
     "env = load_env()",
+    "has_cuda = shutil.which('nvidia-smi') is not None",
+    "variant = 'cuda' if has_cuda else 'cpu'",
+    "asset = BUILD[variant]",
+    "bin_dir = os.path.join('/content/xueness-llama-bin', BUILD['tag'], variant)",
     "def find_llama():",
-    "    direct = shutil.which('llama-server')",
-    "    if direct: return direct",
-    "    for hit in glob.glob(BIN_DIR + '/**/llama-server', recursive=True):",
-    "        if os.path.isfile(hit) and os.access(hit, os.X_OK): return hit",
+    "    for hit in glob.glob(bin_dir + '/**/llama-server', recursive=True):",
+    "        if os.path.isfile(hit): return hit",
     "    return None",
     "binary = find_llama()",
     "if not binary:",
-    "    print('Downloading prebuilt llama-server binary...', flush=True)",
-    "    os.makedirs(BIN_DIR, exist_ok=True)",
-    "    req = urllib.request.Request('https://api.github.com/repos/ggml-org/llama.cpp/releases/latest', headers={'User-Agent': 'xueness-colab'})",
-    "    with urllib.request.urlopen(req, timeout=30) as resp:",
-    "        rel = json.loads(resp.read().decode('utf-8'))",
-    "    assets = rel.get('assets', [])",
-    "    has_cuda = shutil.which('nvidia-smi') is not None",
-    "    def pick(patterns):",
-    "        for pat in patterns:",
-    "            for a in assets:",
-    "                n = str(a.get('name', '')).lower()",
-    "                if all(p in n for p in pat) and (n.endswith('.tar.gz') or n.endswith('.tgz') or n.endswith('.zip')):",
-    "                    return a['browser_download_url'], n",
-    "        return None, None",
-    "    pats = [['ubuntu', 'x64', 'cuda'], ['ubuntu', 'x64']] if has_cuda else [['ubuntu', 'x64']]",
-    "    dl_url, dl_name = pick(pats)",
-    "    if not dl_url:",
-    "        raise SystemExit('No compatible prebuilt llama-server Linux x64 release found')",
-    "    archive = os.path.join(BIN_DIR, 'llama-release' + ('.zip' if dl_name.endswith('.zip') else '.tar.gz'))",
-    "    urllib.request.urlretrieve(dl_url, archive)",
-    "    if archive.endswith('.zip'):",
-    "        with zipfile.ZipFile(archive) as zf: zf.extractall(BIN_DIR)",
-    "    else:",
-    "        with tarfile.open(archive, 'r:*') as tf: tf.extractall(BIN_DIR)",
+    "    print('Downloading llama-server ' + BUILD['tag'] + ' (' + variant + ')...', flush=True)",
+    "    os.makedirs(bin_dir, exist_ok=True)",
+    "    archive = os.path.join(bin_dir, 'llama.tar.gz')",
+    "    url = 'https://github.com/' + BUILD['repo'] + '/releases/download/' + BUILD['tag'] + '/' + asset['name']",
+    "    digest = hashlib.sha256()",
+    "    with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'xueness-colab'}), timeout=60) as resp, open(archive, 'wb') as out:",
+    "        while True:",
+    "            chunk = resp.read(1 << 20)",
+    "            if not chunk: break",
+    "            digest.update(chunk)",
+    "            out.write(chunk)",
+    "    if digest.hexdigest() != asset['sha256']:",
+    "        os.unlink(archive)",
+    "        raise SystemExit('llama-server download does not match its pinned SHA-256: ' + asset['name'])",
+    "    with tarfile.open(archive, 'r:gz') as tf: tf.extractall(bin_dir, filter='data')",
+    "    os.unlink(archive)",
     "    binary = find_llama()",
     "    if not binary:",
     "        raise SystemExit('llama-server binary not found after extraction')",
-    "    os.chmod(binary, 0o755)",
-    "if not probe_http('/v1/models'):",
-    "    bin_parent = os.path.dirname(binary)",
-    "    env['LD_LIBRARY_PATH'] = bin_parent + (':' + env['LD_LIBRARY_PATH'] if env.get('LD_LIBRARY_PATH') else '')",
-    "    is_file = MODEL.startswith('/') or MODEL.endswith('.gguf')",
-    "    model_flag = ['-m', MODEL] if is_file else ['-hf', MODEL]",
-    "    cmd = [binary, '--host', '127.0.0.1', '--port', str(PORT), *model_flag, '-ngl', '99', '-c', str(min(CTX, 32768))]",
+    "os.chmod(binary, 0o755)",
+    "bin_parent = os.path.dirname(binary)",
+    "def cuda_lib_dirs():",
+    "    bases = [b for b in [*site.getsitepackages(), site.getusersitepackages(), *sys.path] if b and os.path.isdir(os.path.join(b, 'nvidia'))]",
+    "    found = {}",
+    "    for base in bases:",
+    "        for lib in asset['libs']:",
+    "            for hit in glob.glob(os.path.join(base, 'nvidia', '*', 'lib', lib)):",
+    "                found.setdefault(lib, os.path.dirname(hit))",
+    "    return found",
+    "lib_dirs = []",
+    "if asset['libs']:",
+    "    found = cuda_lib_dirs()",
+    "    if len(found) < len(asset['libs']):",
+    "        print('Installing CUDA runtime libraries...', flush=True)",
+    "        subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', *asset['pip']], check=True, env=env)",
+    "        found = cuda_lib_dirs()",
+    "    missing = [lib for lib in asset['libs'] if lib not in found]",
+    "    if missing:",
+    "        raise SystemExit('CUDA runtime libraries not found: ' + ', '.join(missing))",
+    "    lib_dirs = list(dict.fromkeys(found.values()))",
+    "env['LD_LIBRARY_PATH'] = ':'.join([bin_parent, *lib_dirs, *([env['LD_LIBRARY_PATH']] if env.get('LD_LIBRARY_PATH') else [])])",
+    "unresolved = set()",
+    "for target in [binary, *glob.glob(os.path.join(bin_parent, 'libggml-cuda.so'))]:",
+    "    listing = subprocess.run(['ldd', target], env=env, capture_output=True, text=True).stdout",
+    "    unresolved.update(line.strip() for line in listing.splitlines() if 'not found' in line)",
+    "if unresolved:",
+    "    raise SystemExit('llama-server is missing shared libraries:\\n' + '\\n'.join(sorted(unresolved)))",
+    // A model is a runtime path, a Hugging Face `owner/repo/file.gguf`, a path under /content, or a `-hf` spec.
+    "parts = MODEL.split('/')",
+    "if '..' in parts or '' in parts[1:]:",
+    "    raise SystemExit('Invalid model path: ' + MODEL)",
+    "if MODEL.startswith('/'):",
+    "    model_flag = ['-m', MODEL]",
+    "elif MODEL.endswith('.gguf') and len(parts) >= 3:",
+    "    os.environ['HF_HUB_DISABLE_PROGRESS_BARS'] = '1'",
+    "    try:",
+    "        from huggingface_hub import hf_hub_download",
+    "    except ImportError:",
+    "        subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'huggingface_hub'], check=True, env=env)",
+    "        from huggingface_hub import hf_hub_download",
+    "    print('Downloading ' + MODEL + ' from Hugging Face...', flush=True)",
+    "    model_flag = ['-m', hf_hub_download('/'.join(parts[:2]), '/'.join(parts[2:]), local_dir='/content/models', token=env.get('HF_TOKEN') or None)]",
+    "elif MODEL.endswith('.gguf'):",
+    "    model_flag = ['-m', os.path.join('/content', MODEL)]",
+    "else:",
+    "    model_flag = ['-hf', MODEL]",
+    // The served model name: the GGUF file's stem, else the `-hf` spec (without it the server reports a cache path).
+    "alias = os.path.basename(MODEL)[:-5] if MODEL.endswith('.gguf') else MODEL",
+    "if not probe_http('/health'):",
+    "    cmd = [binary, '--host', '127.0.0.1', '--port', str(PORT), *model_flag, '--alias', alias, '-ngl', '99', '-c', str(CTX), '-np', '1', '--jinja', *SERVER_ARGS]",
     "    with open(LOG, 'wb') as logf:",
     "        proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=logf, stderr=logf, start_new_session=True)",
-    "    deadline = time.time() + 420",
+    "    deadline = time.time() + 600",
     "    while time.time() < deadline:",
     "        if proc.poll() is not None:",
     "            raise SystemExit('llama-server exited early (' + str(proc.returncode) + ')\\n' + tail_log(LOG))",
-    "        if probe_http('/health') or probe_http('/v1/models'): break",
+    "        if probe_http('/health'): break",
     "        time.sleep(2.0)",
-    "    if not (probe_http('/health') or probe_http('/v1/models')):",
+    "    if not probe_http('/health'):",
     "        raise SystemExit('llama-server readiness timeout\\n' + tail_log(LOG))",
+    "if has_cuda:",
+    "    used = subprocess.run(['nvidia-smi', '--query-gpu=memory.used,memory.total', '--format=csv,noheader'], capture_output=True, text=True).stdout.strip()",
+    "    print('GPU memory in use: ' + used, flush=True)",
     "print('XUENESS_COLAB_READY', flush=True)",
     "",
   ].join("\n");
@@ -293,13 +381,14 @@ export function buildLauncherScript(params: LauncherParams): string {
   const engine = validateEngine(params.engine);
   const model = validateModelId(params.model);
   const remotePort = validatePort(params.remotePort, "remotePort");
-  const contextWindow = Math.max(2048, Math.min(131072, Math.trunc(params.contextWindow || 32768)));
+  const contextWindow = Math.max(MIN_DEPLOY_CONTEXT, Math.min(MAX_DEPLOY_CONTEXT, Math.trunc(params.contextWindow || 32768)));
   const prelude = commonPythonPrelude({
     model,
     remotePort,
     contextWindow,
     gpu: params.gpu ?? null,
     useTokenFile: params.hasRemoteHfTokenFile === true,
+    serverArgs: engine === "llama" ? params.serverArgs ?? [] : [],
   });
   if (engine === "vllm") return buildVllmScript(prelude);
   if (engine === "llama") return buildLlamaScript(prelude);

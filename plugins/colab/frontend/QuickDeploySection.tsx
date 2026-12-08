@@ -5,7 +5,7 @@
  * - Collapsible CustomDeployDrawer
  */
 import { Cpu, Loader2, Rocket, Sparkles } from "lucide-react";
-import type { ColabDeployment, ColabJob, ColabPreset, ColabSession, DeployRequest } from "./api";
+import type { ColabAccelerators, ColabDeployment, ColabJob, ColabPreset, ColabSession, DeployRequest } from "./api";
 import { CustomDeployDrawer } from "./CustomDeployDrawer";
 import { DeployJobBanner } from "./DeployJobBanner";
 import { useTr } from "./i18n";
@@ -13,10 +13,11 @@ import { Pill, fmtContext, fmtEngine } from "./ui";
 
 export type QuickDeploySectionProps = {
   presets: ColabPreset[];
+  accelerators: ColabAccelerators;
   sessions: ColabSession[];
   deployments: ColabDeployment[];
   activeJob: ColabJob | null;
-  cliReady: boolean;
+  sshReady: boolean;
   authenticated: boolean;
   busyKey: string | null;
   onDeploy: (req: DeployRequest) => Promise<void>;
@@ -28,10 +29,11 @@ export type QuickDeploySectionProps = {
 
 export function QuickDeploySection({
   presets,
+  accelerators,
   sessions,
   deployments,
   activeJob,
-  cliReady,
+  sshReady,
   authenticated,
   busyKey,
   onDeploy,
@@ -120,7 +122,7 @@ export function QuickDeploySection({
                 <button
                   type="button"
                   className={`xn-cb-btn xn-cb-btn--full ${authenticated ? "xn-cb-btn--primary" : ""}`}
-                  disabled={!cliReady || deployingAny}
+                  disabled={!sshReady || deployingAny}
                   onClick={() => handlePresetClick(preset)}
                 >
                   {isThisBusy ? (
@@ -144,8 +146,9 @@ export function QuickDeploySection({
       </div>
 
       <CustomDeployDrawer
+        accelerators={accelerators}
         sessions={sessions}
-        cliReady={cliReady}
+        sshReady={sshReady}
         authenticated={authenticated}
         deploying={deployingAny}
         onDeploy={onDeploy}
