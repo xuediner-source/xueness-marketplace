@@ -456,6 +456,36 @@
   align-self: flex-start;
 }
 .xn-cb-preset-card__foot { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.xn-cb-preset-card[data-rank="1"] { border-color: color-mix(in oklab, var(--accent-brand) 45%, var(--border)); }
+
+/* Ranked picks: GPU shape selector, rank glyphs, quality breakdown */
+.xn-cb-shapes { display: flex; flex-wrap: wrap; gap: 8px; }
+.xn-cb-shape {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 112px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-card);
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.xn-cb-shape strong { font-size: 13px; font-weight: 600; }
+.xn-cb-shape span { color: var(--fg-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.xn-cb-shape:hover { border-color: var(--border-strong); }
+.xn-cb-shape[data-active="true"] { border-color: var(--accent-brand); box-shadow: 0 0 0 1px var(--accent-brand) inset; }
+.xn-cb-shape:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.xn-cb-pick__rank { font-family: Georgia, "Times New Roman", serif; font-style: italic; font-size: 15px; line-height: 1; color: var(--accent-brand); }
+.xn-cb-pick__quality { color: var(--fg); font-size: 12px; font-variant-numeric: tabular-nums; }
+.xn-cb-pick__note { color: var(--fg-muted); font-size: 11px; }
+.xn-cb-pick__note::before { content: "∂ "; font-family: Georgia, serif; font-style: italic; }
+.xn-cb-pick__method { color: var(--fg-muted); font-size: 11px; line-height: 1.5; }
+.xn-cb-pick__method a { color: var(--accent-brand); }
 
 /* Collapsible Custom Deploy Drawer */
 .xn-cb-drawer { padding: 0; overflow: hidden; }

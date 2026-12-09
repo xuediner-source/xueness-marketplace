@@ -7,9 +7,10 @@ import { useTr } from "./i18n";
 import { Alert } from "./ui";
 
 const ENGINES: { id: ColabEngine; label: string; port: number; sample: string }[] = [
-  { id: "ollama", label: "Ollama", port: 11434, sample: "qwen2.5:7b" },
-  { id: "vllm", label: "vLLM", port: 8000, sample: "Qwen/Qwen2.5-7B-Instruct" },
-  { id: "llama", label: "llama-server", port: 8181, sample: "bartowski/Qwen2.5-7B-Instruct-GGUF:Q4_K_M" },
+  { id: "ollama", label: "Ollama", port: 11434, sample: "qwen3.5:9b" },
+  { id: "vllm", label: "vLLM", port: 8000, sample: "Qwen/Qwen3.5-9B" },
+  { id: "llama", label: "llama-server", port: 8181, sample: "unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q8_0.gguf" },
+  { id: "strata", label: "Strata", port: 8282, sample: "qwen4-35b-a3b-compact" },
 ];
 
 const MODEL_RE = /^[a-zA-Z0-9._:/@-]{1,160}$/;

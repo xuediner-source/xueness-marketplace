@@ -12,7 +12,8 @@ import { ColabAuth, type AuthEndpoints } from "./auth.ts";
 import { ColabApi, resolveAssign, sleep, type ProxyPolicy } from "./colab-api.ts";
 import { downloadFile, uploadFile, type TransferOptions } from "./contents.ts";
 import { createColabHttp, type ColabService, type ColabSettingsPatch } from "./http.ts";
-import { executeCode, KERNEL_PREPARE, shellToPython, splitShellExit, type ExecResult } from "./kernel.ts";
+import { executeCode, KERNEL_PREPARE, MAX_TIMEOUT_SECONDS, shellToPython, splitShellExit, type ExecResult } from "./kernel.ts";
+import { COLAB_PICKS_META, COLAB_SHAPES } from "./model-picks.ts";
 import { createColabProfiles, type ColabTunnelAccess, type TunnelEndpoint } from "./provider.ts";
 import { buildLauncherScript, findPreset, PRESETS, REMOTE_HF_TOKEN_PATH } from "./recipes.ts";
 import { ColabStore } from "./store.ts";
@@ -357,8 +358,8 @@ export class ColabCore {
   };
 
   /** Run the launcher script on the runtime; a kernel-side error fails the deployment with the script's last words. */
-  private async execLauncher(endpoint: string, script: string, signal: AbortSignal | undefined): Promise<void> {
-    const result = await this.run(endpoint, { language: "python", code: script, timeoutSeconds: 900, ...(signal ? { signal } : {}) });
+  private async execLauncher(endpoint: string, script: string, timeoutSeconds: number, signal: AbortSignal | undefined): Promise<void> {
+    const result = await this.run(endpoint, { language: "python", code: script, timeoutSeconds, ...(signal ? { signal } : {}) });
     if (result.status === "ok") return;
     const tail = redactSecrets(result.text.trim().split(/\r?\n/u).slice(-12).join("\n")).slice(-600);
     throw new ColabError(502, result.timedOut ? "在运行时上部署模型超时" : `在运行时上部署模型失败：${tail || result.errorName || "未知错误"}`, "deploy_script_failed");
@@ -405,7 +406,8 @@ export class ColabCore {
         contextWindow: plan.contextWindow, gpu: plan.gpu ?? null, hasRemoteHfTokenFile: hasRemoteToken,
         ...(plan.serverArgs ? { serverArgs: plan.serverArgs } : {}),
       });
-      await this.execLauncher(endpoint, script, signal);
+      // Strata's first launch downloads its engine and a 24-51 GB model; the others fetch less.
+      await this.execLauncher(endpoint, script, plan.engine === "strata" ? MAX_TIMEOUT_SECONDS : 900, signal);
 
       setStep("opening_tunnel", `正在建立本机回环 SSH 隧道（远端 127.0.0.1:${plan.remotePort}）...`);
       const localPort = await this.pickPort(plan.preferredLocalPort);
@@ -509,7 +511,7 @@ export class ColabCore {
         }
         return {
           local: this.localTools(), settings: this.settingsView(), auth, usage, sessions,
-          deployments: this.listDeploymentViews(), presets: [...PRESETS], jobs: this.listJobs(),
+          deployments: this.listDeploymentViews(), presets: [...PRESETS], shapes: [...COLAB_SHAPES], picksMeta: COLAB_PICKS_META, jobs: this.listJobs(),
           accelerators: { gpu: [...COLAB_GPUS], tpu: [...COLAB_TPUS], noHighMemory: HIGH_MEM_UNSUPPORTED.map((item) => item.toLowerCase()) },
         };
       },
@@ -546,7 +548,7 @@ export class ColabCore {
       },
       stopSession: async (name: string) => ({ ok: true, stopped: name, removedDeployments: await this.stopRuntime(name) }),
 
-      presets: async () => ({ presets: [...PRESETS] }),
+      presets: async () => ({ presets: [...PRESETS], shapes: [...COLAB_SHAPES], picksMeta: COLAB_PICKS_META }),
       deploy: async (input: DeployInput) => ({ ok: true, job: await this.startDeploy(input) }),
       job: async (id: string) => ({ job: this.getJob(id) }),
       reconnectDeployment: async (id: string, force: boolean) => ({ ok: true, deployment: await this.reconnectShared(id, force) }),

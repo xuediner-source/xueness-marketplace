@@ -276,6 +276,8 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
   const quickDeployNode = (
     <QuickDeploySection
       presets={status.presets}
+      shapes={status.shapes}
+      picksMeta={status.picksMeta}
       accelerators={status.accelerators}
       sessions={status.sessions}
       deployments={status.deployments}

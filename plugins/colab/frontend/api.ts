@@ -7,7 +7,7 @@ import { del, get, post } from "@xueness/host";
 const BASE = "/api/colab";
 type Signal = AbortSignal | undefined;
 
-export type ColabEngine = "ollama" | "vllm" | "llama";
+export type ColabEngine = "ollama" | "vllm" | "llama" | "strata";
 export type AuthMethod = "oauth" | "adc";
 export type TunnelState = "connected" | "connecting" | "disconnected" | "error";
 export type DeployStep =
@@ -111,6 +111,61 @@ export type ColabPreset = {
   contextWindow?: number | null;
   badge?: string | null;
   badgeEn?: string | null;
+  /** Where this preset ranks on its Colab shape, and why. */
+  pick?: ColabModelPick;
+};
+
+/** A Colab GPU shape the picks are ranked for. */
+export type ColabShape = {
+  id: string;
+  gpu: string;
+  highMem: boolean;
+  label: string;
+  labelEn: string;
+  vramGiB: number;
+  ramGiB: number;
+  ramAssumed: boolean;
+};
+
+export type ColabRetentionBasis = "measured" | "vendor_estimate" | "estimate" | "unknown";
+
+/** One ranked model on one shape: quality = capability × retention, then placement and context factors. */
+export type ColabModelPick = {
+  id: string;
+  shape: string;
+  engine: ColabEngine;
+  model: string;
+  contextWindow: number;
+  placement: "resident" | "hybrid";
+  spillGiB: number;
+  kv: string | null;
+  vramNeedGiB: number;
+  downloadBytes: number;
+  verified: boolean;
+  verifiedNote: string | null;
+  verifiedNoteEn: string | null;
+  notes: { code: string; params?: Record<string, string | number> }[];
+  rankScore: number;
+  rank: number;
+  quality: {
+    model: string | null;
+    capability: number | null;
+    capabilityBasis: string | null;
+    retention: number | null;
+    retentionBasis: ColabRetentionBasis | string;
+    retentionLabel: string | null;
+    score: number | null;
+    codingDrop: number | null;
+    sources: { title: string; url: string }[];
+  };
+  factors: { placement: number; context: number };
+};
+
+export type ColabPicksMeta = {
+  generatedAt: string;
+  qualityCheckedAt: string;
+  qualityScale: { label: string; url: string };
+  method: string;
 };
 
 export type ColabJob = {
@@ -139,6 +194,9 @@ export type ColabStatus = {
   sessions: ColabSession[];
   deployments: ColabDeployment[];
   presets: ColabPreset[];
+  /** Shapes the presets are ranked for (absent from an older backend). */
+  shapes?: ColabShape[];
+  picksMeta?: ColabPicksMeta;
   jobs: ColabJob[];
 };
 

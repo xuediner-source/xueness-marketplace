@@ -171,5 +171,6 @@ export function fmtEngine(engine: string): string {
   if (engine === "ollama") return "Ollama";
   if (engine === "vllm") return "vLLM";
   if (engine === "llama" || engine === "llama-server") return "llama-server";
+  if (engine === "strata") return "Strata";
   return engine;
 }
