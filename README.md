@@ -13,7 +13,7 @@ Xueness does not ship these plugins. When a user chooses one in the marketplace,
 | 插件 | 作用 |
 | :-- | :-- |
 | [Magpie 模型网关](plugins/magpie) `magpie` | magpie 原版本机网关：API 密钥、订阅登录账号、路由组、额度与用量，模型进入会话 |
-| [Google Colab 模型部署](plugins/colab) `colab` | 直接连接 Google Colab（不需要 Colab CLI，Windows / macOS / Linux 通用）：Agent 工具可创建 GPU/TPU 运行时、运行 Python/Shell、上传下载文件；一键部署 Ollama / vLLM / llama-server 并经本机回环 SSH 隧道直连会话模型。登录用 gcloud ADC 或自有 OAuth 客户端（回环 + PKCE）。使用 Colab 内部接口，Google 可能随时更改 |
+| [Google Colab 模型部署](plugins/colab) `colab` | 直接连接 Google Colab（不需要 Colab CLI，Windows / macOS / Linux 通用）：Agent 工具可创建 GPU/TPU 运行时、运行 Python/Shell、上传下载文件；按 GPU 档位排序推荐模型（由 `scripts/gen-colab-picks.ts` 生成），一键部署 Ollama / vLLM / llama-server / Strata 并经本机回环 SSH 隧道直连会话模型。登录用 gcloud ADC 或自有 OAuth 客户端（回环 + PKCE）。使用 Colab 内部接口，Google 可能随时更改 |
 | [返回模型监测](plugins/model_monitor) `model_monitor` | 被动比较请求的型号与响应中报告的型号，不额外发送探测请求 |
 | [酒馆](plugins/tavern) `tavern` | SillyTavern 兼容的角色卡、世界书、预设与人设；专用面板，对话以角色扮演模式运行 |
 
