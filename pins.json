@@ -60,15 +60,15 @@
   "tavern": {
     "id": "tavern",
     "packageId": "xueness-tavern",
-    "version": "2.5.6",
-    "sha256": "eb2f5d6925e0b3d2ff257eeabe82008f3d6ba6756364d9bfdd14ec6e333f321d",
-    "bytes": 398950,
-    "url": "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/xueness-tavern-2.5.6-eb2f5d6925e0b3d2.json.gz",
+    "version": "2.6.0",
+    "sha256": "1234f40cff7a8d32fea9dd09fe87efade3e63b46be715b7dc7fcec5aa5d09a23",
+    "bytes": 546078,
+    "url": "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/xueness-tavern-2.6.0-1234f40cff7a8d32.json.gz",
     "files": [
       {
         "path": "backend/manifest.json",
-        "bytes": 4804,
-        "sha256": "6c1a26b6c9dc39f5b256471b1e979bb3c38894dfdb0f47982048e46b422f5860",
+        "bytes": 5331,
+        "sha256": "7f0545b835450b8ae0d466bb4b0eab226741e2178b5f4cca6acb523ed6f5dc4e",
         "executable": false
       },
       {
@@ -139,14 +139,14 @@
       },
       {
         "path": "frontend/optional-tavern.css",
-        "bytes": 36640,
-        "sha256": "46f2ed9f88e7490fd7f09d63efff94566de49b152c34b65f2858bd256de9eade",
+        "bytes": 59364,
+        "sha256": "00b84a75ab2519fd999677a40666a52fd7654c55a9eb95ef75f39864a16c0231",
         "executable": false
       },
       {
         "path": "frontend/optional-tavern.js",
-        "bytes": 136299,
-        "sha256": "03ab11625d87b7360601bf8005af2eff456aa70f5056ff92eae467401c10141d",
+        "bytes": 223397,
+        "sha256": "908184e3e52b6eb6f33adaa003f66cdc2843419c3f6bdd79724e4281367cd506",
         "executable": false
       }
     ]
@@ -791,9 +791,9 @@
     "id": "colab",
     "packageId": "xueness-colab",
     "version": "1.0.0",
-    "sha256": "ea52aed808772676f58d05a774eef7b282306f466c5eceb6c7f34c291c248036",
+    "sha256": "65204f153025f6fe7776024ddfd0efe26d3b9b2ad8ff3229d9180d3b13e62551",
     "bytes": 247442,
-    "url": "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/xueness-colab-1.0.0-ea52aed808772676.json.gz",
+    "url": "https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/packages/xueness-colab-1.0.0-65204f153025f6fe.json.gz",
     "files": [
       {
         "path": "backend/manifest.json",
@@ -804,7 +804,7 @@
       {
         "path": "backend/package.json",
         "bytes": 385,
-        "sha256": "7677bfaabe1456f947775e49eadd3f8dddc67cb73eb19cf2ff1ef12d288130ad",
+        "sha256": "493bacbb6805268b720d457c90e6ae29c1ca7e39a6288c1fdb30f3b4bf324ced",
         "executable": false
       },
       {

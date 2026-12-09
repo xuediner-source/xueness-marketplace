@@ -26,7 +26,8 @@ Xueness does not ship these plugins. When a user chooses one in the marketplace,
 | `host/xueness-host.d.ts` | 工作台借给插件界面的接口（`@xueness/host` 第 1 版） |
 | `packages/` | 按内容摘要命名的下载包 `<packageId>-<version>-<digest16>.json.gz` |
 | `pins.json` | 最近一次构建的固定摘要，与 Xueness 的 `ts/packages/kernel/src/optional-packages.json` 相同 |
-| `plugin-index.json` | 签名的插件索引：`packages/` 里每个已发布版本及其最低宿主版本。Xueness 0.2.4 起据此更新插件，不必等应用更新 |
+| `plugin-index-2.json` | 签名的插件索引：`packages/` 里每个已发布版本及其最低宿主版本。Xueness 据此更新插件，不必等应用更新；宿主跳过它不认识的插件 |
+| `plugin-index.json` | 给 Xueness 0.2.4 和 0.2.5 的同一份索引，只列模型监测、酒馆和 Magpie：这两个版本遇到不认识的插件会拒收整份索引。之后新增的插件只进 `plugin-index-2.json`，不要加进这里 |
 | `plugins/<id>/release.json` | 可选：`minHost`，这个插件当前版本需要的最低 Xueness 版本 |
 | `scripts/build.ts` | 构建界面、打包、写出固定摘要和签名索引 |
 | `mobile/tavern-android` | 酒馆安卓独立端（Capacitor）和电脑端 Magpie 手机中继；单独构建，不进插件包和签名索引，见其 README |
@@ -46,12 +47,12 @@ cd xueness && npm --prefix ts ci && npm --prefix webapp ci && cd ..
 cd xueness-marketplace
 npm run check      # 后端与界面类型检查
 npm run build      # 构建下载包和 pins.json
-npm run release    # 同上，签名 plugin-index.json，并把固定摘要写入 ../xueness
+npm run release    # 同上，签名 plugin-index-2.json 与 plugin-index.json，并把固定摘要写入 ../xueness
 ```
 
 `npm run release` 用 Ed25519 发布密钥签名索引：环境变量 `XUENESS_MARKET_SIGNING_KEY` 指向的私钥，默认 `~/.xueness-release/marketplace-ed25519.pem`。私钥不进任何仓库，请另外备份；Xueness 只信任 `ts/packages/kernel/src/optional-index.ts` 里列出的公钥，脚本写出索引前会用它核对。
 
-发布顺序：先提交并推送本仓库的 `packages/`、`pins.json` 和 `plugin-index.json`（推送后 0.2.4 及以后的 Xueness 就能在扩展市场更新插件），再提交并推送 Xueness 里更新后的 `optional-packages.json`（随下一个应用版本发布）。反过来的话，新版 Xueness 会找不到它要下载的包。
+发布顺序：先提交并推送本仓库的 `packages/`、`pins.json`、`plugin-index-2.json` 和 `plugin-index.json`（推送后 0.2.4 及以后的 Xueness 就能在扩展市场更新插件），再提交并推送 Xueness 里更新后的 `optional-packages.json`（随下一个应用版本发布）。反过来的话，新版 Xueness 会找不到它要下载的包。
 
 旧的下载包不会被自动删除：已发布的 Xueness 版本固定的是它们各自的摘要，签名索引也靠它们核对用户已经装好的旧版本。确认没有版本再使用后，可以用 `node scripts/build.ts --prune` 清理。
 
