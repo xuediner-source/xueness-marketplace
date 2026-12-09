@@ -93,6 +93,24 @@ const EN: Record<string, string> = {
     "Pick a preset for your Colab tier to create a GPU runtime, serve the model, and open a local loopback tunnel.",
   "一键部署并接入": "Deploy & connect",
   "部署中…": "Deploying…",
+  "先选 Colab 的 GPU 档位，下面按质量、显存与内存的放法和上下文长度排好序；点一下就创建运行时、部署并接入。":
+    "Pick a Colab GPU shape; the models below are ranked by quality, by how the weights fit in video memory and RAM, and by context length. One click creates the runtime, deploys and connects.",
+  "GPU 档位": "GPU shape",
+  "推荐": "Recommended",
+  "高内存": "high RAM",
+  "已实测": "Verified",
+  "未实测": "Not tested",
+  "全部在显卡": "All on the card",
+  "只看前三名": "Show the top three",
+  "排序 = 质量 × 放置系数 × 上下文系数。能力来自": "Ranking = quality × placement factor × context factor. Capability comes from",
+  "；保留率来自量化发布者的实测、厂商数据，或按每参数位数估计。这些不是 Xueness 的实测，只有标「已实测」的在 Colab 上跑过。":
+    "; the share a quantisation keeps comes from its publisher's measurements, vendor data, or an estimate from bits per weight. These are not Xueness measurements; only picks marked Verified have run on Colab.",
+  "实测": "measured",
+  "厂商估计": "vendor estimate",
+  "按位数估计": "estimated from bits",
+  "未知": "unknown",
+  "Strata 还没在 Colab 上实测过；第一次启动要下载引擎和模型。": "Strata has not been tested on Colab yet; the first start downloads the engine and the model.",
+  "内存够，PLE 表用 Q8（更准，多下载约 10 GB）。": "Enough RAM for the Q8 PLE table (more accurate, about 10 GB more to download).",
   "请先登录 Google Colab": "Sign in to Colab first",
   "自定义 / 高级部署": "Custom / advanced deploy",
   "按需指定 GPU/TPU、推理引擎、任意模型 ID、端口与上下文窗口。":
@@ -171,6 +189,16 @@ const FORMATS: Record<string, string> = {
   "包含 {0} 个模型": "{0} models available",
   "同时关闭 Colab GPU 运行时（{0}）": "Also stop Colab GPU runtime ({0})",
   "已用时 {0}": "Elapsed {0}",
+  "{0} GiB 显存 · {1} GiB 内存": "{0} GiB VRAM · {1} GiB RAM",
+  "第 {0} 名": "Rank {0}",
+  "质量 {0} = 能力 {1} × 保留 {2}%（{3}）": "Quality {0} = capability {1} × kept {2}% ({3})",
+  "{0} GiB 专家放内存（会慢一些）": "{0} GiB of experts in RAM (somewhat slower)",
+  "下载 {0}": "{0} download",
+  "显示这一档全部 {0} 个": "Show all {0} for this shape",
+  "数据日期 {0}": "Data as of {0}",
+  "对话缓存用 {0} 格式，换更长的上下文。": "The conversation cache uses {0} for a longer context.",
+  "Colab 没公布这一档的内存，按至少 {0} GiB 估算。": "Colab does not state this shape's RAM; at least {0} GiB is assumed.",
+  "编程代理任务损失 {0}%，高于平均。": "Agentic coding loses {0}%, more than average.",
 };
 
 export type Tr = {

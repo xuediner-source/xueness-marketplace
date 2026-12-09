@@ -13,6 +13,7 @@ import { acquireColabCore, type ColabCore, type ColabOptions } from "./api.ts";
 import { adcCommand } from "./auth.ts";
 import { MAX_DOWNLOAD_BYTES, MAX_UPLOAD_BYTES, normalizeRemotePath } from "./contents.ts";
 import { MAX_TIMEOUT_SECONDS } from "./kernel.ts";
+import { PRESETS } from "./recipes.ts";
 import {
   COLAB_ENGINES, COLAB_GPUS, COLAB_TPUS, ColabError, MAX_DEPLOY_CONTEXT, MIN_DEPLOY_CONTEXT, redactSecrets, validateContextWindow,
   validateEngine, validateGpu, validateModelId, validateRemotePort, validateStopTarget, validateTpu,
@@ -283,16 +284,16 @@ export function createAgentTools(options: ColabOptions): OptionalAgentTool[] {
 
   const deploy: OptionalAgentTool = {
     name: "colab_deploy",
-    description: "Deploy an open model on a Colab GPU runtime (Ollama, vLLM or llama-server, bound to the runtime's loopback) and connect it to Xueness through a local SSH tunnel, so it appears as a model profile. Uses the given runtime, else the only assigned runtime, else assigns a new one with `accelerator`. A runtime holds one deployment (Colab allows one SSH connection per runtime). Takes several minutes (installing and downloading the model); the call waits up to 15 minutes, then returns the job id to follow with colab_status. Remove it with colab_undeploy.",
+    description: "Deploy an open model on a Colab GPU runtime (Ollama, vLLM, llama-server or Strata, bound to the runtime's loopback) and connect it to Xueness through a local SSH tunnel, so it appears as a model profile. Uses the given runtime, else the only assigned runtime, else assigns a new one with `accelerator`. A runtime holds one deployment (Colab allows one SSH connection per runtime). Takes several minutes (installing and downloading the model); the call waits up to 15 minutes, then returns the job id to follow with colab_status. Remove it with colab_undeploy.",
     inputSchema: {
       type: "object",
       properties: {
         runtime: runtimeProp,
         accelerator: { type: "string", enum: ACCELERATOR_NAMES, description: "Used only when a new runtime is assigned. Default T4." },
         highMemory: { type: "boolean" },
-        presetId: { type: "string", description: "Built-in preset id (engine, model and GPU preset); alternatively give engine and model." },
+        presetId: { type: "string", description: `Ranked preset id: engine, model, context and GPU shape chosen by Xueness's model-fit ranking. Best per shape: ${PRESETS.filter((p) => p.pick?.rank === 1).map((p) => p.id).join(", ")}. Alternatively give engine and model.` },
         engine: { type: "string", enum: [...COLAB_ENGINES] },
-        model: { type: "string", description: "Model id for the engine: qwen2.5:7b (ollama), a Hugging Face id (vllm), or for llama a Hugging Face GGUF file as owner/repo/file.gguf or an owner/repo:QUANT spec." },
+        model: { type: "string", description: "Model id for the engine: an Ollama tag (ollama), a Hugging Face id (vllm), for llama a Hugging Face GGUF file as owner/repo/file.gguf or an owner/repo:QUANT spec, for strata qwen4-35b-a3b-compact, -balanced or -ultra." },
         name: { type: "string", description: "Display name in the model picker." },
         remotePort: { type: "integer", minimum: 1024, maximum: 65535, description: "Not 2222, 3453, 6000, 8080 or 9000 (used by the Colab runtime itself)." },
         contextWindow: { type: "integer", minimum: MIN_DEPLOY_CONTEXT, maximum: MAX_DEPLOY_CONTEXT },

@@ -29,7 +29,8 @@ export {
   ADAPTER_OUTPUT_CAP, ColabProvider, createColabProfiles, inferColabCapabilities, inferColabReasoningLevels,
   PROFILE_PREFIX, SUPPLIER_ID, type ColabProfiles, type ColabTunnelAccess, type TunnelEndpoint,
 } from "./provider.ts";
-export { buildLauncherScript, findPreset, PRESETS, REMOTE_HF_TOKEN_PATH, type LauncherParams } from "./recipes.ts";
+export { COLAB_PICKS, COLAB_PICKS_META, COLAB_SHAPES } from "./model-picks.ts";
+export { buildLauncherScript, findPreset, PRESETS, REMOTE_HF_TOKEN_PATH, STRATA_BUILD, type LauncherParams } from "./recipes.ts";
 export { ColabStore, type ColabPaths } from "./store.ts";
 export { createAgentTools, signInHint, type OptionalAgentTool, type OptionalToolEnv } from "./tools.ts";
 export {
@@ -40,7 +41,7 @@ export {
   COLAB_ENGINES, COLAB_GPUS, COLAB_TPUS, ColabError, defaultRemotePort, HIGH_MEM_UNSUPPORTED, makeDeploymentId, redactSecrets,
   validateEngine, validateGpu, validateModelId, validatePort, validateSessionName, validateStopTarget, validateTpu,
   type AuthPendingState, type AuthPendingView, type ColabAuthSource, type ColabAuthStatus, type ColabEngine, type ColabGpu, type ColabJob,
-  type ColabPreset, type ColabRuntimeConn, type ColabSessionInfo, type ColabSettings, type ColabTpu, type ColabUsage,
+  type ColabModelPick, type ColabPickQuality, type ColabPreset, type ColabRuntimeConn, type ColabShape, type ColabSessionInfo, type ColabSettings, type ColabTpu, type ColabUsage,
   type CreateSessionInput, type DeployInput, type DeployStep, type DeploymentRecord, type DeploymentView, type JobStatus, type TunnelState,
 } from "./types.ts";
 export { WsClient, type WsOptions } from "./ws.ts";
