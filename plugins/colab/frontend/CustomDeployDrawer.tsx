@@ -1,33 +1,23 @@
 /** Collapsible Custom / Advanced Deploy drawer for power users. */
 import { useEffect, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronUp, Rocket, SlidersHorizontal } from "lucide-react";
-import type { ColabEngine, ColabSession, DeployRequest } from "./api";
+import type { ColabAccelerators, ColabEngine, ColabSession, DeployRequest } from "./api";
+import { acceleratorChoices } from "./accelerators";
 import { useTr } from "./i18n";
 import { Alert } from "./ui";
-
-const ACCELERATORS = [
-  { id: "T4", kind: "gpu" as const, highMemOk: true },
-  { id: "L4", kind: "gpu" as const, highMemOk: false },
-  { id: "G4", kind: "gpu" as const, highMemOk: true },
-  { id: "A100", kind: "gpu" as const, highMemOk: true },
-  { id: "H100", kind: "gpu" as const, highMemOk: true },
-  { id: "v5e1", kind: "tpu" as const, highMemOk: false },
-  { id: "v6e1", kind: "tpu" as const, highMemOk: false },
-  { id: "CPU", kind: "cpu" as const, highMemOk: true },
-] as const;
 
 const ENGINES: { id: ColabEngine; label: string; port: number; sample: string }[] = [
   { id: "ollama", label: "Ollama", port: 11434, sample: "qwen2.5:7b" },
   { id: "vllm", label: "vLLM", port: 8000, sample: "Qwen/Qwen2.5-7B-Instruct" },
-  { id: "llama", label: "llama-server", port: 8080, sample: "bartowski/Qwen2.5-7B-Instruct-GGUF:Q4_K_M" },
+  { id: "llama", label: "llama-server", port: 8181, sample: "bartowski/Qwen2.5-7B-Instruct-GGUF:Q4_K_M" },
 ];
 
 const MODEL_RE = /^[a-zA-Z0-9._:/@-]{1,160}$/;
-const SESSION_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
 export type CustomDeployDrawerProps = {
+  accelerators: ColabAccelerators;
   sessions: ColabSession[];
-  cliReady: boolean;
+  sshReady: boolean;
   authenticated: boolean;
   deploying: boolean;
   onDeploy: (req: DeployRequest) => Promise<void>;
@@ -35,8 +25,9 @@ export type CustomDeployDrawerProps = {
 };
 
 export function CustomDeployDrawer({
+  accelerators,
   sessions,
-  cliReady,
+  sshReady,
   authenticated,
   deploying,
   onDeploy,
@@ -48,14 +39,14 @@ export function CustomDeployDrawer({
   const [existingSession, setExistingSession] = useState("");
   const [accelerator, setAccelerator] = useState<string>("T4");
   const [highMem, setHighMem] = useState(false);
-  const [sessionName, setSessionName] = useState("");
+  const choices = acceleratorChoices(accelerators, true);
   const [engine, setEngine] = useState<ColabEngine>("ollama");
   const [modelId, setModelId] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [remotePort, setRemotePort] = useState("11434");
   const [portEdited, setPortEdited] = useState(false);
   const [localPort, setLocalPort] = useState("");
-  const [contextWindow, setContextWindow] = useState("8192");
+  const [contextWindow, setContextWindow] = useState("16384");
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -104,8 +95,8 @@ export function CustomDeployDrawer({
     let ctx: number | undefined;
     if (contextWindow.trim()) {
       const parsed = Number(contextWindow);
-      if (!Number.isInteger(parsed) || parsed < 2048 || parsed > 131072) {
-        setFormError(t("上下文窗口必须是 2048 到 131072 之间的整数"));
+      if (!Number.isInteger(parsed) || parsed < 2048 || parsed > 262144) {
+        setFormError(t("上下文窗口必须是 2048 到 262144 之间的整数"));
         return;
       }
       ctx = parsed;
@@ -127,16 +118,8 @@ export function CustomDeployDrawer({
       req.session = existingSession;
       req.createSession = false;
     } else {
-      const cleanSession = sessionName.trim();
-      if (cleanSession) {
-        if (!SESSION_RE.test(cleanSession)) {
-          setFormError(t("运行时名称仅支持字母、数字及 . _ -"));
-          return;
-        }
-        req.session = cleanSession;
-      }
       req.createSession = true;
-      const accel = ACCELERATORS.find((a) => a.id === accelerator);
+      const accel = choices.find((a) => a.id === accelerator);
       if (accel?.kind === "gpu") req.gpu = accel.id;
       else if (accel?.kind === "tpu") req.tpu = accel.id;
       else if (accel?.kind === "cpu") req.gpu = null;
@@ -145,7 +128,7 @@ export function CustomDeployDrawer({
     void onDeploy(req);
   };
 
-  const currentAccel = ACCELERATORS.find((a) => a.id === accelerator);
+  const currentAccel = choices.find((a) => a.id === accelerator);
   const currentEngineMeta = ENGINES.find((e) => e.id === engine) ?? ENGINES[0]!;
 
   return (
@@ -223,7 +206,7 @@ export function CustomDeployDrawer({
               <div className="xn-cb-field">
                 <span>{t("加速器")}</span>
                 <div className="xn-cb-chip-group" role="group" aria-label={t("加速器")}>
-                  {ACCELERATORS.map((item) => (
+                  {choices.map((item) => (
                     <button
                       key={item.id}
                       type="button"
@@ -247,15 +230,6 @@ export function CustomDeployDrawer({
                   <span>{t("高内存 (High-RAM)")}</span>
                 </label>
               </div>
-              <label className="xn-cb-field">
-                <span>{t("运行时名称（可选）")}</span>
-                <input
-                  type="text"
-                  value={sessionName}
-                  placeholder={t("自动生成，如 colab-qwen")}
-                  onChange={(e) => setSessionName(e.currentTarget.value)}
-                />
-              </label>
             </div>
           )}
 
@@ -312,7 +286,7 @@ export function CustomDeployDrawer({
               <input
                 type="number"
                 min={2048}
-                max={131072}
+                max={262144}
                 step={1024}
                 value={contextWindow}
                 onChange={(e) => setContextWindow(e.currentTarget.value)}
@@ -323,7 +297,7 @@ export function CustomDeployDrawer({
           {formError && <Alert tone="error" text={formError} onDismiss={() => setFormError(null)} />}
 
           <div className="xn-cb-drawer__foot">
-            <button type="submit" className="xn-cb-btn xn-cb-btn--primary" disabled={!cliReady || deploying}>
+            <button type="submit" className="xn-cb-btn xn-cb-btn--primary" disabled={!sshReady || deploying}>
               <Rocket size={13} aria-hidden="true" />
               {authenticated ? t("开始部署并接入") : t("请先登录 Google Colab")}
             </button>

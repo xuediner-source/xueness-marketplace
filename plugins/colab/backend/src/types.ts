@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 
 export type Dict = Record<string, unknown>;
-export type ColabAuthMode = "oauth2" | "adc";
+export type ColabAuthSource = "oauth" | "adc";
 export type ColabEngine = "ollama" | "vllm" | "llama";
 export type ColabGpu = "T4" | "L4" | "G4" | "A100" | "H100";
 export type ColabTpu = "v5e1" | "v6e1";
@@ -17,12 +17,13 @@ export type AuthPendingState = "starting" | "awaiting_code" | "submitting" | "do
 export const COLAB_GPUS: readonly ColabGpu[] = ["T4", "L4", "G4", "A100", "H100"] as const;
 export const COLAB_TPUS: readonly ColabTpu[] = ["v5e1", "v6e1"] as const;
 export const COLAB_ENGINES: readonly ColabEngine[] = ["ollama", "vllm", "llama"] as const;
-export const COLAB_AUTH_MODES: readonly ColabAuthMode[] = ["oauth2", "adc"] as const;
-export const MIN_COLAB_VERSION = "0.8.1";
-export const INSTALL_COMMANDS = {
-  uv: "uv tool install google-colab-cli",
-  pip: "pip install google-colab-cli",
-} as const;
+/** Accelerators whose high-memory shape is not offered (the CLI always assigns the standard shape for them). */
+export const HIGH_MEM_UNSUPPORTED: readonly string[] = ["L4", "V5E1", "V6E1"] as const;
+
+/** Ports the Colab runtime itself listens on (its web proxy, Jupyter, the kernel manager, sshd for the tunnel, the file shim). */
+export const COLAB_RESERVED_PORTS: readonly number[] = [2222, 3453, 6000, 8080, 9000] as const;
+export const MIN_DEPLOY_CONTEXT = 2048;
+export const MAX_DEPLOY_CONTEXT = 262144;
 
 export const SESSION_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/u;
 export const ENDPOINT_OR_SESSION_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
@@ -41,19 +42,30 @@ export class ColabError extends Error {
   }
 }
 
+/** Persisted plugin settings. The OAuth client secret never leaves the backend (the panel only sees whether it is set). */
 export interface ColabSettings {
-  colabBinary: string | null;
-  authMode: ColabAuthMode;
+  oauthClientId: string | null;
+  oauthClientSecret: string | null;
+  /** True after "sign out" while signed in through gcloud ADC (the user's gcloud file is never touched). */
+  adcDisabled: boolean;
 }
 
-export interface ColabCliInfo {
-  installed: boolean;
-  version: string | null;
-  binary: string | null;
-  minVersionOk: boolean;
+export interface ColabSettingsView {
+  oauthClientId: string | null;
+  oauthClientSecretSet: boolean;
+}
+
+/** What the machine offers for the SSH tunnel (no Colab CLI is involved any more). */
+export interface ColabLocalTools {
   sshAvailable: boolean;
   sshKeygenAvailable: boolean;
-  installCommands: { uv: string; pip: string };
+}
+
+export interface ColabAdcInfo {
+  detected: boolean;
+  path: string | null;
+  /** Why the detected ADC cannot be used (service account, missing scope, ...), shown to the user. */
+  problem: string | null;
 }
 
 export interface AuthPendingView {
@@ -66,9 +78,14 @@ export interface AuthPendingView {
 
 export interface ColabAuthStatus {
   authenticated: boolean;
-  provider: string | null;
+  source: ColabAuthSource | null;
   email: string | null;
-  expiresIn: string | null;
+  /** Set when a credential exists but cannot be used (revoked refresh token, missing Colab scope, ...). */
+  problem: string | null;
+  adc: ColabAdcInfo;
+  /** The exact `gcloud` command that grants ADC the Colab scope. */
+  adcCommand: string;
+  oauthConfigured: boolean;
   pending: AuthPendingView | null;
 }
 
@@ -76,6 +93,19 @@ export interface ColabUsage {
   balance: number | null;
   ratePerHour: number | null;
   activeAssignments: number | null;
+}
+
+/** A Colab runtime with its proxy credentials. Only ever built from a validated `/tun/m` response. */
+export interface ColabRuntimeConn {
+  endpoint: string;
+  accelerator: string;
+  variant: string;
+  shape: string;
+  /** https URL of the runtime proxy (host checked against the allowed pattern). */
+  url: string;
+  token: string;
+  /** Epoch ms when `token` expires. */
+  expiresAt: number;
 }
 
 export interface ColabSessionInfo {
@@ -102,6 +132,8 @@ export interface ColabPreset {
   contextWindow: number;
   badge: string;
   badgeEn: string;
+  /** Extra server flags for this curated model; applied only while engine and model are the preset's own. */
+  serverArgs?: readonly string[];
 }
 
 export interface DeploymentRecord {
@@ -218,17 +250,26 @@ export function validateEngine(value: string): ColabEngine {
   return hit;
 }
 
-export function validateAuthMode(value: string): ColabAuthMode {
-  const lower = value.trim().toLowerCase();
-  const hit = COLAB_AUTH_MODES.find((item) => item === lower);
-  if (!hit) throw new ColabError(400, `认证方式必须是 ${COLAB_AUTH_MODES.join(" / ")} 之一`, "invalid_auth_mode");
-  return hit;
-}
-
 export function defaultRemotePort(engine: ColabEngine): number {
   if (engine === "vllm") return 8000;
-  if (engine === "llama") return 8080;
+  if (engine === "llama") return 8181;
   return 11434;
+}
+
+/** A model server port on the runtime: a valid port that the Colab runtime does not use itself. */
+export function validateRemotePort(value: number): number {
+  validatePort(value, "remotePort");
+  if (COLAB_RESERVED_PORTS.includes(value)) {
+    throw new ColabError(400, `端口 ${value} 被 Colab 运行时自身占用（保留端口：${COLAB_RESERVED_PORTS.join(", ")}），请换一个 remotePort`, "reserved_port");
+  }
+  return value;
+}
+
+export function validateContextWindow(value: number): number {
+  if (!Number.isInteger(value) || value < MIN_DEPLOY_CONTEXT || value > MAX_DEPLOY_CONTEXT) {
+    throw new ColabError(400, `contextWindow 必须是 ${MIN_DEPLOY_CONTEXT}-${MAX_DEPLOY_CONTEXT} 之间的整数`, "invalid_context");
+  }
+  return value;
 }
 
 /** Build a stable, ProfileStore-valid deployment id (<= 48 chars, so `colab.<id>` <= 54 chars <= 64). */
@@ -242,26 +283,14 @@ export function makeDeploymentId(session: string, engine: ColabEngine, model: st
   return `${slug}-${hash}`;
 }
 
-/** Semantic version comparison for `google-colab-cli >= 0.8.1`. */
-export function isVersionAtLeast(actual: string | null, minimum: string): boolean {
-  if (!actual) return false;
-  const parse = (raw: string): number[] | null => {
-    const match = /(\d+)\.(\d+)\.(\d+)/u.exec(raw);
-    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
-  };
-  const a = parse(actual), b = parse(minimum);
-  if (!a || !b) return false;
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i]! > b[i]!) return true;
-    if (a[i]! < b[i]!) return false;
-  }
-  return true;
-}
-
 /** Redact tokens, OAuth codes, proxy tokens and auth headers before returning errors/messages. */
 export function redactSecrets(text: string): string {
   let out = text;
   out = out.replace(/(colab-runtime-proxy-token=)[^\s&"'`]+/giu, "$1[redacted]");
+  out = out.replace(/(code_verifier=|state=)[^\s&"'`]+/giu, "$1[redacted]");
+  out = out.replace(/ya29\.[A-Za-z0-9._-]{8,}/gu, "[redacted]");
+  out = out.replace(/1\/\/[A-Za-z0-9._-]{16,}/gu, "[redacted]");
+  out = out.replace(/GOCSPX-[A-Za-z0-9_-]{8,}/gu, "[redacted]");
   out = out.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/giu, "$1[redacted]");
   out = out.replace(/(hf_[A-Za-z0-9]{10,})/gu, "[redacted]");
   out = out.replace(/((?:token|secret|api[_-]?key|authorization|code|password)["']?\s*[:=]\s*["']?)[^\s"',;&]{6,}/giu, "$1[redacted]");

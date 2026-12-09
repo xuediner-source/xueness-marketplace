@@ -4,7 +4,7 @@
  */
 import { useState } from "react";
 import { Activity, Cpu, MessageSquare, Plug, Trash2 } from "lucide-react";
-import type { ColabDeployment, ColabSession, CreateSessionRequest, TunnelState } from "./api";
+import type { ColabAccelerators, ColabDeployment, ColabSession, CreateSessionRequest, TunnelState } from "./api";
 import { RuntimesSection } from "./RuntimesSection";
 import { useTr } from "./i18n";
 import { CopyButton, InlineConfirm, Pill, fmtEngine, type PillTone } from "./ui";
@@ -18,8 +18,8 @@ const STATE_META: Record<TunnelState, { label: string; tone: PillTone }> = {
 
 export type ActiveModelsSectionProps = {
   deployments: ColabDeployment[];
+  accelerators: ColabAccelerators;
   sessions: ColabSession[];
-  cliReady: boolean;
   authenticated: boolean;
   busyKey: string | null;
   onSelectModel?: (profileId: string) => void;
@@ -32,8 +32,8 @@ export type ActiveModelsSectionProps = {
 
 export function ActiveModelsSection({
   deployments,
+  accelerators,
   sessions,
-  cliReady,
   authenticated,
   busyKey,
   onSelectModel,
@@ -201,9 +201,9 @@ export function ActiveModelsSection({
       </section>
 
       <RuntimesSection
+        accelerators={accelerators}
         sessions={sessions}
         defaultOpen={hasUnattached || sessions.length > 0}
-        cliReady={cliReady}
         authenticated={authenticated}
         busyKey={busyKey}
         onCreateSession={onCreateSession}

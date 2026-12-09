@@ -14,6 +14,20 @@ import type { ColabEngine, DeploymentRecord, Dict } from "./types.ts";
 export const PROFILE_PREFIX = "colab.";
 export const SUPPLIER_ID = "colab";
 export const ADAPTER_OUTPUT_CAP = 32_768;
+/** The lightweight runtime profile needs at least this window (the host's `MIN_CONTEXT_WINDOW`). */
+export const LIGHTWEIGHT_MIN_CONTEXT = 16_384;
+/** Lightweight output reserve: room for a thinking model's reasoning, at most a quarter of the window. */
+export const LIGHTWEIGHT_OUTPUT_CAP = 8_192;
+
+export type ColabRuntimeProfile = "standard" | "lightweight";
+
+/**
+ * Runtime profiles a deployment offers. Every engine serves an OpenAI-compatible API on loopback through the
+ * tunnel, so the lightweight profile works whenever the deployed window is large enough for it.
+ */
+export function runtimeProfilesFor(contextWindow: number): ColabRuntimeProfile[] {
+  return contextWindow >= LIGHTWEIGHT_MIN_CONTEXT ? ["standard", "lightweight"] : ["standard"];
+}
 
 export interface ProfileSelection {
   model?: string | null;
@@ -61,10 +75,12 @@ export class ColabProvider implements ChatProvider {
   readonly protocol = "openai";
   readonly model: string;
   readonly capabilities: ReadonlySet<string>;
-  readonly runtimeProfile = "standard";
+  readonly runtimeProfile: ColabRuntimeProfile;
   readonly contextWindow: number;
   readonly maxOutputTokens: number;
   readonly toolCalling = "native";
+  /** Lightweight runtime options; the host defaults apply (a deployment has no saved overrides). */
+  readonly lightweightOptions: Dict = {};
   requestDeadline: number | null = null;
 
   private readonly deploymentId: string;
@@ -78,35 +94,44 @@ export class ColabProvider implements ChatProvider {
     contextWindow: number,
     reasoningEffort: string | null = null,
     capabilities: Iterable<string> = [],
+    runtimeProfile: ColabRuntimeProfile = "standard",
   ) {
     this.access = access;
     this.deploymentId = deploymentId;
     this.model = model;
     this.contextWindow = contextWindow;
-    this.maxOutputTokens = Math.min(ADAPTER_OUTPUT_CAP, Math.max(1024, Math.floor(contextWindow / 2)));
+    this.runtimeProfile = runtimeProfile;
+    this.maxOutputTokens = runtimeProfile === "lightweight"
+      ? Math.min(LIGHTWEIGHT_OUTPUT_CAP, Math.floor(contextWindow / 4))
+      : Math.min(ADAPTER_OUTPUT_CAP, Math.max(1024, Math.floor(contextWindow / 2)));
     this.reasoningEffort = reasoningEffort;
     this.capabilities = new Set(capabilities);
   }
 
   private async client(options: ProviderCallOptions = {}): Promise<OpenAICompatible> {
     const endpoint = await this.access.ensureTunnel(this.deploymentId);
-    const defaultCap = this.maxOutputTokens < ADAPTER_OUTPUT_CAP ? this.maxOutputTokens : null;
-    const capped = typeof options.maxOutputTokens === "number" && Number.isInteger(options.maxOutputTokens) && options.maxOutputTokens >= 128
-      ? Math.min(options.maxOutputTokens, ADAPTER_OUTPUT_CAP)
-      : defaultCap;
     const effort = options.reasoningEffort !== undefined ? options.reasoningEffort : this.reasoningEffort;
-    const client = new OpenAICompatible({
+    const shared = {
       base: endpoint.baseUrl,
       model: this.model,
       key: endpoint.engine === "ollama" ? "ollama" : "",
       allowLoopbackHttp: true,
       allowEmptyKey: true,
-      runtimeProfile: "standard",
       toolCalling: "native",
-      maxOutputTokens: capped,
       capabilities: this.capabilities,
       reasoningEffort: effort,
-    });
+    };
+    if (this.runtimeProfile === "lightweight") {
+      const client = new OpenAICompatible({ ...shared, runtimeProfile: "lightweight", contextWindow: this.contextWindow,
+        maxOutputTokens: this.maxOutputTokens, lightweightOptions: this.lightweightOptions });
+      client.requestDeadline = this.requestDeadline;
+      return client;
+    }
+    const defaultCap = this.maxOutputTokens < ADAPTER_OUTPUT_CAP ? this.maxOutputTokens : null;
+    const capped = typeof options.maxOutputTokens === "number" && Number.isInteger(options.maxOutputTokens) && options.maxOutputTokens >= 128
+      ? Math.min(options.maxOutputTokens, ADAPTER_OUTPUT_CAP)
+      : defaultCap;
+    const client = new OpenAICompatible({ ...shared, runtimeProfile: "standard", maxOutputTokens: capped });
     client.requestDeadline = this.requestDeadline;
     return client;
   }
@@ -139,6 +164,7 @@ function publicRecord(deployment: DeploymentRecord): Dict {
     capabilities,
     reasoningLevels,
     runtimeProfile: "standard",
+    runtimeProfiles: runtimeProfilesFor(deployment.contextWindow),
     contextWindow: deployment.contextWindow,
     maxOutputTokens,
     toolCalling: "native",
@@ -166,17 +192,20 @@ export function createColabProfiles(options: ColabProfilesOptions): ColabProfile
       const model = typeof selection.model === "string" && selection.model.trim() !== "" ? selection.model.trim() : recordModel;
       if (!profileId.startsWith(PROFILE_PREFIX) || model === "") throw new PyValueError("unknown colab model");
       const deploymentId = profileId.slice(PROFILE_PREFIX.length);
-      const profile = selection.runtimeProfile ?? null;
-      if (profile !== null && profile !== "standard") throw new PyValueError("colab models require the standard runtime profile");
       const effort = selection.reasoningEffort ?? null;
       if (effort !== null && !REASONING_EFFORTS.has(effort)) throw new PyValueError("invalid reasoning effort");
       const contextWindow = typeof record["contextWindow"] === "number" && Number.isFinite(record["contextWindow"])
         ? record["contextWindow"]
         : 32_768;
+      const profile = selection.runtimeProfile ?? "standard";
+      if (profile !== "standard" && profile !== "lightweight") throw new PyValueError("runtimeProfile must be standard or lightweight");
+      if (!runtimeProfilesFor(contextWindow).includes(profile)) {
+        throw new PyValueError(`the lightweight runtime profile needs a Colab deployment with a context window of at least ${LIGHTWEIGHT_MIN_CONTEXT} tokens`);
+      }
       const capabilities = Array.isArray(record["capabilities"])
         ? record["capabilities"].filter((item): item is string => typeof item === "string")
         : inferColabCapabilities(model);
-      return new ColabProvider(options.access, deploymentId, model, contextWindow, effort, capabilities);
+      return new ColabProvider(options.access, deploymentId, model, contextWindow, effort, capabilities, profile);
     },
     supplier: (record) => record["subscriptionId"] === SUPPLIER_ID
       ? { supplierId: `subscription:${SUPPLIER_ID}`, supplierName: "Google Colab", supplierNameEn: "Google Colab" }

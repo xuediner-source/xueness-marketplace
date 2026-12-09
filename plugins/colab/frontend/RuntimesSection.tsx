@@ -1,24 +1,15 @@
 /** Collapsible Colab Cloud Runtimes management panel with inline create and stop confirmation. */
 import { useState, type FormEvent } from "react";
 import { ChevronDown, ChevronUp, Cpu, ExternalLink, Plus, Power, Server } from "lucide-react";
-import type { ColabSession, CreateSessionRequest } from "./api";
+import type { ColabAccelerators, ColabSession, CreateSessionRequest } from "./api";
+import { acceleratorChoices } from "./accelerators";
 import { useTr } from "./i18n";
 import { InlineConfirm, Pill, type PillTone } from "./ui";
 
-const ACCELS = [
-  { id: "T4", kind: "gpu" as const, highMemOk: true },
-  { id: "L4", kind: "gpu" as const, highMemOk: false },
-  { id: "G4", kind: "gpu" as const, highMemOk: true },
-  { id: "A100", kind: "gpu" as const, highMemOk: true },
-  { id: "H100", kind: "gpu" as const, highMemOk: true },
-  { id: "v5e1", kind: "tpu" as const, highMemOk: false },
-  { id: "v6e1", kind: "tpu" as const, highMemOk: false },
-] as const;
-
 export type RuntimesSectionProps = {
+  accelerators: ColabAccelerators;
   sessions: ColabSession[];
   defaultOpen: boolean;
-  cliReady: boolean;
   authenticated: boolean;
   busyKey: string | null;
   onCreateSession: (req: CreateSessionRequest) => Promise<boolean>;
@@ -26,9 +17,9 @@ export type RuntimesSectionProps = {
 };
 
 export function RuntimesSection({
+  accelerators,
   sessions,
   defaultOpen,
-  cliReady,
   authenticated,
   busyKey,
   onCreateSession,
@@ -39,22 +30,18 @@ export function RuntimesSection({
   const [newOpen, setNewOpen] = useState(false);
   const [accel, setAccel] = useState("T4");
   const [highMem, setHighMem] = useState(false);
-  const [name, setName] = useState("");
   const [confirmStopName, setConfirmStopName] = useState<string | null>(null);
+  const choices = acceleratorChoices(accelerators, false);
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
-    const item = ACCELS.find((a) => a.id === accel);
+    const item = choices.find((a) => a.id === accel);
     const ok = await onCreateSession({
-      name: name.trim() || undefined,
       gpu: item?.kind === "gpu" ? item.id : undefined,
       tpu: item?.kind === "tpu" ? item.id : undefined,
       highMem: highMem && Boolean(item?.highMemOk),
     });
-    if (ok) {
-      setName("");
-      setNewOpen(false);
-    }
+    if (ok) setNewOpen(false);
   };
 
   return (
@@ -79,7 +66,7 @@ export function RuntimesSection({
           {open ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
         </button>
 
-        {cliReady && authenticated && (
+        {authenticated && (
           <button
             type="button"
             className="xn-cb-btn xn-cb-btn--sm"
@@ -99,7 +86,7 @@ export function RuntimesSection({
           {newOpen && (
             <form className="xn-cb-mini-form" onSubmit={(e) => void handleCreate(e)}>
               <div className="xn-cb-chip-group" role="group" aria-label={t("加速器")}>
-                {ACCELS.map((item) => (
+                {choices.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -114,17 +101,11 @@ export function RuntimesSection({
                 ))}
               </div>
               <div className="xn-cb-mini-form__row">
-                <input
-                  type="text"
-                  value={name}
-                  placeholder={t("运行时名称（可选）")}
-                  onChange={(e) => setName(e.currentTarget.value)}
-                />
                 <label className="xn-cb-check">
                   <input
                     type="checkbox"
                     checked={highMem}
-                    disabled={!ACCELS.find((a) => a.id === accel)?.highMemOk}
+                    disabled={!choices.find((a) => a.id === accel)?.highMemOk}
                     onChange={(e) => setHighMem(e.currentTarget.checked)}
                   />
                   <span>{t("高内存 (High-RAM)")}</span>

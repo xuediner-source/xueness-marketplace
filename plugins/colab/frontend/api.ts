@@ -8,7 +8,7 @@ const BASE = "/api/colab";
 type Signal = AbortSignal | undefined;
 
 export type ColabEngine = "ollama" | "vllm" | "llama";
-export type AuthMode = "oauth2" | "adc";
+export type AuthMethod = "oauth" | "adc";
 export type TunnelState = "connected" | "connecting" | "disconnected" | "error";
 export type DeployStep =
   | "creating_runtime"
@@ -19,19 +19,23 @@ export type DeployStep =
   | "error";
 export type AuthPendingState = "starting" | "awaiting_code" | "submitting" | "done" | "error";
 
-export type ColabCliStatus = {
-  installed: boolean;
-  version: string | null;
-  binary: string | null;
-  minVersionOk: boolean;
+/** What the machine offers for the SSH tunnel. */
+export type ColabLocalTools = {
   sshAvailable: boolean;
   sshKeygenAvailable: boolean;
-  installCommands: { uv: string; pip: string };
 };
 
+/** The OAuth client secret is never sent to the panel, only whether one is saved. */
 export type ColabSettings = {
-  colabBinary: string | null;
-  authMode: AuthMode;
+  oauthClientId: string | null;
+  oauthClientSecretSet: boolean;
+};
+
+export type ColabAccelerators = {
+  gpu: string[];
+  tpu: string[];
+  /** Accelerators that cannot use the high-memory shape. */
+  noHighMemory: string[];
 };
 
 export type ColabAuthPendingInfo = {
@@ -46,9 +50,14 @@ export type ColabAuthPendingInfo = {
 
 export type ColabAuthStatus = {
   authenticated: boolean;
-  provider: string | null;
+  source: AuthMethod | null;
   email: string | null;
-  expiresIn: string | null;
+  /** A credential exists but cannot be used (revoked, missing Colab scope, ...). */
+  problem: string | null;
+  adc: { detected: boolean; path: string | null; problem: string | null };
+  /** The exact gcloud command that grants ADC the Colab scope. */
+  adcCommand: string;
+  oauthConfigured: boolean;
   pending: boolean | ColabAuthPendingInfo | null;
 };
 
@@ -122,7 +131,8 @@ export type ColabJob = {
 };
 
 export type ColabStatus = {
-  cli: ColabCliStatus;
+  local: ColabLocalTools;
+  accelerators: ColabAccelerators;
   settings: ColabSettings;
   auth: ColabAuthStatus;
   usage: ColabUsage | null;
@@ -206,15 +216,15 @@ export function isAuthPending(auth: ColabAuthStatus | null | undefined): boolean
 export const getColabStatus = (signal?: Signal) => get<ColabStatus>(`${BASE}/status`, signal);
 
 export const saveColabSettings = (
-  body: { colabBinary?: string | null; authMode?: AuthMode },
+  body: { oauthClientId?: string | null; oauthClientSecret?: string | null },
   signal?: Signal,
 ) => post<{ ok?: boolean; settings?: ColabSettings }>(`${BASE}/settings`, body, signal);
 
-export const startColabAuth = (signal?: Signal) =>
-  post<AuthStartResponse>(`${BASE}/auth/start`, {}, signal);
+export const startColabAuth = (method: AuthMethod, signal?: Signal) =>
+  post<AuthStartResponse>(`${BASE}/auth/start`, { method }, signal);
 
-export const submitColabAuth = (code: string, id?: string, signal?: Signal) =>
-  post<{ ok?: boolean; auth?: ColabAuthStatus }>(`${BASE}/auth/submit`, id ? { code, id } : { code }, signal);
+export const submitColabAuth = (redirectUrl: string, id?: string, signal?: Signal) =>
+  post<{ ok?: boolean; auth?: ColabAuthStatus }>(`${BASE}/auth/submit`, id ? { redirectUrl, id } : { redirectUrl }, signal);
 
 export const cancelColabAuth = (signal?: Signal) =>
   post<{ ok?: boolean }>(`${BASE}/auth/cancel`, {}, signal);

@@ -20,7 +20,6 @@ import {
   startColabAuth,
   stopColabSession,
   submitColabAuth,
-  type AuthMode,
   type ColabDeployment,
   type ColabJob,
   type ColabStatus,
@@ -52,7 +51,6 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
   const [status, setStatus] = useState<ColabStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [optimisticJob, setOptimisticJob] = useState<ColabJob | null>(null);
   const [dismissedJobIds, setDismissedJobIds] = useState<string[]>([]);
@@ -78,10 +76,7 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
       setLoadError(null);
       const nextUrl = extractAuthUrl(next.auth);
       if (nextUrl) setAuthUrl(nextUrl);
-      if (next.auth.authenticated) {
-        setAuthOpen(false);
-        setAuthUrl(null);
-      }
+      if (next.auth.authenticated) setAuthUrl(null);
       setOptimisticJob((prev) =>
         prev && next.jobs.some((j) => j.id === prev.id) ? null : prev,
       );
@@ -150,34 +145,36 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
     };
   }, [shouldPoll, refresh]);
 
-  const handleSaveSettings = async (colabBinary: string | null, authMode: AuthMode) => {
-    await action.run("settings", (signal) => saveColabSettings({ colabBinary, authMode }, signal));
+  const handleSaveClient = async (clientId: string, clientSecret: string | null) => {
+    await action.run("settings", (signal) =>
+      saveColabSettings(
+        { oauthClientId: clientId || null, ...(clientSecret !== null ? { oauthClientSecret: clientSecret } : {}) },
+        signal,
+      ),
+    );
     await refresh(undefined, true);
   };
 
-  const handleStartAuth = async () => {
-    setAuthOpen(true);
-    if (status?.settings.authMode === "adc") return;
-    const res = await action.run("auth-start", (signal) => startColabAuth(signal));
-    if (res?.alreadyAuthenticated || res?.authenticated || res?.auth?.authenticated) {
-      setAuthOpen(false);
-      setAuthUrl(null);
-    } else {
-      const url = extractAuthUrl(res);
-      if (url) setAuthUrl(url);
-    }
+  const handleRedetectAdc = async () => {
+    await action.run("adc-detect", (signal) => startColabAuth("adc", signal));
+    await refresh(undefined, true);
+  };
+
+  const handleStartOAuth = async () => {
+    const res = await action.run("auth-start", (signal) => startColabAuth("oauth", signal));
+    const url = extractAuthUrl(res);
+    if (url) setAuthUrl(url);
     await refresh(undefined, false);
   };
 
-  const handleSubmitAuth = async (code: string): Promise<boolean> => {
+  const handleSubmitRedirect = async (redirectUrl: string): Promise<boolean> => {
     const pendingId =
       status?.auth.pending && typeof status.auth.pending === "object"
         ? status.auth.pending.id
         : undefined;
-    const res = await action.run("auth-submit", (signal) => submitColabAuth(code, pendingId, signal));
+    const res = await action.run("auth-submit", (signal) => submitColabAuth(redirectUrl, pendingId, signal));
     await refresh(undefined, false);
     if (res && res.ok !== false) {
-      setAuthOpen(false);
       setAuthUrl(null);
       return true;
     }
@@ -185,7 +182,6 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
   };
 
   const handleCancelAuth = async () => {
-    setAuthOpen(false);
     setAuthUrl(null);
     await action.run("auth-cancel", (signal) => cancelColabAuth(signal));
     await refresh(undefined, false);
@@ -193,9 +189,13 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
 
   const handleLogout = async () => {
     await action.run("logout", (signal) => logoutColab(signal));
-    setAuthOpen(false);
     setAuthUrl(null);
     await refresh(undefined, false);
+  };
+
+  /** Deploy buttons ask for sign-in; the sign-in card is already visible above while signed out. */
+  const handleRequireAuth = () => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleDeploy = async (req: DeployRequest) => {
@@ -270,16 +270,17 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
     );
   }
 
-  const cliReady = status.cli.installed && status.cli.minVersionOk;
+  const sshReady = status.local.sshAvailable && status.local.sshKeygenAvailable;
   const showActiveFirst = status.deployments.length > 0 && !activeJob;
 
   const quickDeployNode = (
     <QuickDeploySection
       presets={status.presets}
+      accelerators={status.accelerators}
       sessions={status.sessions}
       deployments={status.deployments}
       activeJob={activeJob}
-      cliReady={cliReady}
+      sshReady={sshReady}
       authenticated={status.auth.authenticated}
       busyKey={action.busyKey}
       onDeploy={handleDeploy}
@@ -288,7 +289,7 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
         setDismissedJobIds((ids) => (ids.includes(jobId) ? ids : [...ids, jobId]));
         setOptimisticJob((curr) => (curr?.id === jobId ? null : curr));
       }}
-      onRequireAuth={() => void handleStartAuth()}
+      onRequireAuth={handleRequireAuth}
       onSelectModel={onSelectModel}
     />
   );
@@ -296,8 +297,8 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
   const activeModelsNode = (
     <ActiveModelsSection
       deployments={status.deployments}
+      accelerators={status.accelerators}
       sessions={status.sessions}
-      cliReady={cliReady}
       authenticated={status.auth.authenticated}
       busyKey={action.busyKey}
       onSelectModel={onSelectModel}
@@ -317,11 +318,11 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
         refreshing={refreshing}
         busyKey={action.busyKey}
         authUrl={authUrl}
-        authOpen={authOpen}
         onRefresh={() => void refresh(undefined, true)}
-        onSaveSettings={handleSaveSettings}
-        onStartAuth={handleStartAuth}
-        onSubmitAuth={handleSubmitAuth}
+        onRedetectAdc={handleRedetectAdc}
+        onSaveClient={handleSaveClient}
+        onStartOAuth={handleStartOAuth}
+        onSubmitRedirect={handleSubmitRedirect}
         onCancelAuth={handleCancelAuth}
         onLogout={handleLogout}
       />

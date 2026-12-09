@@ -2,9 +2,9 @@
  * HTTP route dispatcher and input validation for `/api/colab/*`.
  */
 import {
-  ColabError, validateAuthMode, validateEngine, validateGpu, validateModelId,
-  validatePort, validateSessionName, validateStopTarget, validateTpu,
-  type ColabAuthMode, type CreateSessionInput, type DeployInput, type Dict,
+  ColabError, validateContextWindow, validateEngine, validateGpu, validateModelId,
+  validatePort, validateRemotePort, validateStopTarget, validateTpu,
+  type CreateSessionInput, type DeployInput, type Dict,
 } from "./types.ts";
 
 export type Reply = [number, Dict];
@@ -28,15 +28,17 @@ export const COLAB_ROUTES = [
 ] as const;
 
 export interface ColabSettingsPatch {
-  colabBinary?: string | null;
-  authMode?: ColabAuthMode;
+  oauthClientId?: string | null;
+  oauthClientSecret?: string | null;
 }
+
+export type AuthMethod = "oauth" | "adc";
 
 export interface ColabService {
   status(): Promise<Dict>;
   updateSettings(patch: ColabSettingsPatch): Promise<Dict>;
-  authStart(): Promise<Dict>;
-  authSubmit(code: string, id?: string): Promise<Dict>;
+  authStart(method: AuthMethod): Promise<Dict>;
+  authSubmit(redirectUrl: string, id?: string): Promise<Dict>;
   authCancel(): Promise<Dict>;
   logout(): Promise<Dict>;
   sessions(): Promise<Dict>;
@@ -154,16 +156,15 @@ function queryBool(query: Record<string, unknown>, key: string): boolean {
 function parseSettingsPatch(data: unknown): ColabSettingsPatch {
   const input = readBody(data, false);
   const patch: ColabSettingsPatch = {};
-  if (Object.hasOwn(input, "colabBinary")) {
-    const raw = input["colabBinary"];
-    if (raw === null || raw === "") patch.colabBinary = null;
-    else if (typeof raw === "string") patch.colabBinary = raw.trim() || null;
-    else throw bad("colabBinary 必须是字符串或 null");
-  }
-  if (Object.hasOwn(input, "authMode") && input["authMode"] !== undefined) {
-    if (typeof input["authMode"] !== "string") throw bad("authMode 必须是字符串");
-    patch.authMode = validateAuthMode(input["authMode"]);
-  }
+  const field = (key: "oauthClientId" | "oauthClientSecret"): void => {
+    if (!Object.hasOwn(input, key) || input[key] === undefined) return;
+    const raw = input[key];
+    if (raw === null || raw === "") patch[key] = null;
+    else if (typeof raw === "string" && raw.trim().length <= 512 && !/[\s\0]/u.test(raw.trim())) patch[key] = raw.trim();
+    else throw bad(`${key} 必须是不含空白的字符串或 null`);
+  };
+  field("oauthClientId");
+  field("oauthClientSecret");
   return patch;
 }
 
@@ -171,7 +172,7 @@ function parseCreateSession(data: unknown): CreateSessionInput {
   const input = readBody(data, false);
   const out: CreateSessionInput = {};
   const name = optString(input, "name") ?? optString(input, "session");
-  if (name !== undefined) out.name = validateSessionName(name);
+  if (name !== undefined) out.name = validateStopTarget(name);
   const gpu = optString(input, "gpu");
   if (input["gpu"] === null || (gpu !== undefined && (gpu.toUpperCase() === "CPU" || gpu.toUpperCase() === "NONE"))) {
     out.gpu = null;
@@ -196,7 +197,7 @@ function parseDeployInput(data: unknown): DeployInput {
   const presetId = optString(input, "presetId") ?? optString(input, "preset");
   if (presetId !== undefined) out.presetId = presetId;
   const session = optString(input, "session") ?? optString(input, "sessionName");
-  if (session !== undefined) out.session = validateSessionName(session);
+  if (session !== undefined) out.session = validateStopTarget(session);
   const createSession = optBool(input, "createSession");
   if (createSession !== undefined) out.createSession = createSession;
   const gpu = optString(input, "gpu");
@@ -221,14 +222,11 @@ function parseDeployInput(data: unknown): DeployInput {
   const name = optString(input, "name");
   if (name !== undefined) out.name = name.slice(0, 80);
   const remotePort = optInt(input, "remotePort");
-  if (remotePort !== undefined) out.remotePort = validatePort(remotePort, "remotePort");
+  if (remotePort !== undefined) out.remotePort = validateRemotePort(remotePort);
   const localPort = optInt(input, "localPort");
   if (localPort !== undefined) out.localPort = validatePort(localPort, "localPort");
   const contextWindow = optInt(input, "contextWindow");
-  if (contextWindow !== undefined) {
-    if (contextWindow < 2048 || contextWindow > 131072) throw bad("contextWindow 必须在 2048-131072 之间");
-    out.contextWindow = contextWindow;
-  }
+  if (contextWindow !== undefined) out.contextWindow = validateContextWindow(contextWindow);
   const hfToken = optString(input, "hfToken");
   if (hfToken !== undefined) out.hfToken = hfToken;
   return out;
@@ -239,12 +237,16 @@ type Handler = (service: ColabService, params: Record<string, string>, query: Re
 const HANDLERS: Record<string, Handler> = {
   "GET /api/colab/status": (s) => s.status(),
   "POST /api/colab/settings": (s, _p, _q, data) => s.updateSettings(parseSettingsPatch(data)),
-  "POST /api/colab/auth/start": (s) => s.authStart(),
+  "POST /api/colab/auth/start": (s, _p, _q, data) => {
+    const method = optString(readBody(data, false), "method") ?? "oauth";
+    if (method !== "oauth" && method !== "adc") throw bad("method 必须是 oauth 或 adc");
+    return s.authStart(method);
+  },
   "POST /api/colab/auth/submit": (s, _p, _q, data) => {
     const input = readBody(data, true);
-    const code = optString(input, "code");
-    if (!code) throw bad("缺少授权码 code");
-    return s.authSubmit(code, optString(input, "id"));
+    const redirectUrl = optString(input, "redirectUrl");
+    if (!redirectUrl) throw bad("缺少跳转地址 redirectUrl");
+    return s.authSubmit(redirectUrl, optString(input, "id"));
   },
   "POST /api/colab/auth/cancel": (s) => s.authCancel(),
   "POST /api/colab/logout": (s) => s.logout(),
