@@ -7,7 +7,8 @@
 - **只认这台电脑**：与电脑之间走 HTTPS，电脑的证书是自签的，App 只接受配对时记下指纹的那张证书。
 - **选择地址**：先试局域网地址，连不上再试 Tailscale 地址。
 - **拍照与相册**：页面要照片时，App 调用相机或系统相册。
-- **应用内更新**：启动/回到前台时（每 6 小时最多自动检查一次，也可在顶部「管理」菜单或首页手动点击「检查更新」）从本仓库 GitHub Releases 检查 `xueness-remote-vMAJOR.MINOR.PATCH` 版本。只信任 GitHub 官方 HTTPS 域名，下载前校验 SHA-256、包名、版本号及与当前应用一致的发布签名，校验通过后直接拉起系统安装器原地覆盖升级。
+- **连接信息（1.1 起）**：手机页自己显示连着哪台电脑、走哪个地址，App 的状态栏和底色跟着页面走。电脑上的 Xueness 较旧时，页面不会告诉 App 这些，App 仍保留顶部那一条和里面的「管理」。
+- **应用内更新**：启动/回到前台时（每 6 小时最多自动检查一次，也可在手机页「电脑」里打开 App 菜单、旧版页面顶部的「管理」菜单或 App 首页手动点「检查更新」）从本仓库 GitHub Releases 检查 `xueness-remote-vMAJOR.MINOR.PATCH` 版本。只信任 GitHub 官方 HTTPS 域名，下载前校验 SHA-256、包名、版本号及与当前应用一致的发布签名，校验通过后直接拉起系统安装器原地覆盖升级。
 
 扫码用 [zxing-android-embedded](https://github.com/journeyapps/zxing-android-embedded)（Apache-2.0），不依赖谷歌服务。
 

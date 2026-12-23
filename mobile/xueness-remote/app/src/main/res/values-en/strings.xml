@@ -9,6 +9,15 @@
     <string name="status_connecting">Connecting to "%1$s"…</string>
     <string name="status_pairing">Pairing with "%1$s"…</string>
 
+    <string name="state_first">Connect this phone to your computer</string>
+    <string name="state_ready">Paired and ready to open</string>
+    <string name="state_trouble">Not connected</string>
+    <string-array name="onboarding_steps">
+        <item>Open Xueness on your computer and turn on Phone remote under Settings → Plugins.</item>
+        <item>Open Settings → Phone remote and check that the service is on. When Windows first asks about the firewall, allow private networks.</item>
+        <item>Choose Create pairing QR code, then scan it with the button below.</item>
+    </string-array>
+
     <!-- Buttons -->
     <string name="btn_scan">Scan QR Code</string>
     <string name="btn_paste">Paste Pairing Link</string>
