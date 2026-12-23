@@ -1,21 +1,23 @@
 /**
  * Quick Deploy section:
  * - Live 5-step DeployJobBanner
- * - Ranked picks per Colab GPU shape (quality = capability × retention, then where the weights live
- *   and the context; generated from Xueness's model-fit ranking), one click to deploy
+ * - Ranked picks for the GPU shape chosen in the level diagram (quality = capability × retention, then where the
+ *   weights live and the context; generated from Xueness's model-fit ranking), one click to deploy
  * - Collapsible CustomDeployDrawer
  */
-import { useMemo, useState } from "react";
-import { Cpu, Loader2, Rocket, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Cpu, Loader2, Rocket } from "lucide-react";
 import type { ColabAccelerators, ColabDeployment, ColabJob, ColabModelPick, ColabPicksMeta, ColabPreset, ColabSession, ColabShape, DeployRequest } from "./api";
 import { CustomDeployDrawer } from "./CustomDeployDrawer";
 import { DeployJobBanner } from "./DeployJobBanner";
+import { Plate } from "../../_shared/frontend/physics";
 import { useTr, type Tr } from "./i18n";
 import { Pill, fmtContext, fmtEngine } from "./ui";
 
 export type QuickDeploySectionProps = {
   presets: ColabPreset[];
-  shapes?: ColabShape[];
+  /** The GPU shape to show picks for; absent from an older backend. */
+  shape?: ColabShape;
   picksMeta?: ColabPicksMeta;
   accelerators: ColabAccelerators;
   sessions: ColabSession[];
@@ -49,20 +51,37 @@ function noteText(note: ColabModelPick["notes"][number], { t, tf }: Tr): string 
   }
 }
 
-function QualityLine({ pick, tr }: { pick: ColabModelPick; tr: Tr }) {
-  const q = pick.quality;
-  if (q.score === null || q.capability === null || q.retention === null) return null;
-  const basis = tr.t(RETENTION_LABEL[q.retentionBasis] ?? q.retentionBasis);
+/** Two measures of a pick: how good the model is after quantisation, and how much of the card it fills. */
+function PickMeasures({ pick, best, shape, tr }: { pick: ColabModelPick; best: number; shape?: ColabShape; tr: Tr }) {
+  const { t, tf } = tr, q = pick.quality, part = (value: number, of: number): string => `${Math.max(2, Math.min(100, (value / of) * 100))}%`;
+  const known = q.score !== null && q.capability !== null && q.retention !== null;
   return (
-    <p className="xn-cb-pick__quality" title={q.sources.map((s) => s.title).join("\n")}>
-      {tr.tf("质量 {0} = 能力 {1} × 保留 {2}%（{3}）", [q.score.toFixed(1), Number(q.capability.toFixed(1)), Math.round(q.retention * 100), basis])}
-    </p>
+    <dl className="xn-cb-measures">
+      {known && (
+        <div title={q.sources.map((s) => s.title).join("\n")}>
+          <dt>{t("质量")}</dt>
+          <dd className="xn-cb-measure">
+            <span className="xn-cb-measure__track" aria-hidden="true"><i className="xn-cb-measure__was" style={{ width: part(q.capability!, best) }} /><i style={{ width: part(q.score!, best) }} /></span>
+            <strong>{q.score!.toFixed(1)}</strong>
+            <small>{tf("能力 {0} × 保留 {1}%（{2}）", [Number(q.capability!.toFixed(1)), Math.round(q.retention! * 100), t(RETENTION_LABEL[q.retentionBasis] ?? q.retentionBasis)])}</small>
+          </dd>
+        </div>
+      )}
+      <div>
+        <dt>{t("显存")}</dt>
+        <dd className="xn-cb-measure">
+          <span className="xn-cb-measure__track" aria-hidden="true"><i style={{ width: part(pick.vramNeedGiB, shape?.vramGiB ?? pick.vramNeedGiB) }} /></span>
+          <strong>{tf("{0} GiB", [Math.round(pick.vramNeedGiB * 10) / 10])}</strong>
+          <small>{pick.placement === "resident" ? t("全部在显卡") : tf("{0} GiB 专家放内存（会慢一些）", [pick.spillGiB])}</small>
+        </dd>
+      </div>
+    </dl>
   );
 }
 
 export function QuickDeploySection({
   presets,
-  shapes,
+  shape,
   picksMeta,
   accelerators,
   sessions,
@@ -79,10 +98,10 @@ export function QuickDeploySection({
 }: QuickDeploySectionProps) {
   const tr = useTr();
   const { t, tf, pick } = tr;
-  const ranked = Boolean(shapes?.length) && presets.some((p) => p.pick);
-  const [shapeId, setShapeId] = useState<string>(() => shapes?.[0]?.id ?? "");
+  const ranked = Boolean(shape) && presets.some((p) => p.pick);
   const [showAll, setShowAll] = useState(false);
-  const shape = shapes?.find((s) => s.id === shapeId) ?? shapes?.[0];
+  useEffect(() => setShowAll(false), [shape?.id]);
+  const best = useMemo(() => Math.max(1, ...presets.map((p) => p.pick?.quality.capability ?? 0)), [presets]);
   const list = useMemo(
     () => (ranked ? presets.filter((p) => p.pick?.shape === shape?.id).sort((a, b) => (a.pick?.rank ?? 99) - (b.pick?.rank ?? 99)) : presets),
     [ranked, presets, shape?.id],
@@ -126,76 +145,41 @@ export function QuickDeploySection({
 
       <div className="xn-cb-section__head">
         <div>
-          <h3>{t("一键部署推荐模型")}</h3>
+          <h3>{ranked && shape ? tf("{0} 上的推荐模型", [pick(shape.label, shape.labelEn)]) : t("一键部署推荐模型")}</h3>
           <p className="xn-cb-muted">
             {ranked
-              ? t("先选 Colab 的 GPU 档位，下面按质量、显存与内存的放法和上下文长度排好序；点一下就创建运行时、部署并接入。")
+              ? t("在上面的能级图里选 GPU 档位；这里按质量、显存与内存的放法和上下文长度排好序，点一下就创建运行时、部署并接入。")
               : t("选择适合你 Colab 算力等级的预设，自动创建 GPU、拉取模型并建立本机安全隧道。")}
           </p>
         </div>
       </div>
 
-      {ranked && shapes && (
-        <div className="xn-cb-shapes" role="radiogroup" aria-label={t("GPU 档位")}>
-          {shapes.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              role="radio"
-              aria-checked={s.id === shape?.id}
-              className="xn-cb-shape"
-              data-active={s.id === shape?.id}
-              onClick={() => { setShapeId(s.id); setShowAll(false); }}
-            >
-              <strong>{pick(s.label, s.labelEn)}</strong>
-              <span>{tf("{0} GiB 显存 · {1} GiB 内存", [Math.round(s.vramGiB * 10) / 10, s.ramAssumed ? `≥${s.ramGiB}` : s.ramGiB])}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
       <div className="xn-cb-preset-grid">
         {visible.map((preset) => {
           const isThisBusy = busyKey === `deploy:${preset.id}`;
           const p = preset.pick;
-          const badge = p ? (p.rank === 1 ? t("推荐") : "") : pick(preset.badge ?? "", preset.badgeEn);
+          const badge = p ? "" : pick(preset.badge ?? "", preset.badgeEn);
           const ctxLabel = fmtContext(preset.contextWindow);
           const notes = p ? p.notes.map((n) => noteText(n, tr)).filter((n): n is string => Boolean(n)) : [];
           return (
             <article key={preset.id} className="xn-cb-preset-card" data-rank={p?.rank}>
+              <Plate name={preset.model.split("/").pop() || preset.model} height={20} />
               <div className="xn-cb-preset-card__top">
-                <div className="xn-cb-preset-card__tags">
-                  {p && <span className="xn-cb-pick__rank" aria-label={tf("第 {0} 名", [p.rank])}>{RANK_GLYPHS[p.rank - 1] ?? p.rank}</span>}
-                  <span className="xn-cb-gpu-tag">
-                    <Cpu size={11} aria-hidden="true" />
-                    {preset.gpu}{preset.highMem ? ` · ${t("高内存")}` : ""}
-                  </span>
-                  <Pill tone="neutral">{fmtEngine(preset.engine)}</Pill>
-                  {p && (p.verified
-                    ? <Pill tone="ok">{t("已实测")}</Pill>
-                    : <Pill tone="neutral">{t("未实测")}</Pill>)}
+                {p && <span className="xn-cb-pick__rank xn-ph-formula" role="img" aria-label={tf("第 {0} 名", [p.rank])}>{RANK_GLYPHS[p.rank - 1] ?? p.rank}</span>}
+                <div className="xn-cb-preset-card__name">
+                  <h4>{pick(preset.title, preset.titleEn)}</h4>
+                  <code title={preset.model}>{preset.model}</code>
                 </div>
-                {badge && (
-                  <Pill tone="accent">
-                    <Sparkles size={10} aria-hidden="true" />
-                    {badge}
-                  </Pill>
-                )}
+                {badge && <Pill tone="neutral">{badge}</Pill>}
               </div>
-
+              {p && <PickMeasures pick={p} best={best} shape={shape} tr={tr} />}
               <div className="xn-cb-preset-card__body">
-                <h4>{pick(preset.title, preset.titleEn)}</h4>
-                <code className="xn-cb-preset-card__model">{preset.model}</code>
-                {p && <QualityLine pick={p} tr={tr} />}
-                <p className="xn-cb-muted">
-                  {p
-                    ? [
-                        tf("{0} 上下文", [ctxLabel]),
-                        p.placement === "resident" ? t("全部在显卡") : tf("{0} GiB 专家放内存（会慢一些）", [p.spillGiB]),
-                        tf("下载 {0}", [gb(p.downloadBytes)]),
-                      ].join(" · ")
-                    : pick(preset.subtitle, preset.subtitleEn)}
-                </p>
+                <div className="xn-cb-preset-card__tags">
+                  {!p && <span className="xn-cb-gpu-tag"><Cpu size={11} aria-hidden="true" />{preset.gpu}{preset.highMem ? ` · ${t("高内存")}` : ""}</span>}
+                  <Pill tone="neutral">{fmtEngine(preset.engine)}</Pill>
+                  {p && <Pill tone={p.verified ? "ok" : "neutral"}>{p.verified ? t("已实测") : t("未实测")}</Pill>}
+                  <span className="xn-cb-muted">{p ? [tf("{0} 上下文", [ctxLabel]), tf("下载 {0}", [gb(p.downloadBytes)])].join(" · ") : pick(preset.subtitle, preset.subtitleEn)}</span>
+                </div>
                 {p?.verified && <p className="xn-cb-pick__note">{pick(p.verifiedNote ?? "", p.verifiedNoteEn)}</p>}
                 {notes.map((n) => <p key={n} className="xn-cb-pick__note">{n}</p>)}
               </div>

@@ -7,12 +7,13 @@
  * A field magpie does not report is `null`, never a guess.
  */
 import { randomBytes } from "node:crypto";
-import { gatewayGet, isDict, MagpieError, webCall } from "./client.ts";
-import { magpieLayout } from "./layout.ts";
+import { gatewayGet, isDict, MagpieError, webCall, type Endpoint } from "./client.ts";
+import { hasOwnInstance, magpieLayout } from "./layout.ts";
 import { modelsFromGateway, type Model } from "./models.ts";
 import { createMagpieHttp, type GroupInput, type MagpieService, type Period, type ProviderAction, type ProviderInput } from "./http.ts";
 import { createProfiles, ModelStore } from "./profiles.ts";
-import { Supervisor } from "./supervisor.ts";
+import { MagpieStartError, Supervisor } from "./supervisor.ts";
+import { findSystem, readPreferences, writePreferences, type Preferences, type Source, type SystemMagpie } from "./system.ts";
 
 type Dict = Record<string, unknown>;
 
@@ -199,30 +200,61 @@ export interface MagpieOptions {
   env?: NodeJS.ProcessEnv;
   /** The directory holding the magpie program; defaults to the package's `assets`. */
   assets?: string;
+  /** Extra environment for `magpie update`; tests point it at a feed of their own. */
+  updateEnv?: NodeJS.ProcessEnv;
 }
 
 export function createMagpie(options: MagpieOptions) {
   const layout = magpieLayout(options.stateDir, options.env ?? process.env, options.assets);
-  const supervisor = new Supervisor(layout);
-  const store = new ModelStore(layout);
+  const supervisor = new Supervisor(layout, options.updateEnv);
+  const { program } = supervisor;
+  let preferences = readPreferences(layout);
+  const prefer = (patch: Partial<Preferences>): void => { preferences = { ...preferences, ...patch }; writePreferences(layout, preferences); };
+  /** The user's own magpie only once that is settled; the plugin's otherwise. */
+  const source = (): Source => preferences.source ?? "own";
+  const store = new ModelStore(layout, source);
   const available = (): boolean => options.enabled() && (options.installed?.() ?? true);
+  const lookForSystem = (): Promise<SystemMagpie> => findSystem(layout.env, supervisor.endpoint.gatewayPort);
+
+  /** Nothing chosen and ours never used: a magpie already running here is the one to use, so there are never two. */
+  const settleSource = async (): Promise<SystemMagpie | null> => {
+    if (preferences.source === "own" || preferences.source === null && hasOwnInstance(layout)) return null;
+    const system = await lookForSystem();
+    if (preferences.source === null) { if (system.running) prefer({ source: "system", systemPort: system.port }); }
+    else if (system.running && system.port !== preferences.systemPort) prefer({ systemPort: system.port });
+    return system;
+  };
+  /** Once a day while ours is in use: fetch the newest official release in the background; the next start runs it. */
+  const keepCurrent = (): void => {
+    if (!preferences.autoUpdate || !program.due || program.updating) return;
+    void program.update().catch(() => undefined);
+  };
 
   const ensure = async (): Promise<void> => {
     if (!available()) throw new MagpieError(403, "magpie 插件已停用");
+    const system = await settleSource();
+    if (source() === "system") {
+      if (!system?.running) throw new MagpieStartError("本机的 magpie 没有运行。请先打开它，或在 Magpie 面板改用 Xueness 自带的那份");
+      return;
+    }
     await supervisor.ensure();
+    keepCurrent();
   };
+  const endpoint = (): Endpoint => source() === "system" ? { ...supervisor.endpoint, gatewayPort: preferences.systemPort } : supervisor.endpoint;
   const web = async (method: string, path: string, body?: unknown, timeoutMs?: number): Promise<Dict> => {
     await ensure();
+    // Its console asks for a key only its own window has, and its settings are the user's to change there.
+    if (source() === "system") throw new MagpieError(409, "正在使用本机的 magpie，请在它自己的窗口里管理");
     return dict(await webCall(supervisor.endpoint, method, path, body, timeoutMs));
   };
   const gateway = async (path: string, timeoutMs?: number): Promise<Dict> => {
     await ensure();
-    return dict(await gatewayGet(supervisor.endpoint, path, timeoutMs));
+    return dict(await gatewayGet(endpoint(), path, timeoutMs));
   };
 
   const readModels = async (ensureFirst: boolean): Promise<Model[]> => {
     if (ensureFirst) await ensure();
-    const models = modelsFromGateway(await gatewayGet(supervisor.endpoint, "/v1/models"));
+    const models = modelsFromGateway(await gatewayGet(endpoint(), "/v1/models"));
     store.set(models);
     return models;
   };
@@ -260,15 +292,46 @@ export function createMagpie(options: MagpieOptions) {
     catch (error) { if (error instanceof MagpieError && error.upstream === 404) return null; throw error; }
   };
 
-  const status = async (): Promise<Dict> => { await supervisor.peek(); return { ...supervisor.status() }; };
+  const status = async (): Promise<Dict> => {
+    const system = await settleSource() ?? await lookForSystem();
+    const shared = {
+      source: source(), system: { running: system.running, installed: system.installed, version: system.version },
+      update: { available: program.available, checkedAt: program.checkedAt, updating: program.updating, auto: preferences.autoUpdate, error: program.error, programVersion: program.version },
+    };
+    if (source() === "system") {
+      return { state: system.running ? "running" : "stopped", version: system.version, bundledVersion: supervisor.status().bundledVersion, gatewayUrl: gatewayUrl(),
+        pid: null, startedAt: null, accountDiscovery: supervisor.accountDiscovery, error: null, log: [], ...shared };
+    }
+    await supervisor.peek();
+    return { ...supervisor.status(), ...shared };
+  };
+  const gatewayUrl = (): string => source() === "system" ? `http://127.0.0.1:${preferences.systemPort}/v1` : supervisor.gatewayUrl;
+  /** The user's own magpie is opened, closed and updated by the user. */
+  const oursOnly = (): void => { if (source() === "system") throw new MagpieError(409, "本机的 magpie 由它自己管理，Xueness 不会启动或关闭它"); };
 
   const service: MagpieService = {
     status,
     start: async () => { await ensure(); return status(); },
-    stop: async () => { await supervisor.stop(); return status(); },
-    restart: async () => { await ensure(); await supervisor.restart(); return status(); },
-    settings: async (accountDiscovery) => {
+    stop: async () => { oursOnly(); await supervisor.stop(); return status(); },
+    restart: async () => { oursOnly(); await ensure(); await supervisor.restart(); return status(); },
+    settings: async ({ accountDiscovery, source: wanted, autoUpdate, update }) => {
+      if (autoUpdate !== undefined) prefer({ autoUpdate });
+      if (wanted !== undefined && wanted !== preferences.source) {
+        const system = await lookForSystem();
+        if (wanted === "system" && !system.running) throw new MagpieError(409, "没有找到正在运行的本机 magpie，请先打开它");
+        // Never two at once: ours goes before the user's takes over.
+        if (wanted === "system") await supervisor.stop();
+        prefer({ source: wanted, ...(wanted === "system" ? { systemPort: system.port } : {}) });
+        if (wanted === "system") await readModels(false).catch(() => undefined);
+      }
+      if (update !== undefined) {
+        oursOnly();
+        if (update === "check") await program.check().catch((error: unknown) => { throw new MagpieError(502, "检查 magpie 更新失败", error instanceof Error ? error.message : null); });
+        // Minutes on a slow line: the panel follows `update.updating` in the status.
+        else void program.update().catch(() => undefined);
+      }
       if (accountDiscovery !== undefined) {
+        oursOnly();
         await supervisor.setAccountDiscovery(accountDiscovery);
         // Subscriptions come and go with it, and magpie no longer restarts for it, so read the models again.
         if (supervisor.status().state === "running") void readModels(false).catch(() => undefined);
@@ -276,6 +339,7 @@ export function createMagpie(options: MagpieOptions) {
       return status();
     },
     console: async () => {
+      oursOnly();
       await ensure();
       const { webPort, webKey } = supervisor.endpoint;
       return { url: `http://127.0.0.1:${webPort}/?k=${webKey}` };
@@ -423,7 +487,7 @@ export function createMagpie(options: MagpieOptions) {
     usage: async (period: Period) => normalizeUsage(await gateway(`/v1/magpie/usage?period=${UPSTREAM_PERIOD[period]}`), period),
   };
 
-  const profiles = createProfiles(store, { layout, available, gateway: { ensure, get gatewayUrl() { return supervisor.gatewayUrl; } } });
+  const profiles = createProfiles(store, { layout, available, gateway: { ensure, get gatewayUrl() { return gatewayUrl(); } } });
   const http = createMagpieHttp({ enabled: available, service });
-  return { supervisor, http, profiles, available, close(): Promise<void> { return supervisor.stop(); } };
+  return { supervisor, http, profiles, available, async close(): Promise<void> { await program.close(); await supervisor.stop(); } };
 }

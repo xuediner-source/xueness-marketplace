@@ -3,6 +3,7 @@
  * Follows the workbench locale via `useLocale()` and falls back to `@xueness/host`.
  */
 import { t as hostT, tf as hostTf, useLocale, type Locale } from "@xueness/host";
+import { fitCounts } from "../../_shared/frontend/counts";
 
 const EN: Record<string, string> = {
   // Header & general
@@ -176,6 +177,9 @@ const EN: Record<string, string> = {
   "空闲中": "Idle",
   "执行中": "Busy",
   "待部署": "Available",
+  "质量": "Quality", "显存": "VRAM",
+  "在上面的能级图里选 GPU 档位；这里按质量、显存与内存的放法和上下文长度排好序，点一下就创建运行时、部署并接入。":
+    "Pick a GPU shape in the level diagram above. Models are ranked here by quality, where the weights live and context length; one click creates the runtime, deploys and connects.",
 };
 
 const FORMATS: Record<string, string> = {
@@ -195,6 +199,8 @@ const FORMATS: Record<string, string> = {
   "{0} GiB 专家放内存（会慢一些）": "{0} GiB of experts in RAM (somewhat slower)",
   "下载 {0}": "{0} download",
   "显示这一档全部 {0} 个": "Show all {0} for this shape",
+  "{0} GiB": "{0} GiB", "{0} GiB 内存": "{0} GiB RAM", "{0} 上的推荐模型": "Best models on {0}",
+  "能力 {0} × 保留 {1}%（{2}）": "capability {0} × kept {1}% ({2})",
   "数据日期 {0}": "Data as of {0}",
   "对话缓存用 {0} 格式，换更长的上下文。": "The conversation cache uses {0} for a longer context.",
   "Colab 没公布这一档的内存，按至少 {0} GiB 估算。": "Colab does not state this shape's RAM; at least {0} GiB is assumed.",
@@ -215,7 +221,7 @@ export function useTr(): Tr {
     t: (text) => (locale === "en" ? EN[text] ?? hostT(text) : text),
     tf: (text, values) =>
       locale === "en" && FORMATS[text]
-        ? FORMATS[text]!.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? ""))
+        ? fitCounts(FORMATS[text]!, values).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? ""))
         : hostTf(text, values),
     pick: (zh, en) => (locale === "en" && en ? en : zh),
   };

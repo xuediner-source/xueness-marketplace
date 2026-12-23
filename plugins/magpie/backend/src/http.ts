@@ -53,6 +53,7 @@ export type Period = typeof PERIODS[number];
 export type Protocol = typeof PROTOCOLS[number];
 
 export interface ProviderInput { preset?: string; name?: string; baseUrl?: string; protocol?: Protocol; apiKey?: string }
+export interface SettingsInput { accountDiscovery?: boolean; source?: "own" | "system"; autoUpdate?: boolean; update?: "check" | "install" }
 export interface GroupInput { name?: string; mode?: GroupMode; members?: string[]; enabled?: boolean }
 
 /** What the routes need of the adapter; `api.ts` implements it. */
@@ -61,7 +62,7 @@ export interface MagpieService {
   start(): Promise<Dict>;
   stop(): Promise<Dict>;
   restart(): Promise<Dict>;
-  settings(accountDiscovery: boolean | undefined): Promise<Dict>;
+  settings(input: SettingsInput): Promise<Dict>;
   console(): Promise<Dict>;
   overview(): Promise<Dict>;
   providers(): Promise<Dict>;
@@ -217,8 +218,15 @@ const HANDLERS: Record<string, Handler> = {
   "POST /api/magpie/restart": (s) => s.restart(),
   "POST /api/magpie/settings": (s, _p, _q, data) => {
     const input = body(data, false);
-    if (input["accountDiscovery"] !== undefined && typeof input["accountDiscovery"] !== "boolean") throw bad("accountDiscovery 必须是布尔值");
-    return s.settings(input["accountDiscovery"] as boolean | undefined);
+    const out: SettingsInput = {};
+    for (const key of ["accountDiscovery", "autoUpdate"] as const) {
+      if (input[key] === undefined) continue;
+      if (typeof input[key] !== "boolean") throw bad(`${key} 必须是布尔值`);
+      out[key] = input[key];
+    }
+    if (input["source"] !== undefined) out.source = oneOf(reqString(input, "source"), ["own", "system"] as const, "source");
+    if (input["update"] !== undefined) out.update = oneOf(reqString(input, "update"), ["check", "install"] as const, "update");
+    return s.settings(out);
   },
   "GET /api/magpie/console": (s) => s.console(),
   "GET /api/magpie/overview": (s) => s.overview(),

@@ -8,6 +8,7 @@ import { ArrowUp, BookMarked, Brain, ChevronLeft, GitBranch, LogOut, PanelLeft, 
 import { get, post, useLocale } from '@xueness/host';
 import { failed, loadLibrary, loadProviderOptions, updatePlaythrough, type Library, type ProviderOption, type RoleplayReasoningEffort } from './api';
 import { age, useTr } from './i18n';
+import { usePortraitHue } from './Orbital';
 import { Avatar, remembered } from './shared';
 import { StoryMemoryPanel } from './StoryMemory';
 
@@ -160,7 +161,7 @@ export function ChatStage(props: ChatStageProps) {
     if (running || disabled || sendDisabled || !draft.trim()) return;
     void props.send(draft);
   };
-  const backdrop = portrait ?? current?.character?.avatar ?? null;
+  const backdrop = portrait ?? current?.character?.avatar ?? null, hue = usePortraitHue(backdrop, presentation.assistant.name);
   const fallbackModelId = current?.item.modelId ?? '';
   const handleFallbackModel = async (nextId: string) => {
     const picked = providers.find(item => item.id === nextId);
@@ -209,7 +210,7 @@ export function ChatStage(props: ChatStageProps) {
     {effortRefused && <small className="xn-tv-stage-fallback__note" role="status">{t('这个模型不支持所选的思考强度，已保持原设置。')}</small>}
   </div>;
 
-  return <section className="xn-tavern xn-tv-stage" data-testid="tavern-chat-stage" data-memory={memoryOpen || undefined} data-stories={storiesOpen || undefined}>
+  return <section className="xn-tavern xn-tv-stage" data-testid="tavern-chat-stage" data-memory={memoryOpen || undefined} data-stories={storiesOpen || undefined} style={{ ['--hue' as string]: hue }}>
     {backdrop && <div className="xn-tv-stage__backdrop" aria-hidden="true" style={{ backgroundImage: `url("${backdrop}")` }} />}
     {(storiesOpen || memoryOpen) && <button type="button" className="xn-tv-scrim" aria-label={t('关闭')} onClick={closeDrawers} />}
     {storiesOpen && <aside className="xn-tv-stories" aria-label={t('故事')}>
@@ -239,7 +240,7 @@ export function ChatStage(props: ChatStageProps) {
           <strong>{presentation.assistant.name}</strong>
           <small>{[title !== presentation.assistant.name ? title : '', presentation.user ? tf('你是 {0}', [presentation.user.name]) : '', props.modelLabel ?? ''].filter(Boolean).join(' · ')}</small>
         </div>
-        <button type="button" className="xn-tavern-button xn-tavern-button--quiet" onClick={props.openLibrary} title={t('角色、存档与预设')}><BookMarked size={14} aria-hidden="true" />{t('酒馆大厅')}</button>
+        {!storiesOpen && <button type="button" className="xn-tavern-button xn-tavern-button--quiet" onClick={props.openLibrary} title={t('角色、存档与预设')}><BookMarked size={14} aria-hidden="true" />{t('酒馆大厅')}</button>}
         {props.openBranches && <button type="button" className="xn-tavern-button" onClick={props.openBranches} title={t('查看和切换会话分支')}>
           <GitBranch size={14} aria-hidden="true" />
           {t('会话分支')}
@@ -254,12 +255,12 @@ export function ChatStage(props: ChatStageProps) {
       <div className="xn-tv-dock">
         {props.notices && <div className="xn-tv-notices">{props.notices}</div>}
         {props.error && <p className="xn-tavern-alert" role="alert"><span>{props.error}</span></p>}
-        <div className="xn-tv-stage-bar">{props.modelControls ?? fallbackControls}</div>
         <form className="xn-tv-composer" data-disabled={disabled || undefined} onSubmit={event => { event.preventDefault(); submit(); }}>
           <textarea ref={input} rows={1} value={draft} disabled={disabled} maxLength={20000} aria-label={t('你的回复')}
-            placeholder={sendDisabled ? t('当前模型不可用：可在上方直接切换模型。') : tf('以 {0} 的身份回应…', [presentation.user?.name ?? t('你')])}
+            placeholder={sendDisabled ? t('当前模型不可用：可在上方直接切换模型。') : presentation.user ? tf('以 {0} 的身份回应…', [presentation.user.name]) : t('写下你的回应…')}
             onChange={event => setDraft(event.currentTarget.value)}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
+          <div className="xn-tv-stage-bar">{props.modelControls ?? fallbackControls}</div>
           {running
             ? <button type="button" className="xn-tv-composer__send xn-tv-composer__send--stop" disabled={stopping} aria-label={t('停止')} title={t('停止')} onClick={props.stop}><Square size={14} aria-hidden="true" fill="currentColor" /></button>
             : <button type="submit" className="xn-tv-composer__send" disabled={disabled || sendDisabled || !draft.trim()} aria-label={t('发送')} title={t('发送')}><ArrowUp size={16} aria-hidden="true" /></button>}

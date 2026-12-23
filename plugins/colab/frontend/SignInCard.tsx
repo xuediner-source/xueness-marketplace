@@ -55,7 +55,7 @@ export function SignInCard({
   };
 
   return (
-    <div className="xn-cb-signin">
+    <div className="xn-cb-signin" id="xn-cb-signin">
       <div className="xn-cb-card xn-cb-signin__method">
         <div className="xn-cb-oauth__title">
           <Terminal size={15} aria-hidden="true" />

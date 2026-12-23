@@ -1,0 +1,7 @@
+@layer plugins {
+/* An instrument is dark in every appearance: lines of light need a dark plate. */
+.xn-ph-dark { --ph-bg: #0b0d12; --ph-line: rgb(255 255 255 / .13); --ph-dim: #98a1b3; --ph-ink: #eef1f7; background: var(--ph-bg); color: var(--ph-ink); }
+.xn-ph-plate { display: block; border-radius: 3px; background: #0b0d12; }
+.xn-ph-plate[data-faint] { opacity: .45; }
+.xn-ph-formula { font-family: var(--font-math, Georgia, serif); font-style: italic; }
+}

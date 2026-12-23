@@ -5,11 +5,9 @@
  * request of that session is rebuilt by the server from the preset, the character, the persona and the books.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { BookOpen, FileJson, LogOut, Play, TriangleAlert, Upload, UserRound, X } from 'lucide-react';
-import { useLocale } from '@xueness/host';
+import { BookOpen, FileJson, LogOut, TriangleAlert, Upload, UserRound, X } from 'lucide-react';
 import { avatarFromPng, cardJsonFromPng, failed, importBook, importCharacter, importPreset, loadLibrary, loadMagpieStatus, loadProviderOptions, type Library, type MagpieStatus, type ProviderOption } from './api';
-import { age, useTr } from './i18n';
-import { Avatar } from './shared';
+import { useTr } from './i18n';
 import { CharactersView, type StartProps } from './CharactersView';
 import { WorldbooksView } from './WorldbooksView';
 import { PresetsView } from './PresetsView';
@@ -38,7 +36,6 @@ async function readCard(file: File): Promise<{ card: string; avatar?: string }> 
 
 export function TavernPanel(props: StartProps) {
   const { t, tf } = useTr();
-  const locale = useLocale();
   const [library, setLibrary] = useState<Library | null>(null);
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [magpieStatus, setMagpieStatus] = useState<MagpieStatus | null>(null);
@@ -101,36 +98,22 @@ export function TavernPanel(props: StartProps) {
 
   // Without a way to start a chat of its own this is the Settings entry, which has its own title.
   const embedded = !props.onStartSession;
-  // The stories played most recently, to step straight back into one.
-  const recent = props.onOpenSession && library ? library.playthroughs.filter(item => item.sessionId).slice(0, 6) : [];
   return <section className={embedded ? 'xn-tavern xn-tavern--embedded' : 'xn-tavern xn-tavern--space'} data-testid="tavern-panel" aria-busy={busy}>
     {picker(cardInput, 'characters', '.json,.png,application/json,image/png')}
     {picker(bookInput, 'worldbooks', '.json,application/json')}
     {picker(presetInput, 'presets', '.json,application/json')}
-    {props.onExit && <button type="button" className="xn-tavern-button xn-tavern-button--quiet xn-tavern-exit" onClick={props.onExit}><LogOut size={14} aria-hidden="true" />{t('离开酒馆')}</button>}
     <header className="xn-tavern-head">
       {!embedded && <div className="xn-tavern-head__text">
         <h2>{t('酒馆')}</h2>
-        <p>{t('角色扮演：角色卡、世界书、预设与人设。对话以角色扮演模式进行：每轮请求按预设重新组织角色、人设与世界书，工具关闭。')}</p>
+        <p>{t('和角色对话，故事会记住发生过的事。')}</p>
       </div>}
       <div className="xn-tavern-head__actions">
         <button type="button" className="xn-tavern-button xn-tavern-button--primary" disabled={busy} onClick={() => cardInput.current?.click()}><Upload size={14} aria-hidden="true" />{t('导入角色卡')}</button>
         <button type="button" className="xn-tavern-button" disabled={busy} onClick={() => bookInput.current?.click()}><BookOpen size={14} aria-hidden="true" />{t('导入世界书')}</button>
         <button type="button" className="xn-tavern-button" disabled={busy} onClick={() => presetInput.current?.click()}><FileJson size={14} aria-hidden="true" />{t('导入 SillyTavern 预设')}</button>
+        {props.onExit && <button type="button" className="xn-tavern-button xn-tavern-button--quiet" onClick={props.onExit}><LogOut size={14} aria-hidden="true" />{t('离开酒馆')}</button>}
       </div>
     </header>
-
-    {recent.length > 0 && <section className="xn-tavern-recent" aria-label={t('继续故事')}>
-      <h3>{t('继续故事')}</h3>
-      <ul>{recent.map(item => {
-        const character = library?.characters.find(row => row.id === item.characterId);
-        return <li key={item.id}><button type="button" className="xn-tavern-recent__item" onClick={() => props.onOpenSession!(item.sessionId!, item.modelId ?? null)}>
-          <Avatar src={character?.avatar} name={character?.name ?? item.title} size={40} />
-          <span><strong>{item.title}</strong><small>{[character?.name, age(item.lastUsedAt, locale)].filter(Boolean).join(' · ')}</small></span>
-          <Play size={14} aria-hidden="true" />
-        </button></li>;
-      })}</ul>
-    </section>}
 
     <nav className="xn-tavern-tabs" role="tablist" aria-label={t('酒馆')}>
       {TABS.map(item => <button key={item.id} type="button" role="tab" id={`xn-tavern-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="xn-tavern-tabpanel"

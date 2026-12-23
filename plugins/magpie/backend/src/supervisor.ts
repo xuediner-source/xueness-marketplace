@@ -9,9 +9,11 @@
  * our private cookie. The second proves the instance is ours.
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { bundledVersion, ensureLayout, readAccountDiscovery, readRuntime, writeRuntime, type Layout, type Runtime } from "./layout.ts";
 import { isDict, portBusy, probeGateway, probeWeb, webCall, type Endpoint } from "./client.ts";
+import { Program } from "./program.ts";
 
 const READY_TIMEOUT_MS = 60_000;
 const POLL_MS = 250;
@@ -19,7 +21,8 @@ const PORT_ATTEMPTS = 3;
 const QUIT_WAIT_MS = 10_000;
 const LOG_LINES = 40;
 const SETTINGS_TIMEOUT_MS = 15_000;
-/** Self-update stays off: the bundled version is the one the package pins. */
+const LOCK_FILE = "start.lock";
+/** magpie does not replace itself while it serves: this plugin updates a copy and switches to it (program.ts). */
 const FIRST_START_SETTINGS: readonly (readonly [string, string])[] = [["noAutoUpdate", "on"], ["noAutoDownload", "on"]];
 
 export type ProcessState = "stopped" | "starting" | "running" | "stopping" | "failed";
@@ -45,6 +48,17 @@ export class MagpieStartError extends Error {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 
+/** Left by a process that is gone, or held far longer than a start takes. */
+function lockIsStale(path: string): boolean {
+  try {
+    if (Date.now() - statSync(path).mtimeMs > 2 * READY_TIMEOUT_MS) return true;
+    const pid = Number(readFileSync(path, "utf8"));
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    process.kill(pid, 0);
+    return false;
+  } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
 /** Anything that looks like a key or token never reaches the log buffer. */
 export function redact(line: string, webKey = ""): string {
   let text = webKey !== "" ? line.split(webKey).join("[redacted]") : line;
@@ -57,6 +71,7 @@ export function redact(line: string, webKey = ""): string {
 
 export class Supervisor {
   readonly layout: Layout;
+  readonly program: Program;
   /** Called after each successful start or adoption. */
   onReady: (() => void) | null = null;
   /** Not `#private`: handoff clones copy own properties onto a fresh prototype. */
@@ -80,9 +95,10 @@ export class Supervisor {
    */
   private legacyInstance: boolean;
 
-  constructor(layout: Layout) {
+  constructor(layout: Layout, updateEnv: NodeJS.ProcessEnv = {}) {
     this.layout = layout;
     this.runtime = readRuntime(layout);
+    this.program = new Program(layout, () => ({ ...this.childEnv(this.runtime), ...updateEnv }), (line) => { this.note(line); });
     this.legacyInstance = this.runtime.legacyDiscoveryOff === true;
   }
 
@@ -154,7 +170,7 @@ export class Supervisor {
     if (this.state === "running" && this.ready && this.alive) {
       await webCall(this.endpoint, "POST", "/api/settings/account-discovery", { off: !value }, SETTINGS_TIMEOUT_MS);
     } else {
-      if (!existsSync(this.layout.binary)) throw new MagpieStartError("内置的 magpie 程序缺失");
+      if (!existsSync(this.program.path)) throw new MagpieStartError("内置的 magpie 程序缺失");
       ensureLayout(this.layout);
       await this.discoveryCli(value);
     }
@@ -165,7 +181,7 @@ export class Supervisor {
   /** `magpie accounts discovery on|off` with the instance's own environment. */
   private discoveryCli(value: boolean): Promise<void> {
     return new Promise((resolve, reject) => {
-      execFile(this.layout.binary, ["accounts", "discovery", value ? "on" : "off"], {
+      execFile(this.program.path, ["accounts", "discovery", value ? "on" : "off"], {
         cwd: this.layout.root, env: this.childEnv(this.runtime), timeout: SETTINGS_TIMEOUT_MS, windowsHide: true,
       }, (error) => { if (error) reject(new Error(`magpie accounts discovery ${value ? "on" : "off"} failed: ${error.message}`)); else resolve(); });
     });
@@ -190,7 +206,13 @@ export class Supervisor {
     this.state = "starting";
     this.error = null;
     try {
-      await this.launch();
+      try { await this.launch(); }
+      catch (error) {
+        // A downloaded release that does not come up is set aside, and the one before it runs instead.
+        await this.kill();
+        if (!this.program.setAside()) throw error;
+        await this.launch();
+      }
       this.state = "running";
       this.ready = true;
     } catch (error) {
@@ -205,10 +227,33 @@ export class Supervisor {
   }
 
   private async launch(): Promise<void> {
-    if (!existsSync(this.layout.binary)) throw new MagpieStartError("内置的 magpie 程序缺失");
+    if (!existsSync(this.program.path)) throw new MagpieStartError("内置的 magpie 程序缺失");
     ensureLayout(this.layout);
     await this.moveLegacyDiscovery();
     if (await this.adopt()) return;
+    await this.alone(() => this.startOwn());
+  }
+
+  /**
+   * One Xueness process starts magpie at a time (the app and a command-line run can share a state folder). The
+   * other waits and then uses the same instance, instead of a second one on the next ports.
+   */
+  private async alone(start: () => Promise<void>): Promise<void> {
+    const path = join(this.layout.root, LOCK_FILE), deadline = Date.now() + READY_TIMEOUT_MS;
+    for (;;) {
+      try { writeFileSync(path, String(process.pid), { flag: "wx", mode: 0o600 }); break; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (lockIsStale(path)) { rmSync(path, { force: true }); continue; }
+        if (Date.now() > deadline) throw new MagpieStartError("另一个 Xueness 进程正在启动 magpie");
+        await sleep(POLL_MS);
+        if (await this.adopt()) return;
+      }
+    }
+    try { await start(); } finally { rmSync(path, { force: true }); }
+  }
+
+  private async startOwn(): Promise<void> {
     const base = this.runtime;
     for (let index = 0; index < PORT_ATTEMPTS; index += 1) {
       const next: Runtime = { ...base, gatewayPort: base.gatewayPort + index, webPort: base.webPort + index };
@@ -284,7 +329,7 @@ export class Supervisor {
     const env = this.childEnv(runtime);
     for (const [key, value] of FIRST_START_SETTINGS) {
       await new Promise<void>((resolve) => {
-        execFile(this.layout.binary, ["settings", "set", key, value], {
+        execFile(this.program.path, ["settings", "set", key, value], {
           cwd: this.layout.root, env, timeout: SETTINGS_TIMEOUT_MS, windowsHide: true,
         }, (error) => { if (error) this.note(`settings set ${key} failed: ${error.message}`); resolve(); });
       });
@@ -292,7 +337,7 @@ export class Supervisor {
   }
 
   private spawnServe(runtime: Runtime): ChildProcess {
-    const child = spawn(this.layout.binary, ["serve", `--web=127.0.0.1:${runtime.webPort}`], {
+    const child = spawn(this.program.path, ["serve", `--web=127.0.0.1:${runtime.webPort}`], {
       cwd: this.layout.root, env: this.childEnv(runtime), stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
     });
     const feed = (chunk: Buffer): void => { for (const line of chunk.toString("utf8").split(/\r?\n/u)) this.note(line); };

@@ -3,6 +3,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ImagePlus, X } from 'lucide-react';
 import { avatarFromImage, type Library, type MagpieStatus, type ProviderOption } from './api';
 import { useTr } from './i18n';
+import { OrbitalPortrait, hueOf } from './Orbital';
 
 export type ViewProps = {
   library: Library; busy: boolean;
@@ -18,20 +19,19 @@ export type ViewProps = {
   explain(cause: unknown): void;
 };
 
-const hueOf = (name: string): number => { let hash = 0; for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) >>> 0; return hash % 360; };
 const initial = (name: string): string => Array.from(name.trim())[0]?.toUpperCase() ?? '?';
 
-/** A picture, or the first letter on a colour taken from the name. */
+/** A picture, or the first letter in the colour of the name. */
 export function Avatar({ src, name, size = 40 }: { src?: string | null; name: string; size?: number }) {
   const style = { width: size, height: size, fontSize: Math.round(size * 0.42), ['--xn-tavern-hue' as string]: String(hueOf(name)) };
   return src ? <img className="xn-tavern-avatar" src={src} alt="" style={style} draggable={false} />
     : <span className="xn-tavern-avatar xn-tavern-avatar--letter" style={style} aria-hidden="true">{initial(name)}</span>;
 }
 
-/** A portrait frame (3:4) filled by the picture, or by the initial on the name's colour. */
+/** A portrait frame (3:4) filled by the picture, or by the name's own electron cloud. */
 export function Cover({ src, name, className }: { src?: string | null; name: string; className?: string }) {
   return <span className={`xn-tavern-cover ${className ?? ''}`} style={{ ['--xn-tavern-hue' as string]: String(hueOf(name)) }} aria-hidden="true">
-    {src ? <img src={src} alt="" draggable={false} /> : <span className="xn-tavern-cover__letter">{initial(name)}</span>}
+    {src ? <img src={src} alt="" draggable={false} /> : <OrbitalPortrait name={name} letter={initial(name)} />}
   </span>;
 }
 
@@ -43,11 +43,33 @@ export function Toggle({ checked, disabled, onChange, children, hint }: { checke
   </label>;
 }
 
+/**
+ * A number typed freely. It counts as soon as it is within its range and is brought into it when the field is left:
+ * correcting every key press would turn the "2" of 2048 into the minimum. With `onLeave` it counts only then.
+ */
+export function NumberInput({ value, min, max, step = 1, disabled, placeholder, optional = false, onLeave = false, onChange }: {
+  value: number | null; min: number; max: number; step?: number; disabled?: boolean; placeholder?: string; optional?: boolean; onLeave?: boolean; onChange(value: number | null): void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const read = (text: string): number | null => { const number = Number(text); return !text.trim() || !Number.isFinite(number) ? null : step >= 1 ? Math.round(number) : number; };
+  const leave = () => {
+    if (draft === null) return;
+    setDraft(null);
+    const typed = read(draft), next = typed === null ? optional ? null : value : Math.max(min, Math.min(max, typed));
+    if (next !== value) onChange(next);
+  };
+  return <input type="number" inputMode={step >= 1 ? 'numeric' : 'decimal'} value={draft ?? value ?? ''} min={min} max={max} step={step} placeholder={placeholder} disabled={disabled} onBlur={leave}
+    onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur(); }}
+    onChange={event => {
+      const text = event.currentTarget.value, typed = read(text);
+      setDraft(text);
+      if (!onLeave && typed !== value && (typed === null ? optional && !text : typed >= min && typed <= max)) onChange(typed);
+    }} />;
+}
+
 /** A labelled number field kept within its range. */
 export function NumberField({ label, value, min, max, step = 1, disabled, onChange }: { label: string; value: number; min: number; max: number; step?: number; disabled?: boolean; onChange(value: number): void }) {
   return <label className="xn-tavern-field xn-tavern-field--number"><span>{label}</span>
-    <input type="number" value={value} min={min} max={max} step={step} disabled={disabled}
-      onChange={event => { const number = Number(event.currentTarget.value); if (Number.isFinite(number)) onChange(Math.max(min, Math.min(max, number))); }} />
+    <NumberInput value={value} min={min} max={max} step={step} disabled={disabled} onChange={next => { if (next !== null) onChange(next); }} />
   </label>;
 }
 

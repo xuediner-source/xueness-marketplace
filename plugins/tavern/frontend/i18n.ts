@@ -3,10 +3,12 @@
  * carries the translations of what it adds; anything not listed here falls back to the workbench.
  */
 import { t as hostT, tf as hostTf, useLocale as useHostLocale } from '@xueness/host';
+import { fitCounts } from '../../_shared/frontend/counts';
 
 const EN: Record<string, string> = {
   '酒馆': 'Tavern', '角色': 'Characters', '世界书': 'World books', '预设': 'Presets', '人设': 'Personas',
   '角色扮演：角色卡、世界书、预设与人设。对话以角色扮演模式进行：每轮请求按预设重新组织角色、人设与世界书，工具关闭。': 'Roleplay with character cards, world books, presets and personas. Chats run in roleplay mode: every request is rebuilt from the preset, character, persona and world books, with tools off.',
+  '和角色对话，故事会记住发生过的事。': 'Talk with characters; each story remembers what happened.', '其他故事': 'Other stories', '写下你的回应…': 'Write your reply…',
   '导入角色卡': 'Import card', '导入世界书': 'Import world book', '导入 SillyTavern 预设': 'Import SillyTavern preset', '搜索角色': 'Search characters',
   '还没有角色': 'No characters yet', '导入 SillyTavern 兼容的角色卡（JSON 或 PNG）。PNG 里的设定在浏览器中读取，只上传设定和一张小头像。': 'Import a SillyTavern-compatible card (JSON or PNG). A PNG is read in the browser; only its definition and a small avatar are uploaded.',
   '开场白': 'Greeting', '开始新对话': 'New chat', '你的第一句话': 'Your first line', '留空则以「（故事开始）」开场': 'Leave empty to open with "(The story begins.)"',
@@ -306,7 +308,7 @@ const FORMATS: Record<string, string> = {
   '已导出：{0}': 'Exported: {0}',
   '共 {0} 字': '{0} characters total',
   '丢弃 {0} 条超预算世界书': 'Dropped {0} over-budget worldbook entries',
-  '已导入 {0} 个人设': 'Imported {0} persona(s)',
+  '已导入 {0} 个人设': 'Imported {0} personas', '上次玩：{0}': 'Last played {0}',
 };
 
 let currentLocale: 'zh' | 'en' = 'zh';
@@ -319,7 +321,7 @@ export function useLocale(): 'zh' | 'en' {
 
 const translate = (locale: 'zh' | 'en', text: string): string => locale === 'en' ? EN[text] ?? hostT(text) : text;
 const translateFormat = (locale: 'zh' | 'en', text: string, values: unknown[]): string =>
-  locale === 'en' && FORMATS[text] ? FORMATS[text]!.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? '')) : hostTf(text, values);
+  locale === 'en' && FORMATS[text] ? fitCounts(FORMATS[text]!, values).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? '')) : hostTf(text, values);
 
 /** Translation for helpers and handlers outside render; follows the language of the latest render that called `useLocale`. */
 export const tr = (text: string): string => translate(currentLocale, text);

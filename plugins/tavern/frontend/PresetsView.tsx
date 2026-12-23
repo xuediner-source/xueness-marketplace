@@ -8,7 +8,7 @@ import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, SlidersHorizontal, Star, 
 import { useLocale } from '@xueness/host';
 import { failed, remove, savePreset, saveSettings, type Preset, type PresetSampling, type RoleplayReasoningEffort, type SectionId } from './api';
 import { useTr } from './i18n';
-import { ConfirmButton, Count, Empty, NumberField, Toggle, type ViewProps } from './shared';
+import { ConfirmButton, Count, Empty, NumberField, NumberInput, Toggle, type ViewProps } from './shared';
 
 const SECTION_LABELS: Record<SectionId, string> = {
   main: '主提示', persona: '人设', description: '描述', personality: '性格', scenario: '场景',
@@ -175,54 +175,15 @@ export function PresetsView({ library, busy, focus, run, setLibrary, explain, no
           </label>
           <label className="xn-tavern-field">
             <span>{t('温度 (Temperature)')}</span>
-            <input
-              type="number"
-              min={0}
-              max={2}
-              step={0.05}
-              placeholder={t('默认')}
-              value={draft.sampling?.temperature ?? ''}
-              disabled={readOnly}
-              onChange={event => {
-                const raw = event.currentTarget.value.trim();
-                const n = Number(raw);
-                patchSampling({ temperature: raw === '' || !Number.isFinite(n) ? null : Math.max(0, Math.min(2, n)) });
-              }}
-            />
+            <NumberInput optional value={draft.sampling?.temperature ?? null} min={0} max={2} step={0.05} placeholder={t('默认')} disabled={readOnly} onChange={temperature => patchSampling({ temperature })} />
           </label>
           <label className="xn-tavern-field">
             <span>Top P</span>
-            <input
-              type="number"
-              min={0.05}
-              max={1}
-              step={0.05}
-              placeholder={t('默认')}
-              value={draft.sampling?.topP ?? ''}
-              disabled={readOnly}
-              onChange={event => {
-                const raw = event.currentTarget.value.trim();
-                const n = Number(raw);
-                patchSampling({ topP: raw === '' || !Number.isFinite(n) ? null : Math.max(0.05, Math.min(1, n)) });
-              }}
-            />
+            <NumberInput optional value={draft.sampling?.topP ?? null} min={0.05} max={1} step={0.05} placeholder={t('默认')} disabled={readOnly} onChange={topP => patchSampling({ topP })} />
           </label>
           <label className="xn-tavern-field">
             <span>{t('回复上限 (Max Tokens)')}</span>
-            <input
-              type="number"
-              min={128}
-              max={32768}
-              step={128}
-              placeholder={t('不限')}
-              value={draft.sampling?.maxOutputTokens ?? ''}
-              disabled={readOnly}
-              onChange={event => {
-                const raw = event.currentTarget.value.trim();
-                const n = Number(raw);
-                patchSampling({ maxOutputTokens: raw === '' || !Number.isFinite(n) ? null : Math.max(128, Math.min(32768, Math.round(n))) });
-              }}
-            />
+            <NumberInput optional value={draft.sampling?.maxOutputTokens ?? null} min={128} max={32768} step={128} placeholder={t('不限')} disabled={readOnly} onChange={maxOutputTokens => patchSampling({ maxOutputTokens })} />
           </label>
         </div>
       </section>

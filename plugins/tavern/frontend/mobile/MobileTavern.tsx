@@ -4,7 +4,9 @@
  * and a dedicated mobile Import/Export hub for Character Cards (PNG/JSON), Worldbooks (JSON), and Presets (JSON).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, BookOpen, Compass, MessageSquareHeart, Play, Sparkles, UserRound } from "lucide-react";
+import { ArrowLeftRight, BookOpen, ChevronLeft, Compass, MessageSquareHeart, Play, Sparkles } from "lucide-react";
+import { Lobby } from "../Lobby";
+import { Avatar } from "../shared";
 import { tf, tr, useLocale } from "../i18n";
 import { TavernPanel } from "../index";
 import {
@@ -184,14 +186,15 @@ export function MobileTavern({
     setPanelVersion(v => v + 1);
   };
 
+  // The story the lobby shows open is not listed a second time.
+  const lastStory = library?.playthroughs.find(item => item.sessionId)?.sessionId ?? null;
+
   return <div className="xn-m-tavern xn-m-tavern-space" data-testid="mobile-tavern-space">
     <header className="xn-m-bar xn-m-tavern-bar">
-      <div className="xn-m-tavern-bar__brand">
-        <span className="xn-m-tavern-bar__emblem" aria-hidden="true"><Sparkles size={16} /></span>
-        <div className="xn-m-bar__title">
-          <strong>{tr("酒馆")}</strong>
-          <small>{library ? tf("{0} 角色 · {1} 世界书 · {2} 预设", [library.characters.length, library.worldbooks.length, library.presets.length]) : tr("独立角色扮演空间")}</small>
-        </div>
+      <button type="button" className="xn-m-icon" onClick={onExitWork} aria-label={tr("返回")}><ChevronLeft size={22} aria-hidden="true" /></button>
+      <div className="xn-m-bar__title">
+        <strong>{tr("酒馆")}</strong>
+        <small>{library ? tf("{0} 角色 · {1} 世界书 · {2} 预设", [library.characters.length, library.worldbooks.length, library.presets.length]) : tr("和角色对话")}</small>
       </div>
     </header>
 
@@ -224,6 +227,7 @@ export function MobileTavern({
       onSubmitCapture={scheduleLobbySync}
     >
       {tab === "stories" && <div className="xn-m-stories" data-testid="mobile-tavern-stories">
+        {library && storyItems.length > 0 && <div className="xn-tavern xn-tavern-body"><Lobby library={library} onOpenSession={onOpenSession} /></div>}
         <div className="xn-m-stories__quick">
           <button type="button" className="xn-m-stories__cta" onClick={() => onTabChange("lobby")}>
             <BookOpen size={16} aria-hidden="true" />
@@ -242,10 +246,10 @@ export function MobileTavern({
           </section>
         ) : (
           <ul className="xn-m-stories__list">
-            {storyItems.map(item => <li key={item.sessionId}>
+            {storyItems.filter(item => item.sessionId !== lastStory).map(item => <li key={item.sessionId}>
               <button type="button" className="xn-m-story-card" onClick={() => onOpenSession(item.sessionId, item.modelId)}>
                 <span className="xn-m-story-card__avatar" aria-hidden="true">
-                  {item.avatar ? <img src={item.avatar} alt="" /> : <UserRound size={20} />}
+                  <Avatar src={item.avatar} name={item.characterName || item.title} size={44} />
                 </span>
                 <span className="xn-m-story-card__text">
                   <strong>{item.title}</strong>

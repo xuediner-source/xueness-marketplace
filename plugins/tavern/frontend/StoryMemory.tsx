@@ -9,7 +9,7 @@ import { Check, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useLocale } from '@xueness/host';
 import { failed, loadMemory, saveMemory, type MemoryEntry, type MemoryKind, type MemoryMode, type StoryMemory } from './api';
 import { age, useTr } from './i18n';
-import { ConfirmButton } from './shared';
+import { ConfirmButton, NumberInput } from './shared';
 
 const KINDS: { id: MemoryKind; label: string }[] = [
   { id: 'event', label: '事件' }, { id: 'relation', label: '关系' }, { id: 'promise', label: '约定' }, { id: 'item', label: '物品' }, { id: 'fact', label: '事实' },
@@ -26,6 +26,9 @@ export function StoryMemoryPanel({ sessionId, running, onClose }: { sessionId: s
   const locale = useLocale();
   const [memory, setMemory] = useState<StoryMemory | null>(null);
   const [error, setError] = useState('');
+  /** Why the memory could not be read; what is already on screen stays. */
+  const [unread, setUnread] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [adding, setAdding] = useState<{ kind: MemoryKind; text: string }>({ kind: 'event', text: '' });
@@ -36,12 +39,16 @@ export function StoryMemoryPanel({ sessionId, running, onClose }: { sessionId: s
     let alive = true;
     const read = () => {
       if (editingRef.current) return;
-      void loadMemory(sessionId).then(result => { if (alive && !failed(result) && !editingRef.current) setMemory(result.memory); }).catch(() => undefined);
+      void loadMemory(sessionId).then(result => {
+        if (!alive) return;
+        if (failed(result)) setUnread(result.error.message);
+        else { setUnread(''); if (!editingRef.current) setMemory(result.memory); }
+      }).catch(cause => { if (alive) setUnread(cause instanceof Error ? cause.message : String(cause)); });
     };
     read();
-    const timer = window.setInterval(read, REFRESH_MS);
+    const timer = window.setInterval(() => { if (!document.hidden) read(); }, REFRESH_MS);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [sessionId, running]);
+  }, [sessionId, running, attempt]);
 
   const change = async (patch: Parameters<typeof saveMemory>[1]) => {
     setBusy(true); setError('');
@@ -55,7 +62,9 @@ export function StoryMemoryPanel({ sessionId, running, onClose }: { sessionId: s
 
   if (!memory) return <aside className="xn-tv-memory" aria-label={t('故事记忆')}><header className="xn-tv-memory__head"><h3>{t('故事记忆')}</h3>
     <button type="button" className="xn-tavern-icon" aria-label={t('关闭')} onClick={onClose}><X size={15} aria-hidden="true" /></button></header>
-    <p className="xn-tavern-muted">{t('正在读取…')}</p></aside>;
+    {unread ? <p className="xn-tavern-alert" role="alert"><span>{unread}</span>
+      <button type="button" onClick={() => { setUnread(''); setAttempt(count => count + 1); }}>{t('重试')}</button></p>
+      : <p className="xn-tavern-muted">{t('正在读取…')}</p>}</aside>;
 
   const entries = memory.entries;
   const mode = MODES.find(item => item.id === memory.mode) ?? MODES[0]!;
@@ -92,8 +101,7 @@ export function StoryMemoryPanel({ sessionId, running, onClose }: { sessionId: s
     </div>
     <p className="xn-tavern-muted">{t(mode.hint)}</p>
     {memory.mode === 'auto' && <label className="xn-tv-memory__interval">{t('每隔几轮整理一次')}
-      <input type="number" min={2} max={20} value={memory.interval} disabled={busy}
-        onChange={event => { const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value >= 2 && value <= 20) void change({ interval: value }); }} /></label>}
+      <NumberInput onLeave min={2} max={20} value={memory.interval} disabled={busy} onChange={interval => { if (interval !== null) void change({ interval }); }} /></label>}
     {(status || problem) && <p className="xn-tv-memory__status" data-problem={problem ? true : undefined}>{problem || status}</p>}
     {error && <p className="xn-tavern-alert" role="alert"><span>{error}</span></p>}
 

@@ -12,9 +12,9 @@ Xueness does not ship these plugins. When a user chooses one in the marketplace,
 
 | 插件 | 作用 |
 | :-- | :-- |
-| [Magpie 模型网关](plugins/magpie) `magpie` | magpie 原版本机网关：API 密钥、订阅登录账号、路由组、额度与用量，模型进入会话 |
+| [Magpie 模型网关](plugins/magpie) `magpie` | magpie 原版本机网关：API 密钥、订阅登录账号、路由组、额度与用量，模型进入会话。面板把网关画成棱镜，按供应商看模型和今天的用量 |
 | [Google Colab 模型部署](plugins/colab) `colab` | 直接连接 Google Colab（不需要 Colab CLI，Windows / macOS / Linux 通用）：Agent 工具可创建 GPU/TPU 运行时、运行 Python/Shell、上传下载文件；按 GPU 档位排序推荐模型（由 `scripts/gen-colab-picks.ts` 生成），一键部署 Ollama / vLLM / llama-server / Strata 并经本机回环 SSH 隧道直连会话模型。登录用 gcloud ADC 或自有 OAuth 客户端（回环 + PKCE）。使用 Colab 内部接口，Google 可能随时更改 |
-| [返回模型监测](plugins/model_monitor) `model_monitor` | 被动比较请求的型号与响应中报告的型号，不额外发送探测请求 |
+| [返回模型监测](plugins/model_monitor) `model_monitor` | 被动比较请求的型号与响应中报告的型号，不额外发送探测请求；两个型号画成上下两条光谱，不同的部分亮出来 |
 | [酒馆](plugins/tavern) `tavern` | SillyTavern 兼容的角色卡、世界书、预设与人设；专用面板，对话以角色扮演模式运行 |
 
 ## 目录 · Layout
@@ -23,6 +23,7 @@ Xueness does not ship these plugins. When a user chooses one in the marketplace,
 | :-- | :-- |
 | `plugins/<id>/backend` | 后端：`manifest.json`、`package.json`、`src/`、`assets/`。在 Xueness 进程里运行，依赖 `@xueness/*` 核心包 |
 | `plugins/<id>/frontend` | 界面：`entry.ts` 导出工作台挂载的组件 |
+| `plugins/_shared/frontend` | 插件界面共用的绘图零件（谱线颜色、型号谱线、深色底板）。不是插件；用到它的插件打包时各带一份 |
 | `host/xueness-host.d.ts` | 工作台借给插件界面的接口（`@xueness/host` 第 1 版） |
 | `packages/` | 按内容摘要命名的下载包 `<packageId>-<version>-<digest16>.json.gz` |
 | `pins.json` | 最近一次构建的固定摘要，与 Xueness 的 `ts/packages/kernel/src/optional-packages.json` 相同 |
