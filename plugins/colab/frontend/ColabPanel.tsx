@@ -27,6 +27,7 @@ import {
   type DeployRequest,
 } from "./api";
 import { ActiveModelsSection } from "./ActiveModelsSection";
+import { levelStates } from "./levels";
 import { QuickDeploySection } from "./QuickDeploySection";
 import { StatusHero } from "./StatusHero";
 import { useTr } from "./i18n";
@@ -54,6 +55,7 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [optimisticJob, setOptimisticJob] = useState<ColabJob | null>(null);
   const [dismissedJobIds, setDismissedJobIds] = useState<string[]>([]);
+  const [shapeId, setShapeId] = useState("");
   const action = useAction();
 
   const onModelsChangedRef = useRef(onModelsChanged);
@@ -119,6 +121,19 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
     if (latest && !dismissedJobIds.includes(latest.id)) return latest;
     return null;
   }, [status?.jobs, optimisticJob, dismissedJobIds]);
+
+  const needs = useMemo(() => {
+    const byShape = new Map<string, number[]>();
+    for (const { pick } of [...(status?.presets ?? [])].sort((a, b) => (a.pick?.rank ?? 99) - (b.pick?.rank ?? 99))) {
+      if (pick) byShape.set(pick.shape, [...(byShape.get(pick.shape) ?? []), pick.vramNeedGiB]);
+    }
+    return byShape;
+  }, [status?.presets]);
+  const levels = useMemo(
+    () => (needs.size ? levelStates(status?.shapes ?? [], needs, status?.sessions ?? [], status?.deployments ?? [], activeJob) : []),
+    [needs, status?.shapes, status?.sessions, status?.deployments, activeJob],
+  );
+  const shape = status?.shapes?.find((s) => s.id === shapeId) ?? status?.shapes?.[0];
 
   const hasRunningJob = Boolean(
     status?.jobs.some((j) => j.status === "running") || optimisticJob?.status === "running",
@@ -193,9 +208,11 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
     await refresh(undefined, false);
   };
 
-  /** Deploy buttons ask for sign-in; the sign-in card is already visible above while signed out. */
+  /** Deploy buttons ask for sign-in; the sign-in card is already open above while signed out. */
   const handleRequireAuth = () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const card = document.getElementById("xn-cb-signin");
+    card?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card?.querySelector("button")?.focus({ preventScroll: true });
   };
 
   const handleDeploy = async (req: DeployRequest) => {
@@ -276,7 +293,7 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
   const quickDeployNode = (
     <QuickDeploySection
       presets={status.presets}
-      shapes={status.shapes}
+      shape={shape}
       picksMeta={status.picksMeta}
       accelerators={status.accelerators}
       sessions={status.sessions}
@@ -316,6 +333,9 @@ export function ColabPanel({ embedded, onModelsChanged, onSelectModel }: ColabPa
     <div className={`xn-cb${embedded ? " xn-cb--embedded" : ""}`}>
       <StatusHero
         status={status}
+        levels={levels}
+        shapeId={shape?.id ?? ""}
+        onShape={setShapeId}
         embedded={embedded}
         refreshing={refreshing}
         busyKey={action.busyKey}

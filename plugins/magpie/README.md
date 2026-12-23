@@ -2,9 +2,15 @@
 
 Xueness 的可下载官方插件。它不改写 magpie：包里是 [yetone/magpie](https://github.com/yetone/magpie)（MIT，Copyright (c) 2026 yetone）发布页 [yetone/magpie-releases](https://github.com/yetone/magpie-releases) 的**原版命令行程序**（`magpie-cli-<os>-<arch>`，按平台各一个包），外加一层 Xueness 适配：
 
-- 后端（`backend/src`）在用户启用插件后按需启动 `magpie serve --web=127.0.0.1:<网页端口>`，数据放在 Xueness 状态目录的 `magpie/` 下（`XDG_CONFIG_HOME`/`XDG_CACHE_HOME` 指向这里），固定自己的网关端口与网页密钥，关闭遥测（`DO_NOT_TRACK=1`、`MAGPIE_NO_STATS=1`）与自动更新；禁用或卸载插件时通过 `POST /api/window/quit` 正常退出，超时再结束进程。
+- 后端（`backend/src`）在用户启用插件后按需启动 `magpie serve --web=127.0.0.1:<网页端口>`，数据放在 Xueness 状态目录的 `magpie/` 下（`XDG_CONFIG_HOME`/`XDG_CACHE_HOME` 指向这里），固定自己的网关端口与网页密钥，关闭遥测（`DO_NOT_TRACK=1`、`MAGPIE_NO_STATS=1`）；禁用或卸载插件时通过 `POST /api/window/quit` 正常退出，超时再结束进程。
+- **跟随官方更新（1.3 起）**：包里那份程序的摘要是固定的，永不改动。插件每天检查一次官方稳定版（magpie 自己的 `stable` 通道，每周一版，紧急修复即时），用 magpie 自带的 `magpie update` 在副本上更新，由它核对 ed25519 签名、SHA-256 与 GitHub 构建证明并先试启动；新版放在 `<状态目录>/magpie/bin/<版本>/`，下次启动 magpie 时换上，启动不了就标记并退回上一版。可在面板关闭。
+- **本机已经装了 magpie（1.3 起）**：没有选过、也没用过自带的那份时，如果本机的 magpie 正在运行，插件直接使用它的网关（端口取自它的 `settings.json`，只读），不另开一份；它的启动、关闭、更新和配置都不归 Xueness 管。面板里随时可以改选。两份同时运行且都开着「账号发现」时会提示：两边会各自读取同一批订阅登录、各算各的额度。
+- 请求以 `magpie-xueness` 为密钥，magpie 的用量页会把它们记在 `xueness` 名下。
 - magpie 的模型与路由组经它的 OpenAI 兼容网关进入 Xueness 的会话模型选择，并在「模型设置」里以只读的「Magpie 模型网关」分组列出（可设为当前运行所用模型，或跳到本插件管理）。
-- 界面（`frontend/`）只做适配，不另做一套管理界面：顶部是进程状态条（启动、停止、重启、账号发现开关、网关地址、最近输出），下面两个视图——「Magpie 控制台」把 magpie 原版网页控制台内嵌进来（供应商、密钥、登录账号、路由组、额度与用量都在那里管理，也可在系统浏览器中打开），「在 Xueness 中使用」列出它的模型并刷新会话的模型列表。
+- 界面（`frontend/`）只做适配，不另做一套管理界面。顶部把网关画成一只棱镜：请求从左边进来，按供应商分成几条线，标着模型数和今天的请求；用量只在 magpie 已经运行时读取，不会为了显示数字去启动它。启动、停止、网关地址与最近输出也在这里。下面三个视图：
+  - 「在 Xueness 中使用」列出模型与路由组，点一条线只看那一家，可设为会话所用模型；
+  - 「Magpie 控制台」把 magpie 原版网页控制台内嵌进来（供应商、密钥、登录账号、路由组、额度与用量都在那里管理，也可在系统浏览器中打开）；
+  - 「程序与更新」选择用哪一份 magpie，开关「跟随官方稳定版」与「账号发现」，也可以立即检查更新。
 
 The original magpie CLI binary is bundled unmodified (one package per platform); the version and the SHA-256 of every binary are pinned in `backend/upstream.json`. `scripts/build.ts` reads the binaries from a local folder (`--bin-dir`), checks them against those digests and never downloads anything.
 
@@ -22,7 +28,7 @@ Routes marked *(starts)* start magpie on demand when it is stopped; the others n
 | `POST /start` | – | `Status` (waits until ready, at most 60 s) |
 | `POST /stop` | – | `Status` |
 | `POST /restart` | – | `Status` |
-| `POST /settings` | `{accountDiscovery?: boolean}` | `Status` (saved as magpie's own Settings › Privacy › Subscription accounts; a running magpie applies it without a restart) |
+| `POST /settings` | `{accountDiscovery?: boolean, source?: "own" \| "system", autoUpdate?: boolean, update?: "check" \| "install"}` | `Status` (saved as magpie's own Settings › Privacy › Subscription accounts; a running magpie applies it without a restart) |
 | `GET /console` *(starts)* | – | `{url}`: magpie's own web console, `http://127.0.0.1:<webPort>/?k=<key>` |
 
 ```ts
@@ -36,6 +42,9 @@ type Status = {
   accountDiscovery: boolean;       // magpie's own setting (`magpie accounts discovery`); false also refuses subscription sign-ins
   error: string | null;            // last start/stop failure, user-readable
   log: string[];                   // last ≤ 40 lines of magpie's stdout/stderr, secrets not included
+  source: "own" | "system";        // the plugin's copy, or the magpie installed on this computer
+  system: { running: boolean; installed: boolean; version: string | null };
+  update: { available: string | null; checkedAt: string | null; updating: boolean; auto: boolean; error: string | null; programVersion: string };
 };
 ```
 

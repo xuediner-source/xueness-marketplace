@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -128,9 +129,17 @@ public final class MainActivity extends Activity {
     private WebView web;
     private ScrollView panelScroll;
     private LinearLayout panel;
+    private LinearLayout plate;
+    private OrbitView orbit;
     private TextView titleView;
+    private TextView stateLine;
     private TextView status;
-    private ProgressBar spinner;
+    private LinearLayout steps;
+    /** What the page may show about the connection (name, network, app version): nothing secret. */
+    private volatile String connectionInfo = "";
+    /** The page's own background while it is on screen; 0 leaves the app's colours. */
+    private int pageBackground;
+    private boolean pageDark;
     private Button scan, paste, retry, cancelBtn, forget, checkUpdateBtn;
 
     private ValueCallback<Uri[]> fileCallback;
@@ -375,27 +384,36 @@ public final class MainActivity extends Activity {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        panel.setPadding(dp(28), dp(44), dp(28), dp(28));
+        panel.setPadding(dp(20), dp(20), dp(20), dp(28));
 
+        plate = Look.plate(this);
+        orbit = new OrbitView(this);
+        plate.addView(orbit, new LinearLayout.LayoutParams(dp(212), ViewGroup.LayoutParams.WRAP_CONTENT));
         titleView = new TextView(this);
-        titleView.setText(R.string.app_name);
-        titleView.setTextSize(26);
+        titleView.setText("Xueness");
+        titleView.setTextSize(24);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        panel.addView(titleView);
+        titleView.setTextColor(0xFFEEF1F7);
+        titleView.setPadding(0, dp(14), 0, 0);
+        plate.addView(titleView);
+        stateLine = new TextView(this);
+        stateLine.setTextSize(14);
+        stateLine.setTextColor(0xFF98A1B3);
+        stateLine.setGravity(Gravity.CENTER_HORIZONTAL);
+        stateLine.setPadding(0, dp(6), 0, 0);
+        plate.addView(stateLine);
+        panel.addView(plate, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        spinner = new ProgressBar(this);
-        spinner.setIndeterminate(true);
-        spinner.setVisibility(View.GONE);
-        LinearLayout.LayoutParams spinnerParams = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        spinnerParams.topMargin = dp(18);
-        panel.addView(spinner, spinnerParams);
+        steps = new LinearLayout(this);
+        steps.setOrientation(LinearLayout.VERTICAL);
+        steps.setPadding(dp(4), dp(14), dp(4), dp(6));
+        panel.addView(steps, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         status = new TextView(this);
         status.setTextSize(15);
         status.setLineSpacing(0, 1.35f);
-        status.setPadding(0, dp(16), 0, dp(16));
-        panel.addView(status);
+        status.setPadding(dp(4), dp(18), dp(4), dp(10));
+        panel.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         scan = button(R.string.btn_scan, v -> startScan());
         paste = button(R.string.btn_paste, v -> askForLink());
@@ -493,8 +511,11 @@ public final class MainActivity extends Activity {
 
         if (root != null) root.setBackgroundColor(surface);
         if (panelScroll != null) panelScroll.setBackgroundColor(surface);
-        if (titleView != null) titleView.setTextColor(textPrimary);
         if (status != null) status.setTextColor(textSecondary);
+        for (Button each : new Button[] {scan, paste, retry, cancelBtn, forget, checkUpdateBtn}) {
+            if (each != null) Look.style(each, each == scan || each == retry);
+        }
+        fillSteps();
         if (connectionBar != null) connectionBar.setBackgroundColor(barBg);
         if (connectionDivider != null) connectionDivider.setBackgroundColor(divider);
         if (connectionDot != null) connectionDot.setTextColor(online);
@@ -502,14 +523,29 @@ public final class MainActivity extends Activity {
         if (connectionAction != null) connectionAction.setTextColor(textPrimary);
         if (web != null) web.setBackgroundColor(surface);
 
-        applySystemBarAppearance(surface);
+        applyPageColors();
     }
 
-    private void applySystemBarAppearance(int barColor) {
+    private void fillSteps() {
+        if (steps == null) return;
+        steps.removeAllViews();
+        String[] words = getResources().getStringArray(R.array.onboarding_steps);
+        for (int i = 0; i < words.length; i++) steps.addView(Look.step(this, i + 1, words[i]));
+    }
+
+    /** The bars around the page take the page's background, which follows the computer's appearance. */
+    private void applyPageColors() {
+        boolean page = pageBackground != 0 && webContainer != null && webContainer.getVisibility() == View.VISIBLE;
+        int surface = page ? pageBackground : getColor(R.color.surface_bg);
+        boolean night = page ? pageDark : (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+        if (root != null) root.setBackgroundColor(surface);
+        applySystemBarAppearance(surface, night);
+    }
+
+    private void applySystemBarAppearance(int barColor, boolean night) {
         Window window = getWindow();
         if (window == null) return;
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
         window.setStatusBarColor(barColor);
         window.setNavigationBarColor(barColor);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -538,6 +574,12 @@ public final class MainActivity extends Activity {
         if (connectionLabel != null && pairing != null && origin != null) {
             String netLabel = getString(Remote.isTailscaleOrigin(origin) ? R.string.network_tailscale : R.string.network_lan);
             connectionLabel.setText(getString(R.string.connection_bar_label, displayName(pairing.name), netLabel));
+            try {
+                connectionInfo = new org.json.JSONObject().put("name", displayName(pairing.name)).put("network", netLabel)
+                    .put("app", AppUpdater.currentVersionName(this)).put("update", availableUpdate == null ? "" : availableUpdate.version).toString();
+            } catch (org.json.JSONException e) {
+                connectionInfo = "";
+            }
         }
         if (connectionAction != null) {
             connectionAction.setText(availableUpdate != null ? R.string.btn_connection_menu_update : R.string.btn_connection_menu);
@@ -609,8 +651,14 @@ public final class MainActivity extends Activity {
         panelScroll.setVisibility(View.VISIBLE);
         cancelPendingBackDispatch();
         updateBackNavigation(false);
-        spinner.setVisibility(busy ? View.VISIBLE : View.GONE);
+        boolean first = !busy && !paired && message.equals(getString(R.string.onboarding_guide));
+        boolean trouble = !busy && !first && !(paired && message.equals(getString(R.string.ready_to_connect, displayName(pairing.name))));
+        orbit.show(busy ? OrbitView.Mode.BUSY : trouble ? OrbitView.Mode.TROUBLE : OrbitView.Mode.REST);
+        stateLine.setText(busy ? message : getString(first ? R.string.state_first : trouble ? R.string.state_trouble : R.string.state_ready));
+        steps.setVisibility(first ? View.VISIBLE : View.GONE);
+        status.setVisibility(busy || first ? View.GONE : View.VISIBLE);
         status.setText(message);
+        applyPageColors();
         scan.setVisibility(busy || paired ? View.GONE : View.VISIBLE);
         paste.setVisibility(busy || paired ? View.GONE : View.VISIBLE);
         retry.setVisibility(!busy && paired ? View.VISIBLE : View.GONE);
@@ -883,9 +931,14 @@ public final class MainActivity extends Activity {
             initialized = true;
             panelBusy = false;
             lastOpenedAtMs = SystemClock.elapsedRealtime();
+            // The line above the page stays until the page says it shows the connection itself.
+            connectionBar.setVisibility(View.VISIBLE);
+            connectionDivider.setVisibility(View.VISIBLE);
+            pageBackground = 0;
             updateConnectionBarLabel();
             panelScroll.setVisibility(View.GONE);
             webContainer.setVisibility(View.VISIBLE);
+            applyPageColors();
             updateBackNavigation(true);
             web.loadUrl(found + "/");
         })));
@@ -1225,6 +1278,24 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || web == null || origin == null) return;
                 if (isSameOrigin(web.getUrl(), origin)) onCheckUpdateAction();
+            });
+        }
+
+        /** Name, network and app version as JSON, for the page's own connection row. */
+        @JavascriptInterface public String connection() {
+            return connectionInfo;
+        }
+
+        /** The page shows the connection itself and says which background it has, so the app stops drawing around it. */
+        @JavascriptInterface public void pageShown(String background, boolean dark) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || web == null || origin == null) return;
+                if (!isSameOrigin(web.getUrl(), origin) || background == null || !background.matches("#[0-9a-fA-F]{6}")) return;
+                pageBackground = Color.parseColor(background);
+                pageDark = dark;
+                connectionBar.setVisibility(View.GONE);
+                connectionDivider.setVisibility(View.GONE);
+                applyPageColors();
             });
         }
 

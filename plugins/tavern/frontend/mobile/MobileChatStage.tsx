@@ -23,6 +23,8 @@ import { MobileTavernBranches } from "./MobileTavernBranches";
 import { MobileTavernMemory } from "./MobileTavernMemory";
 import { MobileTavernSettings } from "./MobileTavernSettings";
 import { MobileTavernPhrasesSheet, MobileTavernStatusSheet } from "./MobileTavernStageSheets";
+import { usePortraitHue } from "../Orbital";
+import { Avatar } from "../shared";
 
 /** The host's `MobileChatStageProps` (webapp `phone_remote/mobile/phonePluginHost.ts`). */
 export type MobileChatStageProps = {
@@ -193,11 +195,11 @@ export function MobileChatStage(props: MobileChatStageProps): React.JSX.Element 
     "--xn-m-backdrop-opacity": String(readerPrefs.backdropOpacity), "--xn-m-backdrop-blur": readerPrefs.backdropBlur ? "18px" : "0px",
   }) as CSSProperties, [readerPrefs]);
 
-  const charName = presentation.assistant.name || session.title || tr("酒馆");
+  const charName = presentation.assistant.name || session.title || tr("酒馆"), hue = usePortraitHue(avatarUrl, charName);
   const subtitle = [session.title && session.title !== charName ? session.title : "", session.forkParent ? tr("分支") : "", modelLabel ?? ""].filter(Boolean).join(" · ");
   const shownError = error || stageError;
 
-  return <div className="xn-m-stage" data-testid="mobile-tavern-stage" style={stageStyle}>
+  return <div className="xn-m-stage" data-testid="mobile-tavern-stage" style={{ ...stageStyle, "--hue": hue } as CSSProperties}>
     {avatarUrl && readerPrefs.backdropOpacity > 0 && <>
       <div className="xn-m-stage__backdrop" aria-hidden="true" style={{ backgroundImage: `url("${avatarUrl}")` }} />
       <div className="xn-m-stage__scrim" aria-hidden="true" />
@@ -205,9 +207,7 @@ export function MobileChatStage(props: MobileChatStageProps): React.JSX.Element 
 
     <header className="xn-m-stage__bar">
       <button type="button" className="xn-m-icon" onClick={onBack} aria-label={tr("返回")}><ChevronLeft size={22} aria-hidden="true" /></button>
-      <span className="xn-m-stage__avatar" aria-hidden="true">
-        {avatarUrl ? <img src={avatarUrl} alt="" /> : (Array.from(charName.trim())[0]?.toUpperCase() ?? "?")}
-      </span>
+      <Avatar src={avatarUrl} name={charName} size={34} />
       <button type="button" className="xn-m-stage__title" onClick={() => setSheet("stories")}
         style={{ border: 0, background: "transparent", padding: 0, textAlign: "left", cursor: "pointer" }}>
         <strong>{charName}</strong>

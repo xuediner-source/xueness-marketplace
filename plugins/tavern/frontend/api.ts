@@ -91,6 +91,14 @@ export const renamePlaythrough = (id: string, title: string) => post<Changed | F
 export const updatePlaythrough = (id: string, patch: Partial< Omit<Pick<Playthrough, 'title' | 'presetId' | 'presetIds' | 'personaId' | 'worldbooks' | 'greeting'>, never> & { modelId?: string | null } >) =>
   post<Changed | Failure>(`${API}/playthroughs/${encodeURIComponent(id)}`, patch);
 
+/** The last thing the character said in a story, without its status panel; empty when there is none yet. */
+export async function loadLastLine(sessionId: string): Promise<string> {
+  const answer = await get<{ session?: { completion?: { summary?: string } | null }; timeline?: { events?: { type?: string; preview?: string }[] } }>(`/api/sessions/${encodeURIComponent(sessionId)}/conversation`);
+  const said = answer.session?.completion?.summary || [...(answer.timeline?.events ?? [])].reverse().find(event => event.type === 'assistant.text' && event.preview?.trim())?.preview || '';
+  const plain = said.replace(/```[\s\S]*?(```|$)/g, '').replace(/<([a-z_-]+)[^>]*>[\s\S]*?<\/\1>/gi, '').trim();
+  return plain.split(/\n{2,}/)[0]!.slice(0, 220);
+}
+
 /** Read configured & Magpie model profiles exposed by `/api/providers`. */
 export const loadProviderOptions = (): Promise<ProviderOption[]> =>
   get<{ providers?: ProviderOption[] }>('/api/providers')

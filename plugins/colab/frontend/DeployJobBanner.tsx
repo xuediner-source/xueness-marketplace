@@ -1,4 +1,4 @@
-/** Live 5-step horizontal deploy progress stepper + completion/retry actions. */
+/** A deployment under way: its five stages on one line, then what to do when it is done or failed. */
 import { useEffect, useState } from "react";
 import { Check, Loader2, MessageSquare, RotateCw, TriangleAlert, X } from "lucide-react";
 import type { ColabDeployment, ColabJob } from "./api";
@@ -112,7 +112,7 @@ export function DeployJobBanner({
         </div>
       </div>
 
-      <ol className="xn-cb-stepper">
+      <ol className="xn-cb-stepper" style={{ ["--done" as string]: Math.min(currentIdx, STEPS.length - 1) / (STEPS.length - 1) }}>
         {STEPS.map((step, index) => {
           const isDone = job.status === "done" || index < currentIdx;
           const isCurrent = job.status !== "done" && index === currentIdx;

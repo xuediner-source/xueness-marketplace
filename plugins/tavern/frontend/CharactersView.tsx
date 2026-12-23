@@ -9,7 +9,9 @@ import { useLocale } from '@xueness/host';
 import { archiveChat, brief, cardJson, cardPng, failed, loadCharacter, preview, remove, saveFile, saveSettings, startPlaythrough, updateCharacter, updatePlaythrough, type Character, type CharacterRow, type Library, type Playthrough, type Preview } from './api';
 import { age, useTr } from './i18n';
 import { CharacterEditor } from './CharacterEditor';
+import { Lobby } from './Lobby';
 import { findModelLabel, ModelPicker } from './ModelPicker';
+import { usePortraitHue } from './Orbital';
 import { Avatar, ConfirmButton, Count, Cover, Empty, Prose, estimateTokens, fillNames, remembered, type ViewProps } from './shared';
 
 export type StartProps = {
@@ -102,20 +104,21 @@ export function CharactersView(props: ViewProps & StartProps) {
 
   if (layout === 'grid' && selected) return detail;
   if (layout === 'grid') return <div className="xn-tavern-library">
+    {props.onOpenSession && !query && !tag && <Lobby library={library} onOpenSession={props.onOpenSession} />}
     {toolbar}
     {!characters.length ? <Empty title={t('没有符合条件的角色。')} /> : <ul className="xn-tavern-gallery">{characters.map(item => <li key={item.id}>
       <article className="xn-tavern-tile">
         <button type="button" className="xn-tavern-tile__open" onClick={() => setSelectedId(item.id)} aria-label={item.name}>
           <Cover src={item.avatar} name={item.name} />
+          <span className="xn-tavern-tile__body">
+            <strong>{item.name}</strong>
+            <small>{item.lastPlayedAt ? tf('{0}玩过', [age(item.lastPlayedAt, locale)]) : item.tags.slice(0, 3).join(' · ') || item.creator || t('还没开始')}</small>
+            {item.greetings[0] && <span className="xn-tavern-tile__line"><span>{fillNames(item.greetings[0], item.name, t('你')).replace(/\*/g, '').slice(0, 90)}</span></span>}
+          </span>
           {item.playthroughs > 0 && <span className="xn-tavern-tile__plays" title={tf('{0} 个存档', [item.playthroughs])}><Play size={11} aria-hidden="true" />{item.playthroughs}</span>}
         </button>
         <button type="button" className="xn-tavern-tile__star" aria-pressed={!!item.favorite} aria-label={item.favorite ? t('取消收藏') : t('收藏')} title={item.favorite ? t('取消收藏') : t('收藏')} disabled={busy} onClick={() => void favorite(item)}>
           <Star size={14} aria-hidden="true" fill={item.favorite ? 'currentColor' : 'none'} /></button>
-        <div className="xn-tavern-tile__body">
-          <strong>{item.name}</strong>
-          <small>{item.lastPlayedAt ? tf('{0}玩过', [age(item.lastPlayedAt, locale)]) : item.creator || t('还没开始')}</small>
-          {item.tags.length > 0 && <span className="xn-tavern-tile__tags">{item.tags.slice(0, 3).map(name => <span key={name}>{name}</span>)}</span>}
-        </div>
       </article>
     </li>)}</ul>}
   </div>;
@@ -173,7 +176,7 @@ function CharacterDetail({ row, library, busy, providers = [], magpieStatus = nu
   }, [row.id, row.updatedAt]);
   const fullGreetings = character ? [character.firstMessage, ...character.alternateGreetings].filter(text => text.trim()) : row.greetings;
   const playthroughs = library.playthroughs.filter(item => item.characterId === row.id);
-  const latest = playthroughs.find(item => item.sessionId);
+  const latest = playthroughs.find(item => item.sessionId), hue = usePortraitHue(row.avatar, row.name);
   const name = (id: string | null) => library.personas.find(item => item.id === id)?.name;
   const userName = name(personaId) ?? 'User';
   const request = { characterId: row.id, greeting, presetId: presetIds[0] ?? 'default', presetIds, personaId, worldbooks: books, modelId };
@@ -216,12 +219,20 @@ function CharacterDetail({ row, library, busy, providers = [], magpieStatus = nu
 
   return <article className="xn-tavern-detail">
     {onBack && <button type="button" className="xn-tavern-button xn-tavern-button--quiet xn-tavern-back" onClick={onBack}><ArrowLeft size={14} aria-hidden="true" />{t('角色库')}</button>}
-    <header className="xn-tavern-profile">
+    <header className="xn-tavern-profile" style={{ ['--hue' as string]: hue }}>
       <Cover src={row.avatar} name={row.name} className="xn-tavern-profile__cover" />
       <div className="xn-tavern-profile__text">
         <h3>{row.name}</h3>
         <p>{[row.creator && tf('作者 {0}', [row.creator]), row.spec.replace('chara_card_', '').toUpperCase(), row.bookEntries ? tf('内嵌世界信息 {0} 条', [row.bookEntries]) : '', character && tf('设定约 {0} tokens', [definitionTokens.toLocaleString()])].filter(Boolean).join(' · ')}</p>
         {row.tags.length > 0 && <div className="xn-tavern-chips">{row.tags.slice(0, 12).map(tag => <span key={tag} className="xn-tavern-chip">{tag}</span>)}</div>}
+        {fullGreetings.length > 0 && <div className="xn-tavern-profile__opening">
+          <blockquote tabIndex={0} aria-label={t('开场白')}><Prose text={fillNames(fullGreetings[greeting] ?? '', row.name, userName)} /></blockquote>
+          {fullGreetings.length > 1 && <div className="xn-tavern-stepper">
+            <button type="button" className="xn-tavern-icon" aria-label={t('上一个开场白')} disabled={greeting === 0} onClick={() => setGreeting(value => Math.max(0, value - 1))}><ChevronLeft size={15} aria-hidden="true" /></button>
+            <small>{tf('开场白 {0}/{1}', [greeting + 1, fullGreetings.length])}</small>
+            <button type="button" className="xn-tavern-icon" aria-label={t('下一个开场白')} disabled={greeting >= fullGreetings.length - 1} onClick={() => setGreeting(value => Math.min(fullGreetings.length - 1, value + 1))}><ChevronRight size={15} aria-hidden="true" /></button>
+          </div>}
+        </div>}
         {character?.creatorNotes.trim() && <p className="xn-tavern-profile__notes">{character.creatorNotes}</p>}
         <div className="xn-tavern-profile__actions">
           {onStartSession && <button type="button" className="xn-tavern-button xn-tavern-button--primary" onClick={() => {
@@ -243,20 +254,6 @@ function CharacterDetail({ row, library, busy, providers = [], magpieStatus = nu
         </div>
       </div>
     </header>
-
-    {fullGreetings.length > 0 && <section className="xn-tavern-card xn-tavern-greeting">
-      <header>
-        <h4>{fullGreetings.length > 1 ? tf('开场白 {0}/{1}', [greeting + 1, fullGreetings.length]) : t('开场白')}</h4>
-        {fullGreetings.length > 1 && <div className="xn-tavern-stepper">
-          <button type="button" className="xn-tavern-icon" aria-label={t('上一个开场白')} disabled={greeting === 0} onClick={() => setGreeting(value => Math.max(0, value - 1))}><ChevronLeft size={15} aria-hidden="true" /></button>
-          <button type="button" className="xn-tavern-icon" aria-label={t('下一个开场白')} disabled={greeting >= fullGreetings.length - 1} onClick={() => setGreeting(value => Math.min(fullGreetings.length - 1, value + 1))}><ChevronRight size={15} aria-hidden="true" /></button>
-        </div>}
-      </header>
-      <div className="xn-tavern-bubble">
-        <Avatar src={row.avatar} name={row.name} size={32} />
-        <div><strong className="xn-tavern-bubble__name">{row.name}</strong><Prose text={fillNames(fullGreetings[greeting] ?? '', row.name, userName)} /></div>
-      </div>
-    </section>}
 
     <section className="xn-tavern-card xn-tavern-start" id="xn-tavern-start">
       <h4>{t('开始新对话')}</h4>

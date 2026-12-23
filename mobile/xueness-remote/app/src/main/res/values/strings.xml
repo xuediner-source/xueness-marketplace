@@ -9,6 +9,15 @@
     <string name="status_connecting">正在连接「%1$s」…</string>
     <string name="status_pairing">正在与「%1$s」配对…</string>
 
+    <string name="state_first">让手机连上你的电脑</string>
+    <string name="state_ready">已配对，随时可以打开</string>
+    <string name="state_trouble">没有连上</string>
+    <string-array name="onboarding_steps">
+        <item>在电脑上打开 Xueness，到「设置 → 插件」启用「手机遥控」。</item>
+        <item>打开「设置 → 手机遥控」，确认服务已开启。Windows 首次弹出防火墙提示时，请勾选「专用网络」。</item>
+        <item>点「生成配对二维码」，再用下面的按钮扫码。</item>
+    </string-array>
+
     <!-- Buttons -->
     <string name="btn_scan">扫码配对</string>
     <string name="btn_paste">粘贴配对链接</string>

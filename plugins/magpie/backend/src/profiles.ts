@@ -13,6 +13,7 @@ import { REASONING_EFFORTS, type ChatProvider } from "@xueness/providers";
 import { readModelsCache, writeModelsCache, type Layout } from "./layout.ts";
 import { inferMagpieCapabilities, inferMagpieReasoningLevels, type Model } from "./models.ts";
 import { MagpieProvider, type GatewayAccess } from "./provider.ts";
+import type { Source } from "./system.ts";
 
 type Dict = Record<string, unknown>;
 
@@ -35,6 +36,8 @@ export interface MagpieProfiles {
   record(id: string): Dict | null;
   resolve(record: Dict, selection: ProfileSelection): ChatProvider;
   supplier(record: Dict): Dict | null;
+  /** Bring the gateway up, so a separate worker process can call its address. */
+  prepare(record: Dict): Promise<void>;
 }
 
 export interface ProfilesOptions {
@@ -60,20 +63,25 @@ function publicRecord(gatewayUrl: string, model: Model): Dict {
 
 export class ModelStore {
   private readonly layout: Layout;
+  private readonly source: () => Source;
   private models: Model[] | null = null;
+  private loaded: Source | null = null;
 
-  constructor(layout: Layout) { this.layout = layout; }
+  constructor(layout: Layout, source: () => Source = () => "own") { this.layout = layout; this.source = source; }
 
   get(): readonly Model[] {
-    this.models ??= readModelsCache(this.layout);
+    const source = this.source();
+    if (this.models === null || this.loaded !== source) { this.models = readModelsCache(this.layout, source); this.loaded = source; }
     return this.models;
   }
 
   /** Replace the kept list; a failed disk write keeps the in-memory list. */
   set(models: Model[]): void {
-    if (this.models !== null && JSON.stringify(this.models) === JSON.stringify(models)) return;
+    const source = this.source();
+    if (this.models !== null && this.loaded === source && JSON.stringify(this.models) === JSON.stringify(models)) return;
     this.models = models;
-    try { writeModelsCache(this.layout, models); } catch { /* the next refresh writes it again */ }
+    this.loaded = source;
+    try { writeModelsCache(this.layout, models, source); } catch { /* the next refresh writes it again */ }
   }
 }
 
@@ -98,5 +106,6 @@ export function createProfiles(store: ModelStore, options: ProfilesOptions): Mag
     supplier: (record) => record["subscriptionId"] === SUPPLIER
       ? { supplierId: `subscription:${SUPPLIER}`, supplierName: "Magpie", supplierNameEn: "Magpie" }
       : null,
+    prepare: () => options.gateway.ensure(),
   };
 }

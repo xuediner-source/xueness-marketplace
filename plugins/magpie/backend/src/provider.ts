@@ -13,8 +13,8 @@ type Dict = Record<string, unknown>;
 
 /** `maxOutputTokens` bound enforced by `resolveRuntimeOptions`. */
 export const ADAPTER_OUTPUT_CAP = 32_768;
-/** Any bearer token works on magpie's loopback gateway. */
-export const GATEWAY_TOKEN = "magpie";
+/** Any key works on magpie's loopback gateway; the part after "magpie-" is the name its Usage page counts the calls under. */
+export const GATEWAY_TOKEN = "magpie-xueness";
 
 /** What the adapter needs of the running gateway. */
 export interface GatewayAccess {

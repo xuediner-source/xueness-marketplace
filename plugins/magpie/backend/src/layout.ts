@@ -8,14 +8,15 @@
  * folders: magpie only sees the directories below `<stateDir>/magpie`.
  */
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { profileIdFor, type Model } from "./models.ts";
 
 const DEFAULT_GATEWAY_PORT = 43425;
 const DEFAULT_WEB_PORT = 43430;
 const RUNTIME_FILE = "runtime.json";
-const MODELS_FILE = "models.json";
+/** The user's own magpie offers other models than ours, so each keeps its own list. */
+const MODELS_FILES = { own: "models.json", system: "models-system.json" } as const;
 const KEY_PATTERN = /^[A-Za-z0-9._~-]{16,128}$/u;
 
 export interface Layout {
@@ -91,6 +92,11 @@ function writeAtomic(path: string, text: string): void {
   renameSync(`${path}.tmp`, path);
 }
 
+/** Whether the plugin's own magpie has ever run here (its ports, or its settings from an earlier version). */
+export function hasOwnInstance(layout: Layout): boolean {
+  return existsSync(join(layout.root, RUNTIME_FILE)) || existsSync(join(layout.config, "magpie", "settings.json"));
+}
+
 export function ensureLayout(layout: Layout): void {
   for (const dir of [layout.root, layout.config, layout.cache, layout.state]) mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
@@ -128,18 +134,18 @@ export function bundledVersion(layout: Layout): string {
 }
 
 /** The last model list magpie answered, or an empty list when none was kept. */
-export function readModelsCache(layout: Layout): Model[] {
+export function readModelsCache(layout: Layout, source: keyof typeof MODELS_FILES = "own"): Model[] {
   try {
-    const value = JSON.parse(readFileSync(join(layout.root, MODELS_FILE), "utf8")) as Record<string, unknown>;
+    const value = JSON.parse(readFileSync(join(layout.root, MODELS_FILES[source]), "utf8")) as Record<string, unknown>;
     const rows = value["models"];
     // Older caches predate `profileId`; it is always derived from the real id.
     return Array.isArray(rows) ? rows.filter(isModel).map((row) => ({ ...row, profileId: profileIdFor(row.id) })) : [];
   } catch { return []; }
 }
 
-export function writeModelsCache(layout: Layout, models: readonly Model[]): void {
+export function writeModelsCache(layout: Layout, models: readonly Model[], source: keyof typeof MODELS_FILES = "own"): void {
   ensureLayout(layout);
-  writeAtomic(join(layout.root, MODELS_FILE), `${JSON.stringify({ updatedAt: new Date().toISOString(), models }, null, 2)}\n`);
+  writeAtomic(join(layout.root, MODELS_FILES[source]), `${JSON.stringify({ updatedAt: new Date().toISOString(), models }, null, 2)}\n`);
 }
 
 function isModel(value: unknown): value is Model {
