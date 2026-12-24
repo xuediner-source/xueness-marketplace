@@ -16,6 +16,7 @@ Xueness does not ship these plugins. When a user chooses one in the marketplace,
 | [Google Colab 模型部署](plugins/colab) `colab` | 直接连接 Google Colab（不需要 Colab CLI，Windows / macOS / Linux 通用）：Agent 工具可创建 GPU/TPU 运行时、运行 Python/Shell、上传下载文件；按 GPU 档位排序推荐模型（由 `scripts/gen-colab-picks.ts` 生成），一键部署 Ollama / vLLM / llama-server / Strata 并经本机回环 SSH 隧道直连会话模型。登录用 gcloud ADC 或自有 OAuth 客户端（回环 + PKCE）。使用 Colab 内部接口，Google 可能随时更改 |
 | [返回模型监测](plugins/model_monitor) `model_monitor` | 被动比较请求的型号与响应中报告的型号，不额外发送探测请求；两个型号画成上下两条光谱，不同的部分亮出来 |
 | [酒馆](plugins/tavern) `tavern` | SillyTavern 兼容的角色卡、世界书、预设与人设；专用面板，对话以角色扮演模式运行 |
+| [ComfyUI 画室](plugins/comfyui) `comfyui` | 在自己的电脑上画图、做视频：文本模型写提示词、选工作流、连节点，本机的 ComfyUI 生成。按显卡为每种任务推荐模型，带节点图、队列、作品、官方模板和教程。模型目录由 `plugins/comfyui/scripts/build-catalog.ts` 生成。ComfyUI 是独立程序，不含其代码 |
 
 ## 目录 · Layout
 

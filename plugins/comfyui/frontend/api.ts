@@ -1,0 +1,129 @@
+/** What the backend answers, and the calls the panel makes. */
+import { del, get, post } from "@xueness/host";
+import type { Text } from "./i18n";
+
+export type Task = "t2i" | "edit" | "i2i" | "inpaint" | "upscale" | "t2v" | "i2v" | "vupscale" | "custom";
+/** What a recipe can be for; an opened workflow is `custom`. */
+export type Making = Exclude<Task, "custom">;
+export type Fit = "good" | "slow" | "tight" | "unknown";
+export type JobState = "waiting" | "queued" | "running" | "done" | "failed" | "cancelled" | "lost";
+export interface Problem { code: string; text: Text; nodeId?: string; classType?: string; input?: string; value?: string; folder?: string; choices?: string[]; raw?: string; advice?: string[] }
+export type Link = [string, number];
+export interface GraphNode { class_type: string; inputs: Record<string, unknown>; _meta?: { title?: string } }
+export type Graph = Record<string, GraphNode>;
+export interface Diff { added: string[]; removed: string[]; changed: { node: string; input: string }[] }
+export interface Params {
+  prompt: string; negative: string; width: number; height: number; steps: number; cfg: number; sampler: string; scheduler: string; seed: number; batch: number; denoise: number; shift: number;
+  seconds: number; fps: number; scale: number; turbo: boolean; grow: number; checkpoint: string; lora: string; loraStrength: number; images: string[]; mask: string; lastImage: string; video: string; encoderOnCpu: boolean;
+}
+export type ParamKey = keyof Params;
+export type ParamSpec = { default: number; min: number; max: number; step: number } | { default: boolean } | { default: string; options?: string[] };
+export const isNumberSpec = (spec: ParamSpec | undefined): spec is { default: number; min: number; max: number; step: number } => typeof spec?.default === "number";
+
+export interface Output { filename: string; subfolder: string; type: string; media: "image" | "video" | "audio" | "other" }
+export interface Progress { nodeId: string | null; classType: string | null; value: number; max: number; doneNodes: number; totalNodes: number }
+export interface Job {
+  id: string; createdAt: number; startedAt: number | null; finishedAt: number | null; state: JobState; task: Task; recipe: string | null; title: string; request: string; params: Params | null; outputs: Output[];
+  problem: Problem | null; from: string | null; source: "panel" | "chat"; favourite: boolean; engine: string | null; nodes: number; progress: Progress | null; previewAt: number | null; position?: number;
+}
+export interface Download { id: string; name: string; folder: string; bytes: number; received: number; speed: number; state: "waiting" | "running" | "checking" | "done" | "failed" | "cancelled"; problem: { code: string; text: Text } | null; source: string; target: string }
+export interface TextModel { providerId: string; model: string | null }
+export interface Machine { gpu: string | null; vram: number | null; ram: number | null; shared: boolean; source: string; cpuOnly: boolean }
+export interface Installation { root: string; kind: "managed" | "portable" | "desktop" | "folder"; name: string; version: string | null; startable: boolean; data: string }
+export type Vendor = "nvidia" | "nvidia_legacy" | "amd" | "intel";
+export interface Status {
+  rev: number;
+  engine: {
+    state: "stopped" | "starting" | "running" | "stopping" | "failed"; own: boolean; url: string; connected: boolean; version: string | null; torch: string | null; python: string | null;
+    device: { name: string; type: string; vramTotal: number; vramFree: number } | null; ramFree: number | null; problem: { code: string; text: Text; advice: string[] } | null; log: string[]; nodes: number | null;
+  };
+  machine: Machine; installation: Installation | null; vendor: Vendor | null; canInstall: boolean; official: { desktop: string; guide: string; portable: string };
+  settings: { installation: string | null; port: number; stopOnExit: boolean; extraArgs: string[]; textModel: TextModel | null; reviewPlan: boolean; welcomed: boolean; commercialOnly: boolean };
+  textModels: (TextModel & { name: string; source?: string })[]; canThink: boolean; jobs: Job[]; total: number;
+  downloads: Download[]; unpacking: { state: "idle" | "unpacking" | "done" | "failed"; problem: Text | null };
+  pack: { id: string; state: "installing" | "done" | "failed"; log: string[]; error: { error: string; errorEn: string } | null } | null;
+}
+
+export interface Recipe {
+  id: string; task: Making; family: string; title: Text; params: Partial<Record<ParamKey, ParamSpec>>; defaults: Params; multiple: number; pictures?: { min: number; max: number };
+  takes: { mask: boolean; lastImage: boolean; video: boolean; checkpoint: boolean; lora: boolean }; fit: Fit; files: string[]; missing: string[]; bytes: number; missingBytes: number; ready: boolean;
+  parts: Record<string, string[]>; /** The files in use, or that would be. */ uses: string[]; gated: boolean; /** GB. */ needs: { whole: number; least: number; ram: number; main: number; text: number; work: number };
+  /** Only good for comparing. */ effort: number; /** What a run took here. */ seconds: number | null; quality: { elo: number; basis: "board" | "derived"; from: Text } | null; lacks: string[]; minComfy: string; template: string | null;
+}
+export interface Advice { task: Making; best: string | null; fast: string | null; strong: string | null; more: string[]; beyond: string[] }
+export interface Family { id: string; name: string; maker: string; kind: "image" | "video"; summary: Text; licence: { name: string; url: string; commercial: "yes" | "conditional" | "no"; note: Text; excluded?: Text }; released: string }
+export interface ModelFile { id: string; folder: string; name: string; repo: string; url: string; bytes: number; sha256: string; there: boolean; gated?: boolean; /** The family whose licence has to be read first. */ limited: string | null }
+export interface Models { machine: Machine; best: Partial<Record<Task, string>>; advice: Record<Making, Advice>; catalogue: { generatedAt: string; comfyui: string; boards: Record<"t2i" | "edit" | "t2v" | "i2v" | "readOn", string>; models: number; files: number }; families: Family[]; recipes: Recipe[]; free: number | null; place: string | null; files: Record<string, ModelFile>; checkpoints: string[]; loras: string[] }
+export interface Field { node: string; input: string; kind: string; title: string; value: unknown; min?: number; max?: number; step?: number; multiline?: boolean }
+export interface Plan { recipe: string; task: Task; params: Params; title: string; camera: string; motion: string; note: string; graph: Graph; problems: Problem[]; missing: string[]; changes: { summary: string; diff: Diff } | null }
+export interface ModelHint { name: string; folder: string; url: string }
+export interface Opened { graph: Graph; title: string; problems: Problem[]; fields: Field[]; notes: string[]; models: ModelHint[]; download: ModelHint[] }
+export interface Edited { graph: Graph; summary: string; problems: Problem[]; diff: Diff; fields: Field[] }
+export interface LookedUp { name: string; folder: string; url: string; bytes: number; licence: string; repo: string; gated: boolean; there: boolean; limited: string | null }
+export interface Template { name: string; title: string; description: string; task: Task; group: string; models: string[]; tags: string[]; size: number; minComfy: string; date: string; usage: number; customNodes: string[]; takesPicture: boolean }
+export interface Pack { id: string; name: string; author: string; description: string; repository: string; licence: string; version: string; downloads: number; stars: number; packages: string[]; flagged: boolean; nodes: string[]; there: boolean }
+export interface InputSpec { name: string; type: string; required: boolean; options?: (string | number | boolean)[]; default?: unknown; min?: number; max?: number; step?: number; multiline?: boolean; tooltip?: string; upload?: string; connectOnly?: boolean; viewOnly?: boolean; dynamic?: { key: string; inputs: InputSpec[] }[]; grows?: { names: string[] | null; prefix: string; min: number; max: number; type: string } }
+export interface NodeSpec { name: string; title: string; description: string; category: string; inputs: InputSpec[]; outputs: { type: string; name: string }[]; output: boolean; module: string; paid: boolean }
+export interface Offer { vendor: Vendor; version: string; name: string; url: string; bytes: number; need: number; free: number | null; folder: string }
+
+const ROOT = "/api/comfyui";
+/** Every refusal has both languages and a code; the host's error object keeps the whole answer in `payload`. */
+export interface Refusal extends Error { code?: string; payload?: { error?: string; errorEn?: string; problems?: Problem[]; family?: string } }
+export const refusalText = (cause: unknown, locale: "zh" | "en"): string => {
+  const error = cause as Refusal;
+  return locale === "en" && error.payload?.errorEn ? error.payload.errorEn : error instanceof Error ? error.message : String(cause);
+};
+
+type Signal = AbortSignal | undefined;
+const query = (values: Record<string, string | number | undefined>): string => { const text = new URLSearchParams(Object.entries(values).flatMap(([key, value]) => value === undefined || value === "" ? [] : [[key, String(value)]])).toString(); return text ? `?${text}` : ""; };
+export const api = {
+  status: (signal?: Signal) => get<Status>(`${ROOT}/status`, signal),
+  live: (rev: number, signal?: Signal) => get<Status>(`${ROOT}/live?rev=${rev}`, signal),
+  settings: (patch: Partial<Status["settings"]>) => post<Status>(`${ROOT}/settings`, patch),
+  installations: () => get<{ installations: Installation[]; chosen: string | null }>(`${ROOT}/installations`),
+  engine: (action: "start" | "stop" | "look" | "refresh" | "free") => post<Status>(`${ROOT}/engine/${action}`, {}),
+  choose: (folder: string) => post<{ installation: Installation }>(`${ROOT}/engine/choose`, { folder }),
+  offer: (vendor: Vendor) => get<{ offer: Offer }>(`${ROOT}/engine/offer?vendor=${vendor}`),
+  install: (vendor: Vendor) => post<{ started: number }>(`${ROOT}/engine/install`, { vendor, confirmed: true }),
+  models: (fresh = false, signal?: Signal) => get<Models>(`${ROOT}/models${fresh ? "?fresh=1" : ""}`, signal),
+  lookup: (hints: ModelHint[]) => post<{ files: LookedUp[] }>(`${ROOT}/models/lookup`, { hints }),
+  download: (body: { files?: string[]; hints?: ModelHint[]; accepted?: boolean }) => post<{ started: number }>(`${ROOT}/downloads`, { ...body, confirmed: true }),
+  stopDownload: (id: string) => post<unknown>(`${ROOT}/downloads/${id}/cancel`, {}),
+  clearDownload: (id: string) => del<unknown>(`${ROOT}/downloads/${id}`),
+  templates: (q: string, task: string, language: string, signal?: Signal) => get<{ total: number; templates: Template[] }>(`${ROOT}/templates${query({ q, task, language })}`, signal),
+  openTemplate: (name: string) => post<Opened>(`${ROOT}/templates/open`, { name }),
+  open: (workflow: unknown, title: string) => post<Opened>(`${ROOT}/open`, { workflow, title }),
+  packs: (nodes: string[]) => post<{ packs: Pack[]; unknown: string[]; installable: boolean }>(`${ROOT}/packs/find`, { nodes }),
+  installPack: (id: string, version: string) => post<unknown>(`${ROOT}/packs/install`, { id, version, confirmed: true }),
+  plan: (body: { request: string; task: Task | null; recipe: string | null; params: Partial<Params>; language: string }, signal?: Signal) => post<Plan>(`${ROOT}/plan`, body, signal),
+  preview: (body: { recipe?: string; params?: Partial<Params>; graph?: Graph }) => post<{ graph: Graph; problems: Problem[]; fields: Field[] }>(`${ROOT}/preview`, body),
+  edit: (body: { graph: Graph; instruction: string; language: string }, signal?: Signal) => post<Edited>(`${ROOT}/edit`, body, signal),
+  repair: (body: { job?: string; graph?: Graph; language: string }, signal?: Signal) => post<Edited & { title: string }>(`${ROOT}/repair`, body, signal),
+  nodes: (q: string, signal?: Signal) => get<{ nodes: NodeSpec[] }>(`${ROOT}/nodes${query({ q })}`, signal),
+  submit: (body: { recipe?: string | null; params?: Partial<Params>; graph?: Graph; task?: Task; title?: string; request?: string; from?: string | null; runs?: number }) => post<{ jobs: Job[] }>(`${ROOT}/jobs`, body),
+  jobs: (filter: { q?: string; task?: string; favourite?: string; offset?: number }, signal?: Signal) => get<{ total: number; jobs: Job[] }>(`${ROOT}/jobs${query(filter)}`, signal),
+  job: (id: string, signal?: Signal) => get<{ job: Job & { graph: Graph } }>(`${ROOT}/jobs/${id}`, signal),
+  cancel: (id: string) => post<unknown>(`${ROOT}/jobs/${id}/cancel`, {}),
+  cancelAll: () => post<unknown>(`${ROOT}/jobs/cancel-all`, {}),
+  again: (id: string, how: { newSeed?: boolean; lighter?: boolean }) => post<{ jobs: Job[] }>(`${ROOT}/jobs/${id}/again`, how),
+  keep: (id: string, patch: { favourite?: boolean; title?: string }) => post<{ job: Job }>(`${ROOT}/jobs/${id}/keep`, patch),
+  remove: (id: string) => del<unknown>(`${ROOT}/jobs/${id}`),
+  use: (id: string, index: number) => post<{ name: string; media: string }>(`${ROOT}/jobs/${id}/outputs/${index}/use`, {}),
+};
+export const outputUrl = (job: string, index: number): string => `${ROOT}/jobs/${job}/outputs/${index}`;
+export const previewUrl = (job: Job): string => `${ROOT}/jobs/${job.id}/preview?at=${job.previewAt ?? 0}`;
+export const inputUrl = (name: string): string => `${ROOT}/input?name=${encodeURIComponent(name)}`;
+
+const PIECE = 675_000;
+/** Send a file in pieces, because one request may carry a megabyte. */
+export async function upload(file: Blob, signal?: AbortSignal): Promise<{ name: string; media: "image" | "video" }> {
+  const bytes = new Uint8Array(await file.arrayBuffer()), total = Math.max(1, Math.ceil(bytes.length / PIECE)), id = crypto.randomUUID();
+  let last: { name: string; media: "image" | "video" } | null = null;
+  for (let index = 0; index < total; index += 1) {
+    const piece = bytes.subarray(index * PIECE, (index + 1) * PIECE);
+    let text = "";
+    for (let at = 0; at < piece.length; at += 32_768) text += String.fromCharCode(...piece.subarray(at, at + 32_768));
+    last = await post<{ name: string; media: "image" | "video" }>(`${ROOT}/uploads`, { id, index, total, data: btoa(text) }, signal);
+  }
+  return last!;
+}
