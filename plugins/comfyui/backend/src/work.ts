@@ -8,7 +8,7 @@ import { convertWorkflow, type ModelHint } from "./convert.ts";
 import { edit, plan, repair } from "./director.ts";
 import { applyOps, diffGraph, readGraph, readOps, type Graph } from "./graph.ts";
 import { searchNodes, type NodeSpec, type NodeTable } from "./nodes.ts";
-import { complete, isNumberSpec, missingInput, randomSeed, resolveParts, type Recipe } from "./recipes.ts";
+import { complete, isNumberSpec, missingInput, randomSeed, resolveParts, withTriggers, type RecordOf, type Recipe } from "./recipes.ts";
 import type { Job } from "./store.ts";
 import type { Studio } from "./studio.ts";
 import { fieldsOf } from "./templates.ts";
@@ -40,6 +40,7 @@ export interface SubmitInput {
   from?: string | null;
   source?: "panel" | "chat";
   runs?: number;
+  training?: string;
 }
 
 export class Work {
@@ -52,14 +53,16 @@ export class Work {
     return { table, installed };
   }
 
+  private readonly recordOf: RecordOf = (file) => this.studio.loras?.recordOf(file);
+
   async plan(input: Dict): Promise<Dict> {
     const request = typeof input.request === "string" ? input.request.trim() : "";
     if (!request) throw new ComfyError(422, "need_prompt", "先写一句你想要什么", "Say what you want first");
-    const { table, installed } = await this.context(), around = await this.studio.around(installed);
+    const { table, installed } = await this.context(), around = await this.studio.around(installed), { lists } = await this.studio.library.installed();
     const result = await plan({
       request, task: isTask(input.task) && input.task !== "custom" ? input.task : null, recipe: typeof input.recipe === "string" && findRecipe(input.recipe) ? input.recipe : null,
       params: isDict(input.params) ? input.params : {}, language: input.language === "en" ? "en" : "zh",
-    }, { ...around, table, ask: (messages, tokens) => this.studio.ask(messages, tokens) });
+    }, { ...around, table, recordOf: this.recordOf, loraFiles: lists.get("loras") ?? [], ask: (messages, tokens) => this.studio.ask(messages, tokens) });
     const { recipe, ...rest } = result;
     return { ...rest, recipe: recipe.id, task: recipe.task, missing: resolveParts(recipe, result.params, installed).missing.map((row) => row.file) };
   }
@@ -75,8 +78,9 @@ export class Work {
     const recipe = input.recipe ? needRecipe(input.recipe) : null;
     if (input.graph !== undefined && input.graph !== null) return { graph: readGraph(input.graph), recipe, params: recipe && input.params ? complete(recipe, input.params) : null };
     if (!recipe) throw new ComfyError(400, "bad_request", "要给出工作流或任务", "Give a workflow or a task");
-    const { installed } = await this.context(), params = complete(recipe, input.params), missing = missingInput(recipe, params);
+    const { installed } = await this.context(), given = complete(recipe, input.params), missing = missingInput(recipe, given);
     if (missing) throw missing;
+    const params = withTriggers(given, this.recordOf);
     return { graph: recipe.build(params, resolveParts(recipe, params, installed).file), recipe, params };
   }
 
@@ -93,7 +97,7 @@ export class Work {
       const job: Job = {
         id: randomUUID(), createdAt: Date.now(), startedAt: null, finishedAt: null, state: "waiting", task: built.recipe?.task ?? (isTask(input.task) ? input.task : "custom"), recipe: built.recipe?.id ?? null,
         title: (input.title ?? "").trim().slice(0, 80) || (params?.prompt || input.request || "ComfyUI").trim().slice(0, 40), request: (input.request ?? "").slice(0, 6000), params, graph, outputs: [], problem: null,
-        from: input.from ?? null, source: input.source ?? "panel", favourite: false, engine: this.studio.engine.stats?.version ?? null,
+        from: input.from ?? null, source: input.source ?? "panel", favourite: false, engine: this.studio.engine.stats?.version ?? null, ...(input.training ? { training: input.training } : {}),
       };
       // On record before it is sent: an event can arrive before the answer does.
       this.studio.store.add(job);
@@ -140,7 +144,8 @@ export class Work {
     // A waiting job leaves the queue without any event; a running one reports that it was interrupted.
     if (waiting) this.studio.jobs.finish(job, "cancelled"); else void this.studio.jobs.recheck();
   }
-  async cancelAll(): Promise<number> { const active = this.studio.jobs.active(); for (const job of [...active].reverse()) await this.cancel(job.id).catch(() => undefined); return active.length; }
+  /** Everything that is being made. A LoRA in training is not among it: it would be lost, and it has a button of its own. */
+  async cancelAll(): Promise<number> { const active = this.studio.jobs.active().filter((job) => !job.training); for (const job of [...active].reverse()) await this.cancel(job.id).catch(() => undefined); return active.length; }
 
   async edit(input: Dict): Promise<Dict> {
     const instruction = typeof input.instruction === "string" ? input.instruction.trim() : "", graph = readGraph(input.graph);
@@ -174,7 +179,9 @@ export class Work {
   async nodes(query: string): Promise<NodeSpec[]> { const { table } = await this.context(), exact = table.get(query); return exact ? [exact] : searchNodes(table, query, 40); }
 
   /** Files come in pieces, because a request may not be larger than one megabyte. */
-  async upload(input: Dict): Promise<Dict> {
+  async upload(input: Dict): Promise<Dict> { const bytes = this.collect(input); return typeof bytes === "number" ? { received: bytes } : this.store(bytes); }
+  /** The whole file once its last piece is here; until then how many there are. */
+  collect(input: Dict): Buffer | number {
     const id = typeof input.id === "string" && /^[\w-]{8,64}$/u.test(input.id) ? input.id : null, index = Number(input.index), total = Number(input.total), data = input.data;
     if (!id || !Number.isInteger(index) || !Number.isInteger(total) || total < 1 || total > 600 || typeof data !== "string" || data.length > CHUNK) throw new ComfyError(400, "bad_upload", "上传内容不对", "The upload is not valid");
     for (const [key, row] of this.uploads) if (Date.now() - row.at > UPLOAD_IDLE_MS) this.uploads.delete(key);
@@ -184,9 +191,9 @@ export class Work {
     const bytes = Buffer.from(data, "base64");
     entry.parts.push(bytes); entry.next += 1; entry.size += bytes.length; entry.at = Date.now();
     if (entry.size > MAX_VIDEO) { this.uploads.delete(id); throw tooLarge(); }
-    if (entry.next < total) return { received: entry.next };
+    if (entry.next < total) return entry.next;
     this.uploads.delete(id);
-    return this.store(Buffer.concat(entry.parts));
+    return Buffer.concat(entry.parts);
   }
   async store(bytes: Buffer): Promise<Dict> {
     const kind = sniff(bytes);

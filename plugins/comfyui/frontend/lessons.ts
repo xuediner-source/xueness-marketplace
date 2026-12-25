@@ -3,7 +3,7 @@ import type { Making } from "./api";
 import type { Text } from "./i18n";
 
 const w = (zh: string, en: string): Text => ({ zh, en });
-export type Block = { h: Text } | { p: Text } | { steps: readonly Text[] } | { tip: Text } | { examples: readonly string[] } | { /** What this computer is advised to use, read live. */ suits: readonly Making[] } | { pairs: readonly (readonly [Text, Text])[] } | { table: { head: readonly Text[]; rows: readonly (readonly Text[])[] } } | { go: { view?: "models" | "engine" | "create"; drawer?: "settings" | "workflow"; label: Text } };
+export type Block = { h: Text } | { p: Text } | { steps: readonly Text[] } | { tip: Text } | { examples: readonly string[] } | { /** What this computer is advised to use, read live. */ suits: readonly Making[] } | { pairs: readonly (readonly [Text, Text])[] } | { table: { head: readonly Text[]; rows: readonly (readonly Text[])[] } } | { go: { view?: "models" | "engine" | "create" | "loras"; train?: boolean; drawer?: "settings" | "workflow"; label: Text } };
 export interface Lesson { id: string; group: "start" | "make" | "better" | "deeper"; title: Text; lead: Text; minutes: number; blocks: readonly Block[] }
 
 export const LESSONS: readonly Lesson[] = [
@@ -40,7 +40,7 @@ export const LESSONS: readonly Lesson[] = [
       { h: w("那张星图怎么看", "Reading the star chart") },
       { steps: [w("越高，画质的盲测分数越高：很多人在不知道是谁画的情况下，两张里挑一张，挑出来的分数。", "Higher is a better score. It comes from many people choosing between two pictures without knowing which model made them."), w("越靠右越快。圆越大，要的显存越多。", "Further right is faster. A larger circle needs more video memory."), w("圆里实心的部分，是放得进你的显存的部分。没填满的会借用内存，慢一些。", "The solid part of a circle is what fits in your video memory. The rest borrows RAM and is slower."), w("虚线下面的模型没有公开的盲测成绩，不代表不好，只是没有数字可以比。", "Models below the dashed line have no public score. That does not make them bad; there is just nothing to compare.")] },
       { h: w("下载之前看三件事", "Three things to check before a download") },
-      { steps: [w("大小：几 GB 到几十 GB，磁盘要多留一些。", "Size: from a few to tens of gigabytes; leave some disk space free."), w("许可证：标着「不可商用」的只能自己玩。要接单、要卖，就打开「只推荐可以商用的」。", "Licence: \"Non-commercial\" is for yourself only. For paid work turn on \"Only for commercial use\"."), w("要不要登录：有些模型要先在 Hugging Face 登录并同意许可证，那几个文件得自己下载，放进写着的文件夹。", "Account: some models ask you to sign in to Hugging Face and accept a licence. Download those files yourself into the folder shown.")] },
+      { steps: [w("大小：几 GB 到几十 GB，磁盘要多留一些。", "Size: from a few to tens of gigabytes; leave some disk space free."), w("许可证：标着「不可商用」的只能自己玩。要接单、要卖，就打开「只推荐可以商用的」。", "Licence: \"Non-commercial\" is for yourself only. For paid work turn on \"Only for commercial use\"."), w("要不要登录：有些模型要先在 Hugging Face 登录并同意许可证。同意以后填上你自己的 Token，就能在这里下载。", "Account: some models ask you to sign in to Hugging Face and accept a licence. After that add your own token and they download here.")] },
       { tip: w("同一个模型常有几种精度。int8 或 fp8 是压缩过的，小一半，画质几乎一样，默认就下载这种。显存很宽裕才需要 bf16。", "One model often comes in several precisions. int8 and fp8 are compressed: half the size, nearly the same quality, and what is downloaded by default. bf16 is only worth it with plenty of video memory.") },
       { go: { view: "models", label: w("去挑模型", "Choose a model") } },
     ],
@@ -77,8 +77,59 @@ export const LESSONS: readonly Lesson[] = [
       { table: { head: [w("改动幅度", "Amount of change"), w("会怎样", "What happens")], rows: [[w("0.2 – 0.35", "0.2 – 0.35"), w("只动质感，几乎认得出每个细节", "Only the texture; nearly every detail stays")], [w("0.45 – 0.6", "0.45 – 0.6"), w("风格换了，构图还在。从这里开始试", "A new style with the old composition. Start here")], [w("0.7 – 0.85", "0.7 – 0.85"), w("只留大概的位置和颜色", "Only rough positions and colours remain")], [w("1", "1"), w("等于重新画一张", "The same as a new picture")]] } },
       { examples: ["ink"] },
       { h: w("用 LoRA 固定一种风格", "Keep one style with a LoRA") },
-      { p: w("LoRA 是一个小文件，教会模型某种画风或某个人物。放进 ComfyUI 的 models/loras 文件夹，在「更多设置」里选它，强度从 0.8 试起。它必须和主模型是同一系列：SDXL 的 LoRA 不能用在 Z-Image 上。", "A LoRA is a small file that teaches a model one style or one character. Put it in ComfyUI's models/loras folder, choose it under More settings and start at a strength of 0.8. It must belong to the same family: an SDXL LoRA does not work with Z-Image.") },
+      { p: w("LoRA 是一个小文件，教会模型某种画风或某个人物。到「LoRA 市场」装一个，在「更多设置」里打开它，强度从 0.8 试起。它必须和主模型是同一系列：SDXL 的 LoRA 不能用在 Z-Image 上。", "A LoRA is a small file that teaches a model one style or one character. Install one from the LoRA market, switch it on under More settings and start at a strength of 0.8. It must belong to the same family: an SDXL LoRA does not work with Z-Image.") },
       { tip: w("要一套风格统一的图，就固定种子、固定风格那半句话，只换主角。", "For a consistent set, keep the seed and the style half of the sentence, and change only the subject.") },
+    ],
+  },
+  {
+    id: "lora", group: "make", minutes: 5, title: w("用 LoRA 换风格", "Another style with a LoRA"), lead: w("一个小文件，给模型加一种画风。", "A small file that gives the model a style."),
+    blocks: [
+      { p: w("主模型什么都会一点，LoRA 只教它一件事：一种画风、一种材质，或者一个人物。它不能单独画图，而且只配它自己的那个模型：给 Krea 2 做的，Z-Image 用不了。", "The main model knows a little of everything; a LoRA teaches it one thing: a style, a material or a character. It can not draw alone, and it only works with the model it was made for: one for Krea 2 does nothing for Z-Image.") },
+      { h: w("找一个，装上", "Find one and install it") },
+      { steps: [w("打开「LoRA」，先选底模：你有的、画室会画的，或者社区里任何一个。再搜「水彩」「剪纸」这样的词，英文词能找到更多。", "Open LoRA and choose the base model: one you have, one the studio draws with, or any the community uses. Then search for something like \"watercolor\" or \"paper cut\"."), w("点开看它的说明、许可证和触发词。要拿去卖的图，先看能不能商用。有的文件要登录才给下载，填上你自己的 Key 就行。", "Open one and read its description, licence and trigger words. For work you sell, check that commercial use is allowed. Some files want an account; your own key opens them."), w("安装前选一个文本模型来审查。它会看说明和文件有没有问题，通过了才能装。", "Before installing, choose a text model to review it. It checks the page and the file; only a pass can be installed.")] },
+      { h: w("什么时候要签字", "When to sign") },
+      { p: w("没有文本模型，或者它出错了，你可以换一个再审，也可以看完协议、签上名字，自己承担风险装上。审查没通过就不能靠签字装，只能换一个文本模型再问一次。文件本身有危险的，怎样都装不了。", "With no text model, or when it fails, you can try another one, or read the agreement, sign your name and install at your own risk. A rejection can not be signed away; you can only ask another text model. A file that is dangerous in itself can never be installed.") },
+      { h: w("用起来", "Use it") },
+      { steps: [w("在「更多设置」的 LoRA 里点它的名字，它就打开了。最多同时用 5 个。", "Under LoRA in More settings press its name to switch it on. Up to 5 work at once."), w("λ 是强度，从 0.8 试起。太重就降到 0.6，不明显就加到 1。", "λ is the strength; start at 0.8. Go down to 0.6 when it is too much, up to 1 when it hardly shows."), w("点它的触发词，加进你的描述。很多 LoRA 要看到这个词才会起作用。", "Press its trigger words to add them to your text. Many LoRAs only act when they see that word."), w("固定种子，开和不开各画一张，差别就清楚了。", "Keep the seed and draw once with it and once without; then the difference is clear.")] },
+      { h: w("没有效果？", "No effect?") },
+      { steps: [w("看它下面有没有写「不是给这个模型做的」。有的话，这次根本没用它。", "See whether it says that it was not made for this model. If so, it was left out."), w("看触发词在不在描述里；用文本模型构思的话，也看看计划里的提示词还有没有它。", "See whether the trigger word is in your text, and still in the plan's prompt when a text model wrote one."), w("一次只开一个，几个画风叠在一起会互相抵消。", "Use one at a time; several styles together cancel each other out.")] },
+      { go: { view: "loras", label: w("打开 LoRA 市场", "Open the LoRA market") } },
+    ],
+  },
+  {
+    id: "train", group: "make", minutes: 6, title: w("用自己的图片练一个 LoRA", "Making a LoRA from your own pictures"), lead: w("教模型认识一个人物、一样东西或一种画风。", "Teach the model a character, a thing or a style."),
+    blocks: [
+      { p: w("市场里找不到的，可以自己练：你的原创角色、家里的猫、店里的产品、你自己的画风。二十张左右的图就够，要紧的是图挑得好。", "What the market does not have you can make: your own character, your cat, the product you sell, the way you draw. About twenty pictures will do; what counts is choosing them well.") },
+      { h: w("挑图", "Choosing the pictures") },
+      { pairs: [[w("人物或物品", "A character or thing"), w("同一个对象，角度、表情、远近、背景都要有变化。背景老是一样，它会连背景一起记住", "The same one, with varied angles, expressions, distances and backgrounds. If the background never changes it is learned as well")], [w("画风", "A style"), w("画的东西越杂越好，画法要一致", "As many different subjects as you can, all drawn the same way")], [w("动作或概念", "A pose or idea"), w("每张都有那个动作，人、衣服和场景都不同", "The pose in every picture, with other people, clothes and places")]] },
+      { h: w("三步", "Three steps") },
+      { steps: [w("打开「LoRA」里的「自己练」，说清楚教什么、给哪个模型用。触发词会自动编一个，画图时靠它叫出来。", "Open LoRA, Make your own, and say what it is to learn and for which model. A trigger word is made up for you; it calls up what you taught."), w("把图片拖进来，点「自动写说明」，再读一遍。写出来的以后都能换，没写的会学进 LoRA。所以练猫的时候，别写它的花纹。", "Drop the pictures in, press Write captions, and read them through. What a caption names can change later; what it leaves out becomes the LoRA. So for your cat, do not mention its markings."), w("选在哪里练，点开始。步数已经按图片数量算好，不用改。", "Choose where to train and press Start. The number of steps follows from your pictures; leave it.")] },
+      { h: w("在哪里练", "Where to train") },
+      { table: { head: [w("用什么", "With"), w("好处", "Good"), w("要留意", "Mind")], rows: [
+        [w("ai-toolkit", "ai-toolkit"), w("效果好，会的模型多，中途存很多份给你挑", "Good results, many models, many saves to choose from"), w("要另外装，要 NVIDIA 显卡，会再下载一份底模", "A separate program; needs an NVIDIA card and downloads the base model again")],
+        [w("ComfyUI", "ComfyUI"), w("不用另外装，适合试手", "Nothing to install; good for a first try"), w("实验功能，中途没有存档，停下就没了", "Experimental; no saves on the way, stopping loses all")],
+        [w("别的训练器", "Another trainer"), w("素材文件夹拿去就能用", "The folder works as it is"), w("要自己设定", "You set it up yourself")],
+      ] } },
+      { h: w("挑一份", "Choosing a save") },
+      { p: w("练久了会变成照抄。所以 ai-toolkit 中途会存大约十份，练完以后点「每份画一张来比」，同一句话每份画一张，挑像你要的、又没有照搬训练图的那份。", "Trained for too long it only copies. That is why ai-toolkit saves about ten times on the way. Afterwards press Draw one with each: the same words for every save. Take the one that looks right and does not copy your pictures.") },
+      { steps: [w("每张都像训练图，或者颜色过火：选早一点的。", "All look like the training pictures, or the colours burn: take an earlier one."), w("和不用 LoRA 差不多：选晚一点的，或者多加几张图再练。", "It looks like the one without: take a later one, or add pictures and train again."), w("用的时候太重就把 λ 降到 0.8。", "If it is too strong in use, lower λ to 0.8.")] },
+      { p: w("ai-toolkit 的页面默认没有密码，同一个网络里的人都能打开，请在信得过的网络里用。", "ai-toolkit's page has no password by default, and everybody on the same network can open it; use it on networks you trust.") },
+      { tip: w("练一次要几十分钟到几个小时，这段时间显卡是满的，先别画图或玩游戏。", "One training takes from some tens of minutes to hours, and the graphics card is busy all along; leave drawing and games for later.") },
+      { h: w("哪些图不能用", "Pictures you may not use") },
+      { p: w("只用你自己的，或者得到允许的。里面有真人，要本人同意。底模的许可证也管着练出来的 LoRA：底模不可商用，它也不可以。MiniMax H3 生成的图不能拿来练别的模型。", "Use only your own, or ones you were given leave for. Real people have to agree. The base model's licence also covers the LoRA: if one may not be used commercially, neither may the other. Pictures made with MiniMax H3 may not train other models.") },
+      { go: { view: "loras", train: true, label: w("去练一个", "Make one") } },
+    ],
+  },
+  {
+    id: "reverse", group: "make", minutes: 3, title: w("从图片反推提示词", "From a picture to a prompt"), lead: w("看到喜欢的图，让模型说出它该怎么写。", "See a picture you like and let a model put it into words."),
+    blocks: [
+      { p: w("这里要用看得懂图片的模型：Xueness 里的文本模型，或者本机 ComfyUI 里的看图模型，后者的图片不会离开这台电脑。它看完图，写出一段可以直接拿来画的提示词。", "This needs a model that can see pictures: a text model of Xueness, or the vision model in ComfyUI here, with which the picture never leaves this computer. It looks at yours and writes a prompt you can draw with.") },
+      { steps: [w("在「创作」里点「从图片反推」，把图片拖进去。", "Under Create press \"From a picture\" and drop your picture there."), w("选要什么：「整张复现」把内容和画风都写下来；「只要画风」只写颜色、光线和笔触；「只要构图」只写东西怎么摆。", "Choose what to take: the whole picture, with content and style; only the style, meaning colour, light and brushwork; or only the layout, meaning where things are."), w("读一遍，把看错的地方改掉。数量、文字和左右最容易错。", "Read it and correct what it got wrong. Counts, lettering and left or right go wrong most often."), w("点使用，它就进了描述框，再照平常那样画。", "Use it: it goes into your text, and you draw as usual.")] },
+      { tip: w("想画自己的内容、用那张图的味道，就选「只要画风」，再在前面写上你要画什么。", "To draw your own subject in that look, take only the style and write your subject in front of it.") },
+      { h: w("它做不到的", "What it can not do") },
+      { p: w("它写的是看到的样子，不是原作者真正用的提示词，也猜不出用了哪个模型、种子或 LoRA。所以画出来会像，不会一模一样。想保留原图、只改一点，请用「改图」。", "It describes what it sees. It does not know the prompt, model, seed or LoRA the maker used, so the result is alike, never the same. To keep the picture and change only a part, use Edit.") },
+      { p: w("ComfyUI 存的 PNG 往往带着原来的工作流，用「打开文件」读它，比反推准得多。", "A PNG saved by ComfyUI often carries its own workflow; \"Open a file\" reads it, which is far more exact.") },
+      { go: { view: "create", label: w("去试一试", "Try it") } },
     ],
   },
   {

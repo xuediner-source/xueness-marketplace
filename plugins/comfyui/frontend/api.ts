@@ -1,6 +1,8 @@
 /** What the backend answers, and the calls the panel makes. */
 import { del, get, post } from "@xueness/host";
 import type { Text } from "./i18n";
+import type { LoraUse } from "./loraApi";
+import type { TrainNow } from "./trainApi";
 
 export type Task = "t2i" | "edit" | "i2i" | "inpaint" | "upscale" | "t2v" | "i2v" | "vupscale" | "custom";
 /** What a recipe can be for; an opened workflow is `custom`. */
@@ -14,7 +16,7 @@ export type Graph = Record<string, GraphNode>;
 export interface Diff { added: string[]; removed: string[]; changed: { node: string; input: string }[] }
 export interface Params {
   prompt: string; negative: string; width: number; height: number; steps: number; cfg: number; sampler: string; scheduler: string; seed: number; batch: number; denoise: number; shift: number;
-  seconds: number; fps: number; scale: number; turbo: boolean; grow: number; checkpoint: string; lora: string; loraStrength: number; images: string[]; mask: string; lastImage: string; video: string; encoderOnCpu: boolean;
+  seconds: number; fps: number; scale: number; turbo: boolean; grow: number; checkpoint: string; loras: LoraUse[]; /** The first of `loras`. */ lora: string; loraStrength: number; images: string[]; mask: string; lastImage: string; video: string; encoderOnCpu: boolean;
 }
 export type ParamKey = keyof Params;
 export type ParamSpec = { default: number; min: number; max: number; step: number } | { default: boolean } | { default: string; options?: string[] };
@@ -39,7 +41,7 @@ export interface Status {
   };
   machine: Machine; installation: Installation | null; vendor: Vendor | null; canInstall: boolean; official: { desktop: string; guide: string; portable: string };
   settings: { installation: string | null; port: number; stopOnExit: boolean; extraArgs: string[]; textModel: TextModel | null; reviewPlan: boolean; welcomed: boolean; commercialOnly: boolean };
-  textModels: (TextModel & { name: string; source?: string })[]; canThink: boolean; jobs: Job[]; total: number;
+  textModels: (TextModel & { name: string; source?: string })[]; canThink: boolean; jobs: Job[]; total: number; /** A LoRA of the user's own that is being trained. */ training: TrainNow | null;
   downloads: Download[]; unpacking: { state: "idle" | "unpacking" | "done" | "failed"; problem: Text | null };
   pack: { id: string; state: "installing" | "done" | "failed"; log: string[]; error: { error: string; errorEn: string } | null } | null;
 }
@@ -49,18 +51,21 @@ export interface Recipe {
   takes: { mask: boolean; lastImage: boolean; video: boolean; checkpoint: boolean; lora: boolean }; fit: Fit; files: string[]; missing: string[]; bytes: number; missingBytes: number; ready: boolean;
   parts: Record<string, string[]>; /** The files in use, or that would be. */ uses: string[]; gated: boolean; /** GB. */ needs: { whole: number; least: number; ram: number; main: number; text: number; work: number };
   /** Only good for comparing. */ effort: number; /** What a run took here. */ seconds: number | null; quality: { elo: number; basis: "board" | "derived"; from: Text } | null; lacks: string[]; minComfy: string; template: string | null;
+  /** Families that draw with the same model file; a LoRA for one of them works here too. */ kin: string[];
 }
 export interface Advice { task: Making; best: string | null; fast: string | null; strong: string | null; more: string[]; beyond: string[] }
-export interface Family { id: string; name: string; maker: string; kind: "image" | "video"; summary: Text; licence: { name: string; url: string; commercial: "yes" | "conditional" | "no"; note: Text; excluded?: Text }; released: string }
+export interface Family { id: string; name: string; maker: string; kind: "image" | "video"; summary: Text; licence: { name: string; url: string; commercial: "yes" | "conditional" | "no"; note: Text; excluded?: Text }; released: string; /** The day the studio took it in by itself. */ learned?: string }
 export interface ModelFile { id: string; folder: string; name: string; repo: string; url: string; bytes: number; sha256: string; there: boolean; gated?: boolean; /** The family whose licence has to be read first. */ limited: string | null }
-export interface Models { machine: Machine; best: Partial<Record<Task, string>>; advice: Record<Making, Advice>; catalogue: { generatedAt: string; comfyui: string; boards: Record<"t2i" | "edit" | "t2v" | "i2v" | "readOn", string>; models: number; files: number }; families: Family[]; recipes: Recipe[]; free: number | null; place: string | null; files: Record<string, ModelFile>; checkpoints: string[]; loras: string[] }
+export interface Models { machine: Machine; best: Partial<Record<Task, string>>; advice: Record<Making, Advice>; catalogue: { generatedAt: string; comfyui: string; boards: Record<"t2i" | "edit" | "t2v" | "i2v" | "readOn", string>; models: number; files: number }; families: Family[]; recipes: Recipe[]; free: number | null; place: string | null; files: Record<string, ModelFile>; checkpoints: string[]; loras: string[]; /** The vision model in ComfyUI's folder, and the file to get where there is none. */ eyes: { here: string | null; get: string } }
 export interface Field { node: string; input: string; kind: string; title: string; value: unknown; min?: number; max?: number; step?: number; multiline?: boolean }
 export interface Plan { recipe: string; task: Task; params: Params; title: string; camera: string; motion: string; note: string; graph: Graph; problems: Problem[]; missing: string[]; changes: { summary: string; diff: Diff } | null }
 export interface ModelHint { name: string; folder: string; url: string }
 export interface Opened { graph: Graph; title: string; problems: Problem[]; fields: Field[]; notes: string[]; models: ModelHint[]; download: ModelHint[] }
 export interface Edited { graph: Graph; summary: string; problems: Problem[]; diff: Diff; fields: Field[] }
-export interface LookedUp { name: string; folder: string; url: string; bytes: number; licence: string; repo: string; gated: boolean; there: boolean; limited: string | null }
-export interface Template { name: string; title: string; description: string; task: Task; group: string; models: string[]; tags: string[]; size: number; minComfy: string; date: string; usage: number; customNodes: string[]; takesPicture: boolean }
+export interface LookedUp { name: string; folder: string; url: string; bytes: number; licence: string; repo: string; gated: boolean; there: boolean; /** Its repository does not have it any more. */ gone: boolean; limited: string | null }
+/** A model or workflow that came out lately; `recipe` once it is one of the studio's. */
+export interface Arrival { name: string; title: string; description: string; task: Making; models: string[]; date: string; size: number; minComfy: string; recipe: string | null; old: boolean }
+export interface Template { name: string; title: string; description: string; task: Task; group: string; models: string[]; tags: string[]; size: number; minComfy: string; date: string; usage: number; customNodes: string[]; takesPicture: boolean; /** Only in the library online. */ online?: boolean; /** Wants a newer ComfyUI than the one here. */ old?: boolean }
 export interface Pack { id: string; name: string; author: string; description: string; repository: string; licence: string; version: string; downloads: number; stars: number; packages: string[]; flagged: boolean; nodes: string[]; there: boolean }
 export interface InputSpec { name: string; type: string; required: boolean; options?: (string | number | boolean)[]; default?: unknown; min?: number; max?: number; step?: number; multiline?: boolean; tooltip?: string; upload?: string; connectOnly?: boolean; viewOnly?: boolean; dynamic?: { key: string; inputs: InputSpec[] }[]; grows?: { names: string[] | null; prefix: string; min: number; max: number; type: string } }
 export interface NodeSpec { name: string; title: string; description: string; category: string; inputs: InputSpec[]; outputs: { type: string; name: string }[]; output: boolean; module: string; paid: boolean }
@@ -68,7 +73,7 @@ export interface Offer { vendor: Vendor; version: string; name: string; url: str
 
 const ROOT = "/api/comfyui";
 /** Every refusal has both languages and a code; the host's error object keeps the whole answer in `payload`. */
-export interface Refusal extends Error { code?: string; payload?: { error?: string; errorEn?: string; problems?: Problem[]; family?: string } }
+export interface Refusal extends Error { code?: string; payload?: { error?: string; errorEn?: string; problems?: Problem[]; family?: string; site?: "civitai" | "huggingface" } }
 export const refusalText = (cause: unknown, locale: "zh" | "en"): string => {
   const error = cause as Refusal;
   return locale === "en" && error.payload?.errorEn ? error.payload.errorEn : error instanceof Error ? error.message : String(cause);
@@ -90,7 +95,10 @@ export const api = {
   download: (body: { files?: string[]; hints?: ModelHint[]; accepted?: boolean }) => post<{ started: number }>(`${ROOT}/downloads`, { ...body, confirmed: true }),
   stopDownload: (id: string) => post<unknown>(`${ROOT}/downloads/${id}/cancel`, {}),
   clearDownload: (id: string) => del<unknown>(`${ROOT}/downloads/${id}`),
-  templates: (q: string, task: string, language: string, signal?: Signal) => get<{ total: number; templates: Template[] }>(`${ROOT}/templates${query({ q, task, language })}`, signal),
+  templates: (q: string, task: string, language: string, signal?: Signal) => get<{ total: number; at: number | null; live: boolean; templates: Template[] }>(`${ROOT}/templates${query({ q, task, language })}`, signal),
+  arrivals: (language: string, fresh = false, signal?: Signal) => get<{ arrivals: Arrival[]; at: number | null; live: boolean }>(`${ROOT}/community${query({ language, fresh: fresh ? 1 : undefined })}`, signal),
+  adopt: (name: string) => post<{ recipe: string; family: string; task: Making }>(`${ROOT}/community/adopt`, { name }),
+  forget: (recipe: string) => post<unknown>(`${ROOT}/community/forget`, { recipe }),
   openTemplate: (name: string) => post<Opened>(`${ROOT}/templates/open`, { name }),
   open: (workflow: unknown, title: string) => post<Opened>(`${ROOT}/open`, { workflow, title }),
   packs: (nodes: string[]) => post<{ packs: Pack[]; unknown: string[]; installable: boolean }>(`${ROOT}/packs/find`, { nodes }),
@@ -115,15 +123,16 @@ export const previewUrl = (job: Job): string => `${ROOT}/jobs/${job.id}/preview?
 export const inputUrl = (name: string): string => `${ROOT}/input?name=${encodeURIComponent(name)}`;
 
 const PIECE = 675_000;
-/** Send a file in pieces, because one request may carry a megabyte. */
-export async function upload(file: Blob, signal?: AbortSignal): Promise<{ name: string; media: "image" | "video" }> {
+export const upload = (file: Blob, signal?: AbortSignal): Promise<{ name: string; media: "image" | "video" }> => inPieces(`${ROOT}/uploads`, file, {}, signal);
+/** Send a file in pieces, because one request may carry a megabyte. The answer is the one to the last piece. */
+export async function inPieces<T>(path: string, file: Blob, more: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   const bytes = new Uint8Array(await file.arrayBuffer()), total = Math.max(1, Math.ceil(bytes.length / PIECE)), id = crypto.randomUUID();
-  let last: { name: string; media: "image" | "video" } | null = null;
+  let last: T | null = null;
   for (let index = 0; index < total; index += 1) {
     const piece = bytes.subarray(index * PIECE, (index + 1) * PIECE);
     let text = "";
     for (let at = 0; at < piece.length; at += 32_768) text += String.fromCharCode(...piece.subarray(at, at + 32_768));
-    last = await post<{ name: string; media: "image" | "video" }>(`${ROOT}/uploads`, { id, index, total, data: btoa(text) }, signal);
+    last = await post<T>(path, { id, index, total, data: btoa(text), ...more }, signal);
   }
   return last!;
 }

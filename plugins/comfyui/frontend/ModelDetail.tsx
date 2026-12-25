@@ -1,12 +1,14 @@
 /** One model: why it suits this computer or not, what it may be used for, its files, and the way into a workflow. */
 import { useState } from "react";
-import { ArrowRight, Check, Download, ExternalLink, FileJson } from "lucide-react";
+import { ArrowRight, Check, Download, ExternalLink, FileJson, Trash2, Waves } from "lucide-react";
 import { api, isNumberSpec, type Machine, type Models, type Recipe } from "./api";
 import { gigabytes, useTr } from "./i18n";
+import { loraApi } from "./loraApi";
 import { boardOf, fitSentence, precisionOf, ROLES, scoreWords, speedWords, type Role } from "./modelWords";
-import { remember, showWorkflow, useStudio } from "./studio";
-import { Button, Notice, useAction } from "./ui";
+import { remember, showLoras, showWorkflow, useStudio } from "./studio";
+import { Button, Notice, useAction, useLoad } from "./ui";
 import { TASK_WORDS } from "./words";
+import { openInDrawer } from "./WorkflowDrawer";
 import { NO_WORDS, withoutStandIn } from "./workflowFile";
 
 /** What lies in video memory while it draws, against what the card has. */
@@ -23,7 +25,7 @@ function Load({ recipe, machine }: { recipe: Recipe; machine: Machine }) {
 }
 
 export function ModelDetail({ recipe, best, models, role }: { recipe: Recipe; best: Recipe | undefined; models: Models; role: Role | null }) {
-  const { l, pick } = useTr(), { status, getModels } = useStudio(), act = useAction(), [shown, setShown] = useState(false), family = models.families.find((row) => row.id === recipe.family)!, { licence } = family, board = boardOf(models, recipe.task), ready = status.engine.state === "running";
+  const { l, pick } = useTr(), { status, getModels, reloadModels } = useStudio(), act = useAction(), [shown, setShown] = useState(false), family = models.families.find((row) => row.id === recipe.family)!, { licence } = family, board = boardOf(models, recipe.task), ready = status.engine.state === "running", market = useLoad((signal) => loraApi.targets(false, signal), []);
   const files = recipe.uses.map((id) => models.files[id]!), open = recipe.missing.filter((id) => !models.files[id]!.gated), settings = [recipe.params.width && `${recipe.defaults.width}×${recipe.defaults.height}`, isNumberSpec(recipe.params.seconds) && l(`${recipe.defaults.seconds} 秒`, `${recipe.defaults.seconds} s`), recipe.defaults.turbo ? l("快速模式", "fast mode") : isNumberSpec(recipe.params.steps) && l(`${recipe.defaults.steps} 步`, `${recipe.defaults.steps} steps`)].filter(Boolean).join(" · ");
   const others = Object.values(recipe.parts).flatMap((options) => options.length > 1 ? options.map((id) => models.files[id]!) : []).filter((file, _, all) => all.filter((row) => row.folder === file.folder).length > 1);
   const use = (): void => { remember({ view: "create", task: recipe.task, recipe: recipe.id, plan: null }); if (recipe.missing.length) getModels({ files: recipe.missing }); };
@@ -31,8 +33,9 @@ export function ModelDetail({ recipe, best, models, role }: { recipe: Recipe; be
   const mark = role && ROLES.find((row) => row.id === role)!;
   return <article className="xn-cu-model" aria-label={family.name}>
     <header><div><small>{mark ? `${mark.mark} ${pick(mark.name)} · ` : ""}{pick(TASK_WORDS[recipe.task].name)}</small><h3>{family.name}</h3><p>{pick(family.summary)}</p></div>
-      <div className="xn-cu-row"><Button kind="main" icon={recipe.missing.length ? <Download size={14} aria-hidden="true" /> : <ArrowRight size={14} aria-hidden="true" />} disabled={recipe.lacks.length > 0} onClick={use}>{recipe.missing.length ? l(`用这个（下载 ${gigabytes(recipe.missingBytes)}）`, `Use this (get ${gigabytes(recipe.missingBytes)})`) : l("用这个", "Use this")}</Button><Button icon={<FileJson size={14} aria-hidden="true" />} disabled={!ready} title={ready ? undefined : l("启动 ComfyUI 以后可以看", "Available once ComfyUI runs")} busy={act.busy === "look"} onClick={look}>{l("看工作流", "See the workflow")}</Button></div></header>
+      <div className="xn-cu-row"><Button kind="main" icon={recipe.missing.length ? <Download size={14} aria-hidden="true" /> : <ArrowRight size={14} aria-hidden="true" />} disabled={recipe.lacks.length > 0} onClick={use}>{recipe.missing.length ? l(`用这个（下载 ${gigabytes(recipe.missingBytes)}）`, `Use this (get ${gigabytes(recipe.missingBytes)})`) : l("用这个", "Use this")}</Button><Button icon={<FileJson size={14} aria-hidden="true" />} disabled={!ready} title={ready ? undefined : l("启动 ComfyUI 以后可以看", "Available once ComfyUI runs")} busy={act.busy === "look"} onClick={look}>{l("看工作流", "See the workflow")}</Button>{market.data?.targets.some((row) => row.id === family.id) && <Button kind="quiet" icon={<Waves size={14} aria-hidden="true" />} onClick={() => showLoras(family.id)}>{l("找 LoRA", "Find LoRAs")}</Button>}</div></header>
     {act.error && <Notice tone="error" onClose={act.clear}>{act.error}</Notice>}
+    {family.learned && <Notice action={<><Button disabled={!ready} busy={act.busy === "open"} onClick={() => { void act.run("open", async () => openInDrawer({ ...await api.openTemplate(recipe.template!), title: pick(recipe.title) })); }}>{l("打开官方原版", "Open the official one")}</Button><Button kind="quiet" icon={<Trash2 size={14} aria-hidden="true" />} busy={act.busy === "forget"} onClick={() => { void act.run("forget", async () => { await api.forget(recipe.id); remember({ model: null }); reloadModels(); }); }}>{l("从列表去掉", "Remove from the list")}</Button></>}>{l(`${family.learned} 自动从官方模板整理的，还没有人核对过。结果不对的话，可以直接用官方原版。显存只是粗略估计。`, `Made from an official template on ${family.learned} without anyone checking it. If the result is off, use the official workflow as it is. Its memory needs are a rough guess.`)}</Notice>}
     {recipe.lacks.length > 0 && <Notice tone="warn" action={<Button onClick={() => remember({ view: "engine" })}>{l("去引擎", "Open Engine")}</Button>}>{fitSentence(recipe, models.machine, l)}{l("。更新 ComfyUI 以后就能用。", ". It works after ComfyUI is updated.")}</Notice>}
     <div className="xn-cu-model__columns">
       <section><h4>{l("跑不跑得动", "Whether it runs")}</h4><p data-fit={recipe.fit}>{fitSentence(recipe, models.machine, l)}{l("。", ".")}</p><Load recipe={recipe} machine={models.machine} /></section>

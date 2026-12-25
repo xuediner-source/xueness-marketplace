@@ -1,4 +1,4 @@
-import { CATALOGUE } from "./catalogue.ts";
+import { CATALOGUE, type CatalogueFile } from "./catalogue.ts";
 
 /**
  * Model files the recipes use. Those listed here belong to the recipes written by hand; the rest come from the
@@ -59,7 +59,12 @@ export type FileId = string;
 const same = new Map(Object.entries(FILES).map(([id, row]) => [`${row.folder}/${row.name}`, id]));
 /** The catalogue names files by folder; one that is listed above keeps its own name, and its open address. */
 export const canonicalFile = (id: string): FileId => same.get(id) ?? id;
-export const MODEL_FILES: Readonly<Record<FileId, ModelFile>> = Object.fromEntries([
+const ALL: Record<FileId, ModelFile> = Object.fromEntries([
   ...Object.entries(FILES).map(([id, row]) => [id, { id, ...row }] as const), ...CATALOGUE.files.filter((row) => !same.has(row.id)).map((row) => [row.id, row] as const),
 ]);
+/** Grows with models that came out later, and follows what Hugging Face says about a file when it is downloaded. */
+export const MODEL_FILES: Readonly<Record<FileId, ModelFile>> = ALL;
+export function addFile(row: CatalogueFile): void { if (!ALL[canonicalFile(row.id)]) ALL[row.id] = row; }
+/** The file was uploaded again, or moved: what counts is what is there now. */
+export function refreshFile(id: FileId, now: Partial<Pick<ModelFile, "url" | "repo" | "bytes" | "sha256" | "gated">>): void { if (ALL[id]) ALL[id] = { ...ALL[id], ...now }; }
 export const isFileId = (id: unknown): id is FileId => typeof id === "string" && Object.hasOwn(MODEL_FILES, id);

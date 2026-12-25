@@ -8,9 +8,14 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync,
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { once } from "node:events";
 import { ComfyError, GB, text, type Dict, type Text } from "./types.ts";
+import { askSite, noHeaders, publicAddress, type HeadersFor } from "./web.ts";
 
 export type DownloadState = "waiting" | "running" | "checking" | "done" | "failed" | "cancelled";
-export interface DownloadItem { name: string; url: string; bytes: number; sha256: string; target: string; folder: string }
+export interface DownloadItem {
+  name: string; url: string; bytes: number; sha256: string; target: string; folder: string;
+  /** A last look at the finished part file, after its SHA-256 matched. When it throws, the file is removed. */
+  check?(path: string): Promise<void>;
+}
 export interface Download extends DownloadItem {
   id: string;
   state: DownloadState;
@@ -20,11 +25,9 @@ export interface Download extends DownloadItem {
   problem: { code: string; text: Text } | null;
 }
 
-/** Where files may come from: the hosts of the built-in lists and of the official templates. */
-const HOSTS: readonly RegExp[] = [/^huggingface\.co$/u, /(?:^|\.)hf\.co$/u, /^cdn-lfs[\w-]*\.huggingface\.co$/u, /^github\.com$/u, /^(?:objects|release-assets)\.githubusercontent\.com$/u, /^cdn\.comfy\.org$/u, /^civitai\.com$/u];
-export function allowedSource(url: string): boolean {
-  try { const parsed = new URL(url); return parsed.protocol === "https:" && !parsed.username && !parsed.password && parsed.port === "" && HOSTS.some((host) => host.test(parsed.hostname)); } catch { return false; }
-}
+/** Where files may come from: the sites of the built-in lists, of the official templates and of the LoRA market. */
+const HOSTS: readonly RegExp[] = [/^huggingface\.co$/u, /(?:^|\.)hf\.co$/u, /^cdn-lfs[\w-]*\.huggingface\.co$/u, /^github\.com$/u, /^(?:objects|release-assets)\.githubusercontent\.com$/u, /^cdn\.comfy\.org$/u, /^civitai\.com$/u, /^(?:www\.)?modelscope\.cn$/u];
+export const allowedSource = (url: string): boolean => publicAddress(url) !== null && HOSTS.some((host) => host.test(new URL(url).hostname));
 /** Leave the disk some room: a full system disk breaks more than a download. */
 const SPARE = 2 * GB;
 export function freeSpace(path: string): number | null {
@@ -34,7 +37,7 @@ export function freeSpace(path: string): number | null {
 }
 export const inside = (root: string, path: string): boolean => { const tail = relative(resolve(root), resolve(path)); return tail !== "" && !tail.startsWith("..") && !isAbsolute(tail); };
 
-async function digest(path: string, signal: AbortSignal): Promise<string> {
+export async function digest(path: string, signal: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path, { highWaterMark: 4 * 1024 * 1024, signal })) hash.update(chunk as Buffer);
   return hash.digest("hex");
@@ -45,13 +48,15 @@ export class Downloads {
   private readonly aborts = new Map<string, AbortController>();
   private readonly changed: () => void;
   private readonly fetcher: typeof fetch;
+  private readonly headers: HeadersFor;
   private busy = false;
   private closed = false;
   onDone: (item: Download) => void = () => undefined;
 
-  constructor(changed: () => void, fetcher: typeof fetch = fetch) { this.changed = changed; this.fetcher = fetcher; }
+  /** `headers`: the user's own key for a site, told only when it asks. */
+  constructor(changed: () => void, fetcher: typeof fetch = fetch, headers: HeadersFor = noHeaders) { this.changed = changed; this.fetcher = fetcher; this.headers = headers; }
 
-  view(): Dict[] { return this.list.map(({ url, target, sha256: _sha, ...row }) => ({ ...row, target, source: new URL(url).hostname })); }
+  view(): Dict[] { return this.list.map(({ url, target, sha256: _sha, check: _check, ...row }) => ({ ...row, target, source: new URL(url).hostname })); }
   get running(): boolean { return this.list.some((row) => ["waiting", "running", "checking"].includes(row.state)); }
 
   /** Queue files one after another. Refused as a whole when the disk cannot hold them. */
@@ -111,6 +116,8 @@ export class Downloads {
         row.received = 0;
         fail("bad_checksum", "文件内容和官方的不一致，已经删掉。请再下载一次", "The file does not match the official one and was removed. Download it again");
       } else {
+        try { await row.check?.(`${row.target}.part`); } catch (error) { rmSync(`${row.target}.part`, { force: true }); row.received = 0; throw error; }
+        if (abort.signal.aborted) throw new Error("cancelled");
         renameSync(`${row.target}.part`, row.target);
         row.state = "done"; row.received = row.bytes;
         this.onDone(row);
@@ -130,7 +137,7 @@ export class Downloads {
     if (from > row.bytes && row.bytes > 0) { rmSync(part, { force: true }); from = 0; }
     row.received = from;
     if (from === row.bytes && from > 0) return;
-    const response = await this.follow(row.url, { signal, ...(from > 0 ? { headers: { range: `bytes=${from}-` } } : {}) });
+    const response = await this.follow(row, { signal, ...(from > 0 ? { headers: { range: `bytes=${from}-` } } : {}) });
     if (response.status === 401 || response.status === 403) throw new ComfyError(403, "needs_account", "这个文件要先在它的网页上登录并同意条款，请用浏览器下载后放进模型文件夹", "This file needs an account that accepted its terms. Download it in a browser and put it in the model folder");
     if (response.status === 404) throw new ComfyError(404, "file_gone", "网上已经没有这个文件", "The file is no longer online");
     if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
@@ -138,10 +145,13 @@ export class Downloads {
     if (!resumed) { from = 0; row.received = 0; }
     if (!row.bytes) row.bytes = from + Number(response.headers.get("content-length") ?? 0);
     const file = createWriteStream(part, { flags: resumed ? "a" : "w" });
+    // One listener for the whole file: a new one for every pause would pile up over a long download.
+    const broken = once(file, "error").then(([error]) => { throw error; });
+    broken.catch(() => undefined);
     let mark = Date.now(), counted = 0;
     try {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-        if (!file.write(chunk)) await Promise.race([once(file, "drain"), once(file, "error").then(([error]) => { throw error; })]);
+        if (!file.write(chunk)) await Promise.race([once(file, "drain"), broken]);
         row.received += chunk.byteLength; counted += chunk.byteLength;
         const now = Date.now();
         if (now - mark >= 700) { row.speed = Math.round(counted / ((now - mark) / 1000)); mark = now; counted = 0; this.changed(); }
@@ -149,11 +159,14 @@ export class Downloads {
     } finally { await new Promise<void>((done, failed) => { file.once("error", failed); file.end(() => { done(); }); }); }
     if (row.bytes && row.received < row.bytes) throw new Error("the connection ended early");
   }
-  /** Redirects are followed by hand, so every hop stays on an allowed host. */
-  private async follow(url: string, init: RequestInit): Promise<Response> {
+  /**
+   * Redirects are followed by hand. Sites change where they store files whenever they like, so a file that is checked
+   * against a digest afterwards may come from wherever its site sends us; any other one only from known storage.
+   */
+  private async follow({ url, sha256, check }: Download, init: RequestInit & { headers?: Record<string, string> }): Promise<Response> {
     for (let hop = 0, at = url; hop < 6; hop += 1) {
-      if (!allowedSource(at)) throw new ComfyError(400, "bad_source", "下载地址转到了不认识的网站，已经停下", "The download was sent on to an unknown site, so it was stopped");
-      const response = await this.fetcher(at, { ...init, redirect: "manual" }), next = response.headers.get("location");
+      if (!(hop > 0 && (sha256 || check) ? publicAddress(at) : allowedSource(at))) throw new ComfyError(400, "bad_source", "下载地址转到了不认识的网站，已经停下", "The download was sent on to an unknown site, so it was stopped");
+      const response = await askSite(this.fetcher, at, { ...init, redirect: "manual" }, this.headers), next = response.headers.get("location");
       if (response.status < 300 || response.status >= 400 || !next) return response;
       await response.body?.cancel();
       at = new URL(next, at).href;

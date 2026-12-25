@@ -12,7 +12,7 @@ The node wiring of the recipes written by hand (`src/recipes-image.ts`, `src/rec
 [Comfy-Org/workflow_templates](https://github.com/Comfy-Org/workflow_templates). The workflows in `assets/catalog.json`
 are templates of that library, simplified by `scripts/build-catalog.ts`: selectors and bundled prompt writers are taken
 out and sample texts and pictures removed. The default negative prompts are the ones in those templates. The rest of the
-template library is read from the user's own ComfyUI.
+template library is read from the user's own ComfyUI and from that repository.
 
 > MIT License
 >
@@ -42,3 +42,23 @@ the catalogue gives; scores marked as derived name what they were carried over f
 
 No model is included. Each model has its own licence, shown before a download. MiniMax H3 is licensed under the
 MiniMax H3 Community License Agreement, Copyright © 2026 MiniMax. All Rights Reserved.
+
+## Training
+
+The trainers are separate programs; none of their code is in this package.
+
+[ai-toolkit](https://github.com/ostris/ai-toolkit) (MIT License, Copyright (c) 2024 Ostris, LLC) is reached over its HTTP
+interface on the user's computer. The job `src/toolkit.ts` hands over uses the field names and usual values of its own
+page, and the settings of each model are read from the copy the user runs. ComfyUI's training nodes are used like any
+others, through a workflow.
+
+How often each picture should be seen, and training past that point to choose among saves, follows the published source
+of [Civitai](https://github.com/civitai/civitai)'s Training Studio (Apache License 2.0). The instructions for captions are
+this plugin's own.
+
+## Community LoRAs
+
+No LoRA is included. The LoRA market reads the public interfaces of [Civitai](https://civitai.com),
+[Hugging Face](https://huggingface.co) and [ModelScope](https://modelscope.cn). Names, descriptions and covers belong to
+their authors and are shown as those sites give them. Each LoRA has its own licence, shown before it is installed. This
+plugin is not affiliated with any of these sites.

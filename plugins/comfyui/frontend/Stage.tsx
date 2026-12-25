@@ -1,10 +1,11 @@
 /** The dark plate in the middle: the drawing in progress, the result, or what went wrong. */
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Clapperboard, Dices, Download, Eraser, Maximize2, Pencil, Repeat2, RotateCcw, Star, Workflow, X, ZoomIn } from "lucide-react";
+import { ArrowUpRight, Clapperboard, Dices, Download, Eraser, Maximize2, Pencil, Repeat2, RotateCcw, ScanSearch, Star, Workflow, X, ZoomIn } from "lucide-react";
 import { api, inputUrl, outputUrl, previewUrl, type Job, type Output, type Task } from "./api";
 import { DiffusionFigure, Schedule } from "./DiffusionFigure";
 import { duration, useTr } from "./i18n";
 import { ProblemCard } from "./Problems";
+import { ReverseDialog, type ReverseSource } from "./ReverseDialog";
 import { remember, showWorkflow, useMemory, useStudio } from "./studio";
 import { Button, Dialog, IconButton, Notice, useAction } from "./ui";
 import { STATE_WORDS, TASK_WORDS } from "./words";
@@ -83,7 +84,7 @@ export function useJobActions(job: Job) {
   };
 }
 
-function Result({ job }: { job: Job }) {
+function Result({ job, onReverse }: { job: Job; onReverse(source: ReverseSource): void }) {
   const { l } = useTr(), { act, goOn, again, favourite, openWorkflow, reuse } = useJobActions(job), [index, setIndex] = useState(0), [large, setLarge] = useState(false), [before, setBefore] = useState(false);
   const output = job.outputs[Math.min(index, job.outputs.length - 1)]!, still = output.media === "image", source = job.params?.images[0], took = job.startedAt && job.finishedAt ? duration(job.finishedAt - job.startedAt) : null;
   useEffect(() => { setIndex(0); setBefore(false); }, [job.id]);
@@ -109,6 +110,7 @@ function Result({ job }: { job: Job }) {
         <Button icon={<Eraser size={14} aria-hidden="true" />} busy={act.busy === "use-inpaint"} onClick={() => goOn(at, "inpaint")}>{l("局部重画", "Repaint a part")}</Button>
         <Button icon={<ZoomIn size={14} aria-hidden="true" />} busy={act.busy === "use-upscale"} onClick={() => goOn(at, "upscale")}>{l("放大", "Upscale")}</Button>
         <Button icon={<Clapperboard size={14} aria-hidden="true" />} busy={act.busy === "use-i2v"} onClick={() => goOn(at, "i2v")}>{l("让它动起来", "Animate")}</Button>
+        <Button icon={<ScanSearch size={14} aria-hidden="true" />} onClick={() => onReverse({ url: outputUrl(job.id, at), name: output.filename })}>{l("反推提示词", "Get its prompt")}</Button>
       </>}
       {output.media === "video" && <Button icon={<ZoomIn size={14} aria-hidden="true" />} busy={act.busy === "use-vupscale"} onClick={() => goOn(at, "vupscale")}>{l("放大视频", "Upscale the video")}</Button>}
     </div>
@@ -126,7 +128,7 @@ function Cancelled({ job }: { job: Job }) {
 }
 
 export function Stage({ thinking }: { thinking: boolean }) {
-  const { l, pick } = useTr(), { status } = useStudio(), { shown, request, task } = useMemory();
+  const { l, pick } = useTr(), { status } = useStudio(), { shown, request, task } = useMemory(), [reversing, setReversing] = useState<ReverseSource | null>(null);
   const job = (shown ? status.jobs.find((row) => row.id === shown) : null) ?? status.jobs.find((row) => row.state === "running") ?? status.jobs[0] ?? null;
   const active = job && ["waiting", "queued", "running"].includes(job.state);
   if (thinking || !job || (!active && !job.outputs.length && !job.problem && job.state !== "cancelled")) return <section className="xn-cu-stage xn-ph-dark" aria-label={l("画面", "Stage")} data-idle={!thinking || undefined}>
@@ -134,8 +136,9 @@ export function Stage({ thinking }: { thinking: boolean }) {
     <div className="xn-cu-stage__idle">{thinking ? <><strong>{l("文本模型正在想怎么画", "The text model is working out how to draw it")}</strong><span>{l("写提示词、选工作流、定尺寸", "Writing the prompt, choosing the workflow, setting the size")}</span></>
       : <><strong className="xn-ph-formula">dx = [ f − g² ∇log p<sub>t</sub>(x) ] dt + g dw̄</strong><span>{task ? pick(TASK_WORDS[task].hint) : l("噪点一步步退去，画面就留下来。先说一句你想要什么", "Noise fades step by step and a picture remains. Say what you want")}</span></>}</div>
   </section>;
-  return <section className="xn-cu-stage xn-ph-dark" aria-label={l("画面", "Stage")} data-state={job.state}>
-    {active ? <Working job={job} /> : job.state === "done" ? <Result job={job} />
+  // The dialog stays outside the plate, whose dark buttons would vanish on it.
+  return <><section className="xn-cu-stage xn-ph-dark" aria-label={l("画面", "Stage")} data-state={job.state}>
+    {active ? <Working job={job} /> : job.state === "done" ? <Result job={job} onReverse={setReversing} />
       : job.problem ? <ProblemCard problem={job.problem} job={job} /> : <Cancelled job={job} />}
-  </section>;
+  </section>{reversing && <ReverseDialog source={reversing} onClose={() => setReversing(null)} />}</>;
 }

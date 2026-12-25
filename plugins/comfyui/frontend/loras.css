@@ -1,0 +1,70 @@
+@layer plugins {
+/* The LoRA market: cards, the list on this computer, the review in steps, the figure. */
+.xn-cu-loras { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.xn-cu-loras h3 { font-size: 14px; font-weight: 600; }
+.xn-cu-loras__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.xn-cu-loras__bar > label { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.xn-cu-loras__bar > label > span { flex: none; color: var(--fg-muted); font-size: 12.5px; }
+.xn-cu-loras__bar > input { flex: 1 1 180px; }
+.xn-cu-loras > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.xn-cu-loras > section > .xn-cu-btn { justify-self: center; }
+.xn-cu-loras__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 178px), 1fr)); gap: 12px; }
+.xn-cu-loras__grid[aria-busy="true"] { opacity: .55; }
+.xn-cu-loracard { display: grid; grid-template-rows: auto 1fr; width: 100%; height: 100%; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-card); text-align: left; overflow: hidden; cursor: pointer; }
+.xn-cu-loracard:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.xn-cu-loracover { display: block; width: 100%; aspect-ratio: 4 / 3; border-bottom: 1px solid var(--border); background: var(--bg-subtle); object-fit: cover; }
+.xn-cu-loracover path { fill: none; stroke: var(--fg-muted); stroke-width: 1.1; }
+.xn-cu-loracard > span { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 9px 12px 11px; }
+.xn-cu-loracard strong { display: -webkit-box; font-weight: 600; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.xn-cu-loracard small { color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.xn-cu-marks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.xn-cu-marks > i { padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 9px; color: var(--fg-subtle); font-size: 11px; font-style: normal; line-height: 18px; white-space: nowrap; }
+.xn-cu-marks > i[data-tone="here"] { border-color: var(--fg); background: var(--fg); color: var(--bg-card); }
+.xn-cu-marks > i[data-tone="warn"] { border-color: var(--warn-border); color: var(--warn-fg, var(--fg)); }
+
+.xn-cu-lorahave > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 11px 0; border-top: 1px solid var(--border); }
+.xn-cu-lorahave > li > div:first-child { display: grid; flex: 1 1 260px; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.xn-cu-lorahave small { color: var(--fg-muted); }
+
+.xn-cu-lora { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; overflow-wrap: anywhere; }
+.xn-cu-lora > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.xn-cu-lora__head { display: grid; gap: 14px; }
+.xn-cu-lora__head > .xn-cu-loracover { max-width: 260px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.xn-cu-lora__words { max-height: 190px; overflow: auto; color: var(--fg-subtle); white-space: pre-wrap; }
+.xn-cu-lora__facts { display: grid; gap: 6px; }
+.xn-cu-lora__facts > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; }
+.xn-cu-lora__facts dt { color: var(--fg-muted); }
+.xn-cu-lorafig { display: grid; gap: 6px; }
+.xn-cu-lorafig > svg { width: 100%; height: auto; }
+.xn-cu-lorafig path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.xn-cu-lorafig__base { stroke: var(--fg-muted); stroke-width: 1; stroke-dasharray: 2 4; }
+.xn-cu-lorafig__moved { stroke: var(--fg); stroke-width: 1.7; }
+.xn-cu-lorafig rect { fill: var(--fg); }
+.xn-cu-lorafig line { stroke: var(--border-strong); }
+.xn-cu-lorafig > figcaption { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--fg-muted); font-size: 12px; }
+
+.xn-cu .xn-cu-steps { display: grid; gap: 0; }
+.xn-cu .xn-cu-steps > li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--border); }
+.xn-cu-steps > li > i { display: grid; place-items: center; box-sizing: border-box; width: 26px; height: 26px; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--fg-muted); font-size: 12px; font-style: normal; }
+.xn-cu-steps > li[data-now] > i { border-color: var(--fg); color: var(--fg); }
+.xn-cu-steps > li[data-done] > i { border-color: var(--fg); background: var(--fg); color: var(--bg-card); }
+.xn-cu-steps > li > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; }
+.xn-cu-steps h4 { font-size: 13px; font-weight: 600; line-height: 26px; }
+.xn-cu-steps > li > div > .xn-cu-btn { justify-self: start; }
+.xn-cu-steps select { flex: 1 1 200px; }
+.xn-cu-findings { display: grid; gap: 5px; }
+.xn-cu-findings > li { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 10px; }
+.xn-cu-findings b { font-size: 12px; font-weight: 600; line-height: 20px; }
+.xn-cu-findings > li[data-level="stop"] b { color: var(--error-fg, var(--error)); }
+.xn-cu-findings > li[data-level="care"] b { color: var(--warn-fg, var(--fg)); }
+.xn-cu-findings > li[data-level="fine"] b { color: var(--fg-muted); }
+.xn-cu .xn-cu-reasons { padding-left: 17px; list-style: disc; }
+.xn-cu-sign { display: grid; gap: 11px; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
+.xn-cu .xn-cu-sign > ol { display: grid; gap: 6px; padding-left: 20px; list-style: decimal; }
+.xn-cu-sign > label { display: flex; align-items: flex-start; gap: 9px; }
+.xn-cu-sign > label > input:not([type="checkbox"]) { flex: 1; }
+.xn-cu-sign > label > span { line-height: 1.6; }
+@container xn-cu (max-width: 620px) { .xn-cu-loras__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .xn-cu-loras__bar > label { width: 100%; } .xn-cu-loras__bar > label > select { flex: 1; } }
+@media (min-width: 720px) { .xn-cu-lora__head:has(> .xn-cu-loracover) { grid-template-columns: 220px minmax(0, 1fr); } }
+@media (max-width: 460px) { .xn-cu .xn-cu-steps > li { grid-template-columns: minmax(0, 1fr); } .xn-cu-steps > li > i { display: none; } }
+}

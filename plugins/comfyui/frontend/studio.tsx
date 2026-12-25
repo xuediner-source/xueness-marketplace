@@ -5,8 +5,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api, refusalText, type Diff, type Field, type Graph, type Making, type ModelHint, type Models, type Params, type Plan, type Problem, type Recipe, type Status, type Task } from "./api";
 import { useTr } from "./i18n";
+import type { SourceId } from "./loraApi";
 
-export type View = "create" | "works" | "models" | "learn" | "engine";
+export type View = "create" | "works" | "models" | "loras" | "learn" | "engine";
 export interface OpenWorkflow { graph: Graph; title: string; recipe: string | null; fields: Field[]; problems: Problem[]; diff: Diff | null; download: ModelHint[]; past: Graph[]; request: string; /** What the text model says it changed. */ note?: string; /** The jobs started from exactly this workflow. */ jobs?: string[] }
 export interface Memory {
   view: View;
@@ -29,8 +30,19 @@ export interface Memory {
   /** What the models page advises on, and the model looked at there; null is the recommended one. */
   modelTask: Making;
   model: string | null;
+  /** The LoRA market: for which model, from where, which words. */
+  loraTarget: string | null;
+  loraSource: SourceId;
+  loraSearch: string;
+  /** The text model that reviews LoRAs; null follows the studio's, empty is none. */
+  loraReviewer: string | null;
+  /** Finding a LoRA or making one, and the collection that is open. */
+  loraTab: "market" | "train";
+  trainSet: string | null;
+  /** The model that looks at pictures; null follows the studio's text model. */
+  eyes: string | null;
 }
-const EMPTY: Memory = { view: "create", request: "", task: null, recipe: null, params: {}, runs: 1, plan: null, workflow: null, settings: false, flow: false, shown: null, lesson: null, modelTask: "t2i", model: null };
+const EMPTY: Memory = { view: "create", request: "", task: null, recipe: null, params: {}, runs: 1, plan: null, workflow: null, settings: false, flow: false, shown: null, lesson: null, modelTask: "t2i", model: null, loraTarget: null, loraSource: "civitai", loraSearch: "", loraReviewer: null, loraTab: "market", trainSet: null, eyes: null };
 let memory: Memory = EMPTY;
 const listeners = new Set<() => void>();
 export function remember(patch: Partial<Memory> | ((now: Memory) => Partial<Memory>)): void {
@@ -109,6 +121,11 @@ export function useRecipe(): { recipe: Recipe | null; task: Task; recipes: Recip
 
 /** The models page, open at a task. */
 export const showModels = (task: Task, model: string | null = null): void => remember({ view: "models", modelTask: task === "custom" ? "t2i" : task, model });
+
+/** The LoRA market, open for a model. */
+export const showLoras = (target: string | null): void => remember({ view: "loras", loraTab: "market", loraTarget: target, loraSearch: "" });
+/** A collection to train from. */
+export const showTraining = (id: string): void => remember({ view: "loras", loraTab: "train", trainSet: id });
 
 /** Show a workflow beside the picture. */
 export const showWorkflow = (workflow: Omit<OpenWorkflow, "past" | "diff"> & { diff?: Diff | null }): void => remember({ view: "create", flow: true, workflow: { past: [], diff: null, ...workflow } });

@@ -1,0 +1,37 @@
+/* The LoRAs switched on for a run. */
+.xn-cu-rack { display: grid; gap: 12px; min-width: 0; font-size: 13px; }
+.xn-cu-rack > .xn-cu-btn { justify-self: start; }
+.xn-cu-rack ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.xn-cu-rack p { margin: 0; }
+.xn-cu-rack small { color: var(--fg-muted); font-size: 12px; font-weight: 400; }
+.xn-cu-rack__on { gap: 10px; }
+.xn-cu-rack__row { display: grid; gap: 6px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.xn-cu-rack__row[data-out] { border-style: dashed; }
+.xn-cu-rack__row[data-out] strong { color: var(--fg-muted); }
+.xn-cu-rack__name, .xn-cu-rack__strength { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.xn-cu-rack__name strong { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu-rack__trust { display: inline-flex; flex: none; align-items: center; gap: 4px; white-space: nowrap; }
+.xn-cu-rack__strength input[type="range"] { flex: 1; min-width: 0; }
+.xn-cu-rack__strength label i { font-size: 16px; }
+.xn-cu-rack__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.xn-cu-rack__why { display: flex; align-items: flex-start; gap: 6px; color: var(--fg-muted); font-size: 12.5px; }
+.xn-cu-rack__why svg { flex: none; margin-top: 3px; }
+.xn-cu-rack__words { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.xn-cu-rack__words button { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; min-height: 26px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-md); background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
+.xn-cu-rack__words button svg { flex: none; }
+.xn-cu-rack__words button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu-rack__words button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); }
+.xn-cu-rack__words button:disabled { color: var(--fg-muted); cursor: default; }
+.xn-cu-rack h4 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; font-size: 12.5px; font-weight: 600; }
+.xn-cu-rack__list { max-height: 220px; overflow: auto; }
+.xn-cu-rack .xn-cu-rack__list > li > button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.xn-cu-rack .xn-cu-rack__list > li > button:hover:not(:disabled) { background: var(--bg-hover); }
+.xn-cu-rack .xn-cu-rack__list > li > button:disabled { opacity: .55; cursor: default; }
+.xn-cu-rack__list button > svg { flex: none; }
+.xn-cu-rack__list button > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu-rack details > summary { padding: 4px 0; color: var(--fg-muted); font-size: 12.5px; cursor: pointer; }
+.xn-cu-rack details li { display: grid; padding: 5px 8px; color: var(--fg-muted); overflow-wrap: anywhere; }
+.xn-cu-rack :is(button, summary):focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+/* The menu spans the quick row, so it fits a narrow panel. */
+.xn-cu-menu.xn-cu-rackmenu { position: static; }
+.xn-cu-menu.xn-cu-rackmenu > div { right: 0; max-width: 460px; max-height: min(460px, 60vh); padding: 12px; }
