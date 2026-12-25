@@ -48,6 +48,8 @@ export interface Surroundings {
   /** The running ComfyUI's nodes, to notice models it is too old for. */
   table?: NodeTable | null;
   commercialOnly?: boolean;
+  /** The user's own key opens files that need an account. */
+  unlocked?: boolean;
   /** What a run took on this computer, by recipe. */
   seconds?: ReadonlyMap<string, number>;
 }
@@ -73,7 +75,7 @@ export function judge(recipe: Recipe, around: Surroundings): Candidate {
   // Judged with the files in use: a more precise one that is already here needs more memory than the recommended one.
   const demand = demandOf(recipe, params, used), fit = fitOf(demand, around.machine);
   return {
-    recipe, demand, fit, quality: qualityOf(recipe), files, uses: used, missing: absent, missingBytes: totalBytes(absent), ready: absent.length === 0, gated: absent.some((id) => MODEL_FILES[id]!.gated === true),
+    recipe, demand, fit, quality: qualityOf(recipe), files, uses: used, missing: absent, missingBytes: totalBytes(absent), ready: absent.length === 0, gated: !around.unlocked && absent.some((id) => MODEL_FILES[id]!.gated === true),
     lacks: around.table ? [...classesOf(recipe)].filter((name) => !around.table!.has(name)) : [], effort: demand.effort * slowdown(demand, around.machine),
   };
 }

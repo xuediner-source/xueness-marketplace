@@ -44,6 +44,8 @@ export interface Job {
   source: "panel" | "chat";
   favourite: boolean;
   engine: string | null;
+  /** The collection a LoRA is trained from: no piece of work, so it is not shown among them. */
+  training?: string;
 }
 
 const KEEP = 400;
@@ -86,6 +88,9 @@ export class Store {
     renameSync(temp, path);
   }
 
+  /** Keep an unreadable file under another name, for a person to look at. */
+  setAside(name: string): void { if (existsSync(join(this.root, name))) { try { renameSync(join(this.root, name), join(this.root, name.replace(/\.json$/u, `.damaged-${Date.now()}.json`))); } catch { /* keep going without it */ } } }
+
   settings(): Settings { return this.settingsCache ??= readSettings(this.read("settings.json") ?? DEFAULTS); }
   update(patch: Partial<Settings>): Settings {
     const next = readSettings({ ...this.settings(), ...patch });
@@ -98,7 +103,7 @@ export class Store {
     if (!this.jobs) {
       const raw = this.read("jobs.json");
       // A damaged history is set aside, never overwritten.
-      if (raw === null && existsSync(join(this.root, "jobs.json"))) { try { renameSync(join(this.root, "jobs.json"), join(this.root, `jobs.damaged-${Date.now()}.json`)); } catch { /* keep going with an empty list */ } }
+      if (raw === null) this.setAside("jobs.json");
       this.jobs = Array.isArray(raw) ? raw.flatMap((row) => { const job = readJob(row); return job ? [job] : []; }) : [];
     }
     return this.jobs;

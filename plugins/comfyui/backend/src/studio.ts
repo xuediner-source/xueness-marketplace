@@ -3,16 +3,22 @@
  * the agent tools share it, so a picture asked for in a chat shows in the panel and the other way round.
  */
 import { join, resolve } from "node:path";
+import { Accounts } from "./accounts.ts";
 import type { Machine, Surroundings } from "./catalog.ts";
 import { validPort, type ComfyClient } from "./client.ts";
+import { Community } from "./community.ts";
 import { chosenInstallation, Engine } from "./engine.ts";
+import { Hub } from "./hub.ts";
 import { JobTracker } from "./jobs.ts";
+import { LearnedModels } from "./learned.ts";
 import { Library } from "./library.ts";
 import { describeInstall, discover, inspect, type Installation } from "./locate.ts";
+import { LoraMarket } from "./loras.ts";
 import type { Message } from "./prompts.ts";
 import type { Installed } from "./recipes.ts";
 import { OFFICIAL, canInstall, vendorOf } from "./setup.ts";
 import { cleanArgs, readTextModel, Store, type Job, type Settings, type TextModel } from "./store.ts";
+import { Trainer } from "./train.ts";
 import { ComfyError, FINISHED, GB, isDict, type Dict } from "./types.ts";
 import { Work } from "./work.ts";
 
@@ -31,6 +37,8 @@ export interface StudioOptions extends HostPorts {
   fetcher?: typeof fetch;
 }
 
+/** Some services refuse a long answer limit outright instead of using what they have; GLM-4V-Flash takes at most 1024. The host may only say that the request failed. */
+const SHORT_ANSWER = 1000, TOO_LONG = /max_?\s?(?:output_?|completion_?|new_?)?tokens|request (?:failed|rejected)|request_rejected|rejected|refused|bad request|\b4(?:00|22)\b/iu;
 const COALESCE_MS = 120, MAX_WAIT_MS = 25_000, RECENT = 12, PROBE_PATIENCE_MS = 200;
 const LOOKING: Machine = { gpu: null, vram: null, ram: null, shared: false, source: "looking", cpuOnly: false };
 
@@ -40,6 +48,15 @@ export class Studio {
   readonly jobs: JobTracker;
   readonly library: Library;
   readonly work: Work;
+  readonly loras: LoraMarket;
+  /** What the sites say now: lists, files, and the user's keys for them. */
+  readonly community: Community;
+  readonly hub: Hub;
+  readonly accounts: Accounts;
+  /** Models that came out after this version. */
+  readonly learned: LearnedModels;
+  /** LoRAs of the user's own. */
+  readonly trainer: Trainer;
   readonly env: NodeJS.ProcessEnv;
   readonly managedRoot: string;
   private host: HostPorts = {};
@@ -62,8 +79,15 @@ export class Studio {
       onUp: (client) => { this.jobs.attach(client); void this.warm(client); },
       onDown: () => { this.library.forget(); this.jobs.engineGone(); },
     });
-    this.library = new Library(this, options.fetcher ?? fetch);
+    const fetcher = options.fetcher ?? fetch;
+    this.accounts = new Accounts(this.store, fetcher);
+    this.community = new Community(this.store, fetcher);
+    this.hub = new Hub(fetcher);
+    this.library = new Library(this, fetcher);
     this.work = new Work(this);
+    this.loras = new LoraMarket(this, fetcher);
+    this.learned = new LearnedModels(this);
+    this.trainer = new Trainer(this);
     this.lend(options);
   }
 
@@ -83,19 +107,24 @@ export class Studio {
     this.pending.unref();
   }
 
-  async ask(messages: Message[], maxOutputTokens: number): Promise<string | null> {
+  /** `model`: one the user picked for this question; without it the studio's own. */
+  async ask(messages: Message[], maxOutputTokens: number, model: TextModel | null = null): Promise<string | null> {
     if (!this.host.text) throw new ComfyError(409, "no_text_model", "还没有可用的文本模型，先在 Xueness 的模型设置里加一个，也可以自己写提示词直接画", "No text model is available. Add one in Xueness's model settings, or write the prompt yourself and draw directly");
-    try { return await this.host.text(this.textModel(), messages, maxOutputTokens); }
-    catch (error) {
+    if (model && !this.hasTextModel(model)) throw new ComfyError(409, "unknown_text_model", "选的文本模型已经不在了，请换一个", "The chosen text model is no longer there; pick another one");
+    const asked = model ?? this.textModel(), send = (limit: number): Promise<string | null> => this.host.text!(asked, messages, limit);
+    try {
+      try { return await send(maxOutputTokens); }
+      catch (error) { if (maxOutputTokens <= SHORT_ANSWER || !(error instanceof Error) || !TOO_LONG.test(error.message)) throw error; return await send(SHORT_ANSWER); }
+    } catch (error) {
       const why = error instanceof Error ? error.message.slice(0, 300) : "";
       throw new ComfyError(502, "text_model_failed", `文本模型没有回应：${why}`, `The text model did not answer: ${why}`);
     }
   }
   textModels(): { providerId: string; model: string | null; name: string; source?: string }[] { try { return this.host.textModels?.() ?? []; } catch { return []; } }
+  private hasTextModel(model: TextModel): boolean { return this.textModels().some((row) => row.providerId === model.providerId && (model.model === null || row.model === model.model)); }
   /** The user's choice while it still exists; otherwise the first one there is. */
   textModel(): TextModel | null {
-    const list = this.textModels(), chosen = this.store.settings().textModel;
-    const kept = chosen && list.find((row) => row.providerId === chosen.providerId && (chosen.model === null || row.model === chosen.model));
+    const list = this.textModels(), chosen = this.store.settings().textModel, kept = chosen !== null && this.hasTextModel(chosen);
     return kept ? chosen : list[0] ? { providerId: list[0].providerId, model: list[0].model } : null;
   }
 
@@ -133,7 +162,7 @@ export class Studio {
     const times = new Map<string, number[]>();
     for (const job of this.store.list()) if (job.state === "done" && job.recipe && job.startedAt && job.finishedAt) { const row = times.get(job.recipe) ?? []; if (row.length < 5) times.set(job.recipe, [...row, (job.finishedAt - job.startedAt) / 1000]); }
     return {
-      machine: await this.machine(), installed, table: this.engine.client?.cachedTable ?? null, commercialOnly: this.store.settings().commercialOnly,
+      machine: await this.machine(), installed, table: this.engine.client?.cachedTable ?? null, commercialOnly: this.store.settings().commercialOnly, unlocked: this.accounts.has("huggingface"),
       seconds: new Map([...times].map(([id, row]) => [id, [...row].sort((a, b) => a - b)[Math.floor(row.length / 2)]!])),
     };
   }
@@ -204,8 +233,9 @@ export class Studio {
       },
       machine, installation: installation ? describeInstall(installation) : null, vendor: vendorOf(machine.gpu), canInstall: canInstall(), official: OFFICIAL,
       settings: { ...settings, textModel: this.textModel() }, textModels: this.textModels(), canThink: this.host.text !== undefined && this.textModels().length > 0,
-      jobs: [...active, ...all.filter((job) => FINISHED.has(job.state)).slice(0, RECENT)].map((job) => { const at = waiting.indexOf(job); return this.jobView(job, at < 0 ? null : at); }),
-      total: all.length, ...this.library.view(),
+      training: this.trainer.now(),
+      jobs: [...active.filter((job) => !job.training), ...all.filter((job) => FINISHED.has(job.state) && !job.training).slice(0, RECENT)].map((job) => { const at = waiting.indexOf(job); return this.jobView(job, at < 0 ? null : at); }),
+      total: all.filter((job) => !job.training).length, ...this.library.view(),
     };
   }
   /** Answers at once when something changed since `rev`, otherwise when it does, or after a while. */
@@ -226,6 +256,7 @@ export class Studio {
     if (this.pending) clearTimeout(this.pending);
     for (const wake of [...this.waiters]) wake();
     this.library.close();
+    this.trainer.close();
     this.jobs.detach();
     this.store.flush();
     await this.engine.close();

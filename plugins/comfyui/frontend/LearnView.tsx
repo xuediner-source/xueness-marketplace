@@ -41,7 +41,7 @@ function View({ block }: { block: Block }) {
   if ("pairs" in block) return <dl>{block.pairs.map(([name, text]) => <div key={name.en}><dt>{pick(name)}</dt><dd>{pick(text)}</dd></div>)}</dl>;
   if ("suits" in block) return <Suits tasks={block.suits} />;
   if ("examples" in block) return <div className="xn-cu-examples">{EXAMPLES.filter((row) => block.examples.includes(row.id)).map((row) => <ExampleCard key={row.id} example={row} />)}</div>;
-  if ("go" in block) return <Button kind="plain" onClick={() => remember({ view: block.go.view ?? "create", ...(block.go.drawer === "settings" ? { settings: true } : block.go.drawer ? { flow: true } : {}) })}>{pick(block.go.label)}</Button>;
+  if ("go" in block) return <Button kind="plain" onClick={() => remember({ view: block.go.view ?? "create", ...(block.go.view === "loras" ? { loraTab: block.go.train ? "train" as const : "market" as const, trainSet: null } : {}), ...(block.go.drawer === "settings" ? { settings: true } : block.go.drawer ? { flow: true } : {}) })}>{pick(block.go.label)}</Button>;
   return <div className="xn-cu-table"><table><thead><tr>{block.table.head.map((cell) => <th key={cell.en} scope="col">{pick(cell)}</th>)}</tr></thead><tbody>{block.table.rows.map((row) => <tr key={row[0]!.en}>{row.map((cell, index) => index ? <td key={cell.en + index}>{pick(cell)}</td> : <th key={cell.en} scope="row">{pick(cell)}</th>)}</tr>)}</tbody></table></div>;
 }
 

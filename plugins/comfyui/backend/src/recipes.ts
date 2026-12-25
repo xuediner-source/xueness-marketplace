@@ -4,6 +4,7 @@
  */
 import { family, type FamilyId, type Part } from "./families.ts";
 import type { Graph } from "./graph.ts";
+import { MAX_LORAS, type LoraRecord, type LoraUse } from "./lora-types.ts";
 import { MODEL_FILES, type FileId } from "./model-files.ts";
 import { ComfyError, isDict, type Dict, type ParamKey, type Params, type Task, type Text } from "./types.ts";
 
@@ -54,10 +55,10 @@ export const SCHEDULERS = ["simple", "normal", "karras", "sgm_uniform", "beta", 
 
 const EMPTY: Params = {
   prompt: "", negative: "", width: 1024, height: 1024, steps: 20, cfg: 1, sampler: "euler", scheduler: "simple", seed: -1, batch: 1, denoise: 1, shift: 3, seconds: 5, fps: 24, scale: 2,
-  turbo: false, grow: 8, checkpoint: "", lora: "", loraStrength: 1, images: [], mask: "", lastImage: "", video: "", encoderOnCpu: false,
+  turbo: false, grow: 8, checkpoint: "", loras: [], lora: "", loraStrength: 1, images: [], mask: "", lastImage: "", video: "", encoderOnCpu: false,
 };
 /** Settings that change nothing in the workflow's meaning when a recipe does not list them. */
-const ALWAYS = new Set<ParamKey>(["prompt", "negative", "images", "mask", "lastImage", "video", "checkpoint", "lora", "loraStrength", "encoderOnCpu"]);
+const ALWAYS = new Set<ParamKey>(["prompt", "negative", "images", "mask", "lastImage", "video", "checkpoint", "encoderOnCpu"]);
 
 export const isNumberSpec = (spec: ParamSpec | undefined): spec is NumberSpec => spec !== undefined && typeof spec.default === "number";
 
@@ -70,6 +71,33 @@ export function defaults(recipe: Recipe): Params {
 const snap = (value: number, multiple: number): number => Math.max(multiple, Math.round(value / multiple) * multiple);
 export const randomSeed = (): number => Math.floor(Math.random() * 2 ** 48);
 
+/** The LoRAs a request switches on. A list, even an empty one, counts before the single LoRA of older requests. */
+export function readLoras(given: Dict): LoraUse[] {
+  const rows: unknown[] = Array.isArray(given.loras) ? given.loras : [{ name: given.lora, strength: given.loraStrength }], uses = new Map<string, LoraUse>();
+  for (const row of rows) {
+    const { name, strength } = isDict(row) ? row : { name: row, strength: 1 }, number = Number(strength ?? 1);
+    if (typeof name !== "string" || !name || uses.has(name)) continue;
+    if (name.length > 300) throw new ComfyError(400, "bad_params", "LoRA 的文件名太长", "The LoRA's file name is too long");
+    if (!Number.isFinite(number)) throw new ComfyError(400, "bad_params", "LoRA 的强度要填数字", "A LoRA's strength must be a number");
+    uses.set(name, { name, strength: Math.round(Math.min(2, Math.max(-2, number)) * 20) / 20 });
+  }
+  return [...uses.values()].slice(0, MAX_LORAS);
+}
+
+export type RecordOf = (file: string) => LoraRecord | null | undefined;
+/** Words from a stranger's page, on one line and short. */
+export const plainWords = (value: string, max: number): string => value.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, max);
+/** A LoRA wakes up at its trigger word: where the prompt has none of them, the first one goes in front, for all to see. */
+export function withTriggers(params: Params, recordOf: RecordOf): Params {
+  // "ink" is not in "pink"; next to Chinese a word may stand without a space.
+  const has = (word: string): boolean => new RegExp(`(?<![a-z0-9_])${word.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&")}(?![a-z0-9_])`, "iu").test(params.prompt), missing: string[] = [];
+  for (const { name, strength } of params.loras) {
+    const words = (recordOf(name)?.triggers ?? []).map((word) => plainWords(word, 200)).filter(Boolean);
+    if (strength !== 0 && words.length && !words.some(has) && !missing.includes(words[0]!)) missing.push(words[0]!);
+  }
+  return missing.length ? { ...params, prompt: `${missing.join(", ")}, ${params.prompt}` } : params;
+}
+
 /**
  * Complete and tidy a request: missing settings take the recipe's defaults, numbers are kept inside its range,
  * sizes snap to what the model accepts, and a seed of -1 becomes a real one so the result can be repeated.
@@ -79,12 +107,11 @@ export function complete(recipe: Recipe, input: unknown): Params {
   for (const key of Object.keys(EMPTY) as ParamKey[]) {
     const value = given[key], spec = recipe.params[key];
     if (value === undefined || value === null || (!spec && !ALWAYS.has(key))) continue;
-    if (isNumberSpec(spec) || key === "loraStrength") {
+    if (isNumberSpec(spec)) {
       const number = Number(value);
       if (!Number.isFinite(number)) throw new ComfyError(400, "bad_params", `「${key}」要填数字`, `"${key}" must be a number`);
-      const limits = isNumberSpec(spec) ? spec : range(1, -2, 2, 0.05);
-      const kept = Math.min(limits.max, Math.max(limits.min, number));
-      out[key] = limits.step >= 1 ? Math.round(kept) : Math.round(kept * 1000) / 1000;
+      const kept = Math.min(spec.max, Math.max(spec.min, number));
+      out[key] = spec.step >= 1 ? Math.round(kept) : Math.round(kept * 1000) / 1000;
     } else if (typeof EMPTY[key] === "boolean") out[key] = value === true;
     else if (key === "images") out[key] = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "").slice(0, recipe.pictures?.max ?? 0) : [];
     else if (typeof value === "string") out[key] = value.slice(0, 12_000);
@@ -93,6 +120,8 @@ export function complete(recipe: Recipe, input: unknown): Params {
   params.width = snap(params.width, recipe.multiple);
   params.height = snap(params.height, recipe.multiple);
   if (params.seed < 0) params.seed = randomSeed();
+  params.loras = recipe.takesLora ? readLoras(given) : [];
+  params.lora = params.loras[0]?.name ?? ""; params.loraStrength = params.loras[0]?.strength ?? 1;
   return params;
 }
 

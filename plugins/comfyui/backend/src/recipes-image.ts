@@ -5,11 +5,14 @@ import { text, type ParamKey, type Params } from "./types.ts";
 import type { ParamSpec } from "./recipes.ts";
 
 type File = (role: string) => string;
+export const loraTitle = (index: number): string => index ? `LoRA ${index + 1}` : "LoRA";
 type Out = (slot?: number) => Link;
 
 const save = (g: GraphBuilder, images: Link, task: string): Graph => { g.add("SaveImage", { images, filename_prefix: `xueness/${task}` }, "Save"); return g.graph; };
 const encoder = (params: Params): string => params.encoderOnCpu ? "cpu" : "default";
-const withLora = (g: GraphBuilder, model: Link, params: Params): Link => params.lora ? g.add("LoraLoaderModelOnly", { model, lora_name: params.lora, strength_model: params.loraStrength }, "LoRA")() : model;
+/** One loader per LoRA, each behind the one before. */
+export const withLora = (g: GraphBuilder, model: Link, params: Pick<Params, "loras">): Link =>
+  params.loras.reduce((from, { name, strength }, index) => g.add("LoraLoaderModelOnly", { model: from, lora_name: name, strength_model: strength }, loraTitle(index))(), model);
 
 /** The source picture, kept near one megapixel: larger ones only slow these models down. */
 const source = (g: GraphBuilder, name: string, steps: number): { image: Link; loaded: Out } => {
@@ -47,7 +50,7 @@ const Z_SAMPLING: Partial<Record<ParamKey, ParamSpec>> = { sampler: { default: "
 // -- SDXL and the user's own checkpoints -------------------------------------------------------------------
 function sdxl(g: GraphBuilder, params: Params, file: File): { model: Link; positive: Link; negative: Link; vae: Link } {
   const loaded = g.add("CheckpointLoaderSimple", { ckpt_name: file("checkpoint") }, "Checkpoint");
-  const lora = params.lora ? g.add("LoraLoader", { model: loaded(0), clip: loaded(1), lora_name: params.lora, strength_model: params.loraStrength, strength_clip: params.loraStrength }, "LoRA") : loaded;
+  const lora = params.loras.reduce<Out>((from, { name, strength }, index) => g.add("LoraLoader", { model: from(0), clip: from(1), lora_name: name, strength_model: strength, strength_clip: strength }, loraTitle(index)), loaded);
   const encode = (value: string, title: string): Link => g.add("CLIPTextEncode", { text: value, clip: lora(1) }, title)();
   return { model: lora(0), positive: encode(params.prompt, "Prompt"), negative: encode(params.negative, "Negative prompt"), vae: loaded(2) };
 }

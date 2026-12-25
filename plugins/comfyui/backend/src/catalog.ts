@@ -1,9 +1,9 @@
 /** All recipes, and what the panel is told about them on this computer. */
 import { advise, judge, startWith, type Advice, type Surroundings } from "./advice.ts";
-import { CATALOGUE } from "./catalogue.ts";
+import { CATALOGUE, type CatalogueRecipe } from "./catalogue.ts";
 import { FAMILIES, family, facts, type Family } from "./families.ts";
 import { MODEL_FILES, type FileId } from "./model-files.ts";
-import { CATALOGUE_RECIPES } from "./recipes-catalogue.ts";
+import { CATALOGUE_RECIPES, toRecipe } from "./recipes-catalogue.ts";
 import { IMAGE_RECIPES } from "./recipes-image.ts";
 import { VIDEO_RECIPES } from "./recipes-video.ts";
 import { defaults, totalBytes, type Recipe } from "./recipes.ts";
@@ -12,13 +12,34 @@ import { ComfyError, TASKS, type Dict, type Task } from "./types.ts";
 export type { Surroundings } from "./advice.ts";
 export type { Fit, Machine } from "./demand.ts";
 
-export const RECIPES: readonly Recipe[] = [...IMAGE_RECIPES, ...VIDEO_RECIPES, ...CATALOGUE_RECIPES];
+const ALL: Recipe[] = [...IMAGE_RECIPES, ...VIDEO_RECIPES, ...CATALOGUE_RECIPES];
+/** Grows when the studio takes in a model that came out later (learned.ts). */
+export const RECIPES: readonly Recipe[] = ALL;
 const BY_ID = new Map(RECIPES.map((recipe) => [recipe.id, recipe]));
+export function addRecipe(row: CatalogueRecipe): void {
+  const recipe = toRecipe(row, FAMILIES[row.family]!.name);
+  ALL.push(recipe); BY_ID.set(recipe.id, recipe); use(recipe);
+}
+export function dropRecipe(id: string): void {
+  const at = ALL.findIndex((recipe) => recipe.id === id);
+  if (at < 0) return;
+  ALL.splice(at, 1); BY_ID.delete(id);
+  USERS.clear();
+  RECIPES.forEach(use);
+}
 export const findRecipe = (id: unknown): Recipe | null => BY_ID.get(String(id)) ?? null;
 export function needRecipe(id: unknown): Recipe {
   const recipe = findRecipe(id);
   if (!recipe) throw new ComfyError(404, "unknown_recipe", "没有这个工作流", "There is no such workflow");
   return recipe;
+}
+
+const DRAWING: ReadonlySet<string> = new Set(["diffusion_models", "checkpoints"]);
+const drawingFiles = (recipe: Recipe): FileId[] => Object.values(recipe.parts).flat().filter((id) => DRAWING.has(MODEL_FILES[id]!.folder));
+/** Families that draw with the very same model file: what is made for one of them works in all. */
+export function kinOf(recipe: Recipe): string[] {
+  const mine = new Set(drawingFiles(recipe));
+  return [...new Set([recipe.family, ...RECIPES.filter((row) => row.family !== recipe.family && drawingFiles(row).some((id) => mine.has(id))).map((row) => row.family)])];
 }
 
 /** The recipe a task starts with on this computer. */
@@ -33,7 +54,7 @@ export function describeRecipe(recipe: Recipe, around: Surroundings): Dict {
     ...(recipe.pictures ? { pictures: recipe.pictures } : {}), takes: { mask: recipe.takesMask === true, lastImage: recipe.takesLastImage === true, video: recipe.takesVideo === true, checkpoint: recipe.takesCheckpoint === true, lora: recipe.takesLora === true },
     fit: row.fit, files: row.files, uses: row.uses, missing: row.missing, bytes: totalBytes(row.files), missingBytes: row.missingBytes, ready: row.ready, gated: row.gated,
     needs: { whole: round(demand.whole), least: round(demand.least), ram: round(demand.ram), main: round(demand.main), text: round(demand.text), work: round(demand.work) },
-    effort: Math.max(0.1, round(row.effort)), seconds: around.seconds?.get(recipe.id) ?? null, quality: row.quality, lacks: row.lacks, minComfy: recipe.minComfy || family(recipe.family).minComfy, template: recipe.template ?? null,
+    effort: Math.max(0.1, round(row.effort)), seconds: around.seconds?.get(recipe.id) ?? null, quality: row.quality, lacks: row.lacks, minComfy: recipe.minComfy || family(recipe.family).minComfy, template: recipe.template ?? null, kin: kinOf(recipe),
   };
 }
 
@@ -49,7 +70,8 @@ export function describeModels(around: Surroundings): Dict {
 }
 
 const USERS = new Map<FileId, Set<string>>();
-for (const recipe of RECIPES) for (const options of Object.values(recipe.parts)) for (const id of options) USERS.set(id, (USERS.get(id) ?? new Set()).add(recipe.family));
+function use(recipe: Recipe): void { for (const options of Object.values(recipe.parts)) for (const id of options) USERS.set(id, (USERS.get(id) ?? new Set()).add(recipe.family)); }
+RECIPES.forEach(use);
 /** The family whose licence leaves out whole regions and is the only use of this file; it has to be read first. */
 export function limitedBy(id: FileId): Family | null {
   const users = [...USERS.get(id) ?? []].map(family);

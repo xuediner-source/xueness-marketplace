@@ -1,4 +1,5 @@
 /** Shared shapes of the ComfyUI plugin. Nothing here talks to ComfyUI or the disk. */
+import type { LoraUse } from "./lora-types.ts";
 
 export type Dict = Record<string, unknown>;
 /** Every text the plugin shows carries both interface languages; the panel picks one. */
@@ -54,6 +55,9 @@ export interface Params {
   grow: number;
   /** A checkpoint of the user's own (SD 1.5 / SDXL recipes). */
   checkpoint: string;
+  /** LoRAs switched on, in order. */
+  loras: LoraUse[];
+  /** The first of them, for saved jobs and callers from before there could be several. */
   lora: string;
   loraStrength: number;
   /** Names in ComfyUI's input folder. */

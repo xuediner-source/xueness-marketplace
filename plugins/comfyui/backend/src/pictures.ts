@@ -2,9 +2,9 @@
  * Pictures going into a template. The official ones expect a sample picture of a fitting size and read a painted
  * area from its transparency; here any photo comes in, and the painted area is a picture of its own.
  */
-import { linksOf, type Graph, type Link } from "../backend/src/graph.ts";
-import type { NodeTable } from "../backend/src/nodes.ts";
-import { validateGraph } from "../backend/src/validate.ts";
+import { linksOf, type Graph, type Link } from "./graph.ts";
+import type { NodeTable } from "./nodes.ts";
+import { validateGraph } from "./validate.ts";
 import { without, type Place, type Places } from "./simplify.ts";
 
 const readers = (graph: Graph, id: string, slot?: number): Place[] => Object.entries(graph).flatMap(([other, node]) => linksOf(node).filter(({ from }) => from[0] === id && (slot === undefined || from[1] === slot)).map(({ input }): Place => [other, input]));

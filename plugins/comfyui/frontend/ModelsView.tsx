@@ -2,6 +2,7 @@
 import { ExternalLink, Pause, RefreshCw, X } from "lucide-react";
 import type { Download as Item, Machine } from "./api";
 import { api } from "./api";
+import { Arrivals } from "./Arrivals";
 import { gigabytes, useTr } from "./i18n";
 import { ModelAdvice } from "./ModelAdvice";
 import { useStudio } from "./studio";
@@ -34,6 +35,7 @@ export function ModelsView() {
     <header className="xn-cu-machine"><div><strong>{machineLine(machine, l)}</strong><small>{machine.source === "comfyui" ? l("由 ComfyUI 报告", "Reported by ComfyUI") : l("由 Xueness 读取，启动 ComfyUI 后会更准", "Read by Xueness; more exact once ComfyUI runs")}{models.free !== null ? l(` · 磁盘剩 ${gigabytes(models.free)}`, ` · ${gigabytes(models.free)} free on the disk`) : ""}</small></div><Button icon={<RefreshCw size={14} aria-hidden="true" />} onClick={() => reloadModels(true)}>{l("重新读取", "Read again")}</Button></header>
     {status.downloads.length > 0 && <section aria-label={l("下载", "Downloads")}><h3>{l("下载", "Downloads")}</h3><ul className="xn-cu-downloads">{status.downloads.map((item) => <DownloadRow key={item.id} item={item} />)}</ul></section>}
     <ModelAdvice models={models} />
+    <Arrivals />
     <p className="xn-cu-hint">{l(`模型目录：${catalogue.models} 个模型家族、${models.recipes.length} 个工作流、${catalogue.files} 个文件，${catalogue.generatedAt} 从 Hugging Face 和 ComfyUI ${catalogue.comfyui} 官方模板读取。盲测分数来自 `, `Catalogue: ${catalogue.models} model families, ${models.recipes.length} workflows and ${catalogue.files} files, read on ${catalogue.generatedAt} from Hugging Face and the official templates of ComfyUI ${catalogue.comfyui}. Blind-vote scores come from `)}<a href={catalogue.boards.t2i} target="_blank" rel="noreferrer">Artificial Analysis<ExternalLink size={11} aria-hidden="true" /></a>{l(`（${catalogue.boards.readOn} 读取）。显存和速度是估算，不是实测。`, ` (read on ${catalogue.boards.readOn}). Memory and speed are estimates, not measurements.`)}</p>
     <section className="xn-cu-own"><h3>{l("你自己的文件", "Files of your own")}</h3>
       <dl><div><dt>checkpoints</dt><dd>{models.checkpoints.join(l("、", ", ")) || l("没有", "none")}</dd></div><div><dt>loras</dt><dd>{models.loras.join(l("、", ", ")) || l("没有", "none")}</dd></div></dl>

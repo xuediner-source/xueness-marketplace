@@ -129,10 +129,11 @@ export class ComfyClient {
   }
   async freeMemory(): Promise<void> { const { path, ...init } = this.post("/free", { unload_models: true, free_memory: true }); await this.request(path, init); }
 
-  async upload(name: string, bytes: Uint8Array, mime: string): Promise<string> {
+  /** `folder`: where in ComfyUI's input folder it goes. */
+  async upload(name: string, bytes: Uint8Array, mime: string, folder = "xueness"): Promise<string> {
     const form = new FormData();
     form.append("image", new Blob([new Uint8Array(bytes)], { type: mime }), name);
-    form.append("subfolder", "xueness");
+    form.append("subfolder", folder);
     form.append("type", "input");
     const raw = await this.json("/upload/image", { method: "POST", body: form }, 120_000);
     if (!isDict(raw) || typeof raw.name !== "string") throw new ComfyError(502, "engine_error", "图片没有传进 ComfyUI", "The file did not reach ComfyUI");

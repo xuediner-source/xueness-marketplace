@@ -1,8 +1,11 @@
 /** Names and plain-word explanations that several views use. */
 import type { JobState, ParamKey, Task } from "./api";
 import type { Text } from "./i18n";
+import type { SourceId } from "./loraApi";
 
 const w = (zh: string, en: string): Text => ({ zh, en });
+
+export const SOURCE_NAMES: Readonly<Record<SourceId, string>> = { civitai: "Civitai", huggingface: "Hugging Face", modelscope: "ModelScope" };
 
 export const TASK_WORDS: Readonly<Record<Task, { name: Text; hint: Text }>> = {
   t2i: { name: w("画图", "Picture"), hint: w("从文字画一张图", "Draw a picture from text") },
@@ -23,7 +26,7 @@ export const STATE_WORDS: Readonly<Record<JobState, Text>> = {
 };
 
 /** Every setting in plain words: what it does, and what to do with it. */
-export const PARAM_WORDS: Readonly<Partial<Record<ParamKey, { name: Text; hint: Text }>>> = {
+export const PARAM_WORDS: Readonly<Partial<Record<ParamKey | "loras", { name: Text; hint: Text }>>> = {
   width: { name: w("宽", "Width"), hint: w("画面的宽，单位是像素。越大越慢，也越吃显存", "Width in pixels. Larger is slower and needs more video memory") },
   height: { name: w("高", "Height"), hint: w("画面的高，单位是像素", "Height in pixels") },
   steps: { name: w("步数", "Steps"), hint: w("把噪点一步步变成画面要走多少步。太少会糊，多到一定程度就没有区别，只是更慢", "How many steps turn noise into a picture. Too few looks rough; beyond a point more only takes longer") },
@@ -42,6 +45,7 @@ export const PARAM_WORDS: Readonly<Partial<Record<ParamKey, { name: Text; hint: 
   checkpoint: { name: w("用哪个模型文件", "Model file"), hint: w("换成你自己下载的 SD 1.5 或 SDXL 模型", "Use an SD 1.5 or SDXL model of your own") },
   lora: { name: w("LoRA", "LoRA"), hint: w("一个小的附加模型，加上特定的风格或人物。要和主模型同一系列", "A small add-on that brings a style or a character. It must belong to the same model family") },
   loraStrength: { name: w("LoRA 强度", "LoRA strength"), hint: w("加多少，1 是原样，0.6 到 0.9 比较自然", "How much of it: 1 is as made, 0.6 to 0.9 looks natural") },
+  loras: { name: w("LoRA", "LoRA"), hint: w("加在主模型上的小文件，带来一种画风或一个人物，最多同时用 5 个。λ 是强度，1 是原样，0.6 到 0.9 比较自然", "Small files on top of the main model that bring a style or a character, up to 5 at once. λ is the strength: 1 is as made, 0.6 to 0.9 looks natural") },
   negative: { name: w("不想要的", "Avoid"), hint: w("写出不想看到的东西。只有贴合度大于 1 时才有作用", "What should not appear. It only works with guidance above 1") },
   encoderOnCpu: { name: w("省显存", "Save video memory"), hint: w("把读提示词的模型放到内存和处理器上，画图的模型就有更多显存。开头会慢几秒", "Reads the prompt on the processor, which leaves more video memory for drawing. The start takes a few seconds longer") },
 };

@@ -17,6 +17,8 @@ export type Place = readonly [node: string, input: string];
 export interface CatalogueFamily {
   id: string; name: string; maker: string; kind: "image" | "video"; summary: Text; licence: Licence; promptGuide: string;
   upstream: string; released: string; checkedAt: string; memory: Memory; quality?: Qualities;
+  /** The day the studio took it in by itself; missing for those that came with it. */
+  learned?: string;
 }
 export interface CatalogueFile { id: string; folder: string; name: string; repo: string; url: string; bytes: number; sha256: string; gated: boolean }
 type Spec = { default: number; min: number; max: number; step: number } | { default: boolean } | { default: string };
@@ -40,5 +42,7 @@ export interface Catalogue {
   schema: 1; generatedAt: string; comfyui: string; boards: Record<"t2i" | "edit" | "t2v" | "i2v" | "readOn", string>;
   families: CatalogueFamily[]; builtIn: Record<string, { memory: Memory; released: string; quality?: Qualities }>; files: CatalogueFile[]; recipes: CatalogueRecipe[];
 }
+
+export interface Learned { families: CatalogueFamily[]; files: CatalogueFile[]; recipes: CatalogueRecipe[] }
 
 export const CATALOGUE = JSON.parse(readFileSync(new URL("../assets/catalog.json", import.meta.url), "utf8")) as Catalogue;

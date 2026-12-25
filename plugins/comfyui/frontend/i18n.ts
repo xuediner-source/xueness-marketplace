@@ -17,6 +17,11 @@ export function useTr(): Tr {
 }
 
 export const gigabytes = (bytes: number): string => bytes >= 1e10 ? `${Math.round(bytes / 1e9)} GB` : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+/** "just now", "3 hours ago", for lists that are read live. */
+export function ago(at: number, l: Tr["l"], now = Date.now()): string {
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000)), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+  return minutes < 2 ? l("刚刚", "just now") : hours < 1 ? l(`${minutes} 分钟前`, `${minutes} minutes ago`) : days < 1 ? l(`${hours} 小时前`, hours === 1 ? "an hour ago" : `${hours} hours ago`) : l(`${days} 天前`, days === 1 ? "yesterday" : `${days} days ago`);
+}
 /** Minutes and seconds; hours only when there are any. */
 export function duration(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000)), minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60);

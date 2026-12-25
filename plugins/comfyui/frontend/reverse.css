@@ -1,0 +1,31 @@
+@layer plugins {
+/* From a picture to a prompt: the picture on the left, the words on the right, one under the other when it is narrow. */
+.xn-cu-reverse { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 20px; min-width: 0; border-radius: var(--radius-md); }
+.xn-cu-reverse[data-over] { outline: 2px dashed var(--border-focus); outline-offset: 6px; }
+.xn-cu-reverse__picture { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; flex: 1 1 220px; min-width: 0; }
+.xn-cu-reverse__picture[data-empty] { flex-basis: 100%; }
+.xn-cu-reverse__picture[data-empty] > .xn-cu-sources__add { justify-content: center; grid-template-columns: auto auto; min-height: 180px; align-content: center; }
+.xn-cu-reverse__picture > img { display: block; width: 100%; max-height: min(44vh, 420px); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-subtle); object-fit: contain; }
+.xn-cu-reverse__main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; justify-items: start; flex: 2 1 340px; min-width: min(100%, 260px); }
+.xn-cu-reverse__main > :not(.xn-cu-choice) { width: 100%; box-sizing: border-box; }
+.xn-cu-reverse small { color: var(--fg-muted); overflow-wrap: anywhere; }
+.xn-cu-reverse :is(section, label) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.xn-cu-reverse section > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.xn-cu-reverse section > header > strong { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.xn-cu-reverse__facts { padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
+.xn-cu-reverse__facts > p { max-height: 11em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.xn-cu-reverse__ask { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.xn-cu-reverse__ask > label { align-content: start; }
+.xn-cu-reverse__ask :is(select, input) { width: 100%; }
+.xn-cu-reverse__result { padding-top: 14px; border-top: 1px solid var(--border); }
+.xn-cu .xn-cu-reverse__result textarea { width: 100%; min-height: 132px; }
+.xn-cu-reverse__result dl { display: grid; gap: 4px; margin: 4px 0; }
+.xn-cu-reverse__result dl > div { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; }
+.xn-cu-reverse__result dt { color: var(--fg-muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.xn-cu-reverse__result dd { overflow-wrap: anywhere; }
+.xn-cu-reverse label.xn-cu-reverse__also { display: flex; align-items: flex-start; gap: 8px; }
+.xn-cu .xn-cu-reverse__palette { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.xn-cu-reverse__palette > li { display: inline-flex; align-items: center; gap: 6px; }
+.xn-cu-reverse__palette i { width: 18px; height: 18px; border: 1px solid var(--border-strong); border-radius: 4px; }
+.xn-cu-reverse-open { justify-self: start; margin-left: -8px; }
+}

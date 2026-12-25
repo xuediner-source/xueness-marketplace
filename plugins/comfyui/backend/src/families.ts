@@ -2,7 +2,7 @@
  * The model families: licence, what they are good at, and how their prompts are written. The first eight have recipes
  * written by hand; the rest come from the generated catalogue. Licences were read from the model pages on 2026-12-24.
  */
-import { CATALOGUE, type Licence, type Memory, type Qualities } from "./catalogue.ts";
+import { CATALOGUE, type CatalogueFamily, type Licence, type Memory, type Qualities } from "./catalogue.ts";
 import type { FileId } from "./model-files.ts";
 import { text, type Text } from "./types.ts";
 
@@ -17,6 +17,8 @@ export interface Family {
   promptGuide: string;
   /** Oldest ComfyUI that runs it; empty when each recipe says so itself. */
   minComfy: string;
+  /** The day the studio took it in by itself, from an official template that came out later. */
+  learned?: string;
 }
 
 const APACHE = { name: "Apache-2.0", url: "https://www.apache.org/licenses/LICENSE-2.0", commercial: "yes", note: text("可以商用，保留版权声明即可", "Commercial use allowed; keep the copyright notice") } as const;
@@ -72,10 +74,12 @@ const BUILT_IN = {
 } as const satisfies Record<string, Family>;
 
 export type FamilyId = string;
-export const FAMILIES: Readonly<Record<FamilyId, Family>> = {
-  ...BUILT_IN,
-  ...Object.fromEntries(CATALOGUE.families.map(({ id, name, maker, kind, summary, licence, promptGuide }) => [id, { id, name, maker, kind, summary, licence, promptGuide, minComfy: "" }])),
-};
+const toFamily = ({ id, name, maker, kind, summary, licence, promptGuide, learned }: CatalogueFamily): Family => ({ id, name, maker, kind, summary, licence, promptGuide, minComfy: "", ...(learned ? { learned } : {}) });
+const ALL: Record<FamilyId, Family> = { ...BUILT_IN, ...Object.fromEntries(CATALOGUE.families.map((row) => [row.id, toFamily(row)])) };
+/** Grows when the studio takes in a model that came out later (learned.ts). */
+export const FAMILIES: Readonly<Record<FamilyId, Family>> = ALL;
+export function addFamily(row: CatalogueFamily): void { ALL[row.id] = toFamily(row); CATALOGUE.families.push(row); }
+export function dropFamily(id: FamilyId): void { delete ALL[id]; const at = CATALOGUE.families.findIndex((row) => row.id === id); if (at >= 0) CATALOGUE.families.splice(at, 1); }
 export const family = (id: FamilyId): Family => FAMILIES[id]!;
 
 /** The numbers behind a family: what ComfyUI expects it to need, its scores, and when it came out. */

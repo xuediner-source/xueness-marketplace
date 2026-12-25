@@ -3,10 +3,10 @@
  * worked out, the bundled prompt-writing model is left out (the studio's text model writes the prompt, and the user
  * is spared a download of 5 to 18 GB), and every place a setting goes to is noted.
  */
-import { prune } from "../backend/src/convert.ts";
-import { isLink, linksOf, type Graph, type Link } from "../backend/src/graph.ts";
-import { activeInputs, isWidget, type NodeTable } from "../backend/src/nodes.ts";
-import { modelFolder } from "../backend/src/validate.ts";
+import { prune } from "./convert.ts";
+import { isLink, linksOf, type Graph, type Link } from "./graph.ts";
+import { activeInputs, isWidget, type NodeTable } from "./nodes.ts";
+import { modelFolder } from "./validate.ts";
 
 export type Place = [node: string, input: string];
 export interface Places { prompt: Place[]; negative: Place[]; seed: Place[]; width: Place[]; height: Place[]; /** Where the finished size goes, when the workflow draws at half of it first. */ fullWidth: Place[]; fullHeight: Place[]; scale: Place[]; steps: Place[]; cfg: Place[]; length: Place[]; fps: Place[]; batch: Place[]; pictures: string[]; optional: string[]; /** The picture a clip ends on. */ last: string[]; mask: string[]; grow: Place[]; video: string[] }

@@ -1,6 +1,6 @@
 /** Video recipes. Node wiring after the official templates (MIT), without their editor-only switches. */
 import { GraphBuilder, type Graph, type Link } from "./graph.ts";
-import { restore } from "./recipes-image.ts";
+import { restore, withLora } from "./recipes-image.ts";
 import { frameCount, range, SEED, type ParamSpec, type Recipe } from "./recipes.ts";
 import { text, type ParamKey, type Params } from "./types.ts";
 
@@ -22,7 +22,7 @@ const WAN5_PARAMS: Partial<Record<ParamKey, ParamSpec>> = { ...size(1280, 704, 1
 
 function wan5(params: Params, file: File, recipe: Recipe): Graph {
   const g = new GraphBuilder();
-  const model = g.add("ModelSamplingSD3", { model: g.add("UNETLoader", { unet_name: file("model"), weight_dtype: "default" }, "Video model")(), shift: params.shift }, "Noise shift")();
+  const model = g.add("ModelSamplingSD3", { model: withLora(g, g.add("UNETLoader", { unet_name: file("model"), weight_dtype: "default" }, "Video model")(), params), shift: params.shift }, "Noise shift")();
   const clip = g.add("CLIPLoader", { clip_name: file("text"), type: "wan", device: encoder(params) }, "Text encoder")(), vae = g.add("VAELoader", { vae_name: file("vae") }, "VAE")();
   const encode = (value: string, title: string): Link => g.add("CLIPTextEncode", { text: value, clip }, title)();
   const latent = g.add("Wan22ImageToVideoLatent", {
@@ -35,18 +35,25 @@ function wan5(params: Params, file: File, recipe: Recipe): Graph {
 
 // -- Wan 2.2 14B: one model for the noisy half, one for the clean half --------------------------------------
 const WAN14_PARAMS: Partial<Record<ParamKey, ParamSpec>> = { ...size(832, 480, 1280, 16), seconds: range(5, 1, 5, 0.5), fps: range(16, 8, 24, 1), steps: range(20, 4, 40, 2), cfg: range(3.5, 1, 8, 0.5), shift: range(5, 1, 12, 0.5), turbo: { default: true }, seed: SEED, negative: { default: WAN_NEGATIVE } };
+/** LoRAs for Wan 2.2 14B often come as a pair, one file for each half; a file that names no half goes on both. */
+const HALVES = { high: /high[\s_.-]?noise/iu, low: /low[\s_.-]?noise/iu }, SHORT = { high: ["high", "hn"], low: ["low", "ln"] }, FILLER = new Set(["", "lora", "model", "rank", "v"]);
+export function forHalf(name: string, half: "high" | "low"): boolean {
+  // Without the word "noise" only the end of the name counts: "high_quality" says nothing about noise.
+  const end = name.replace(/\.[a-z]+$/iu, "").toLowerCase().split(/[^a-z]+/u).filter((word) => !FILLER.has(word)).at(-1) ?? "", is = (which: "high" | "low"): boolean => HALVES[which].test(name) || SHORT[which].includes(end);
+  return is("high") === is("low") || is(half);
+}
 const fast = (params: Params): boolean => params.turbo;
 const WAN14_OPTIONAL = { fastHigh: fast, fastLow: fast };
 const wan14Passes = (params: Params): number => params.turbo ? 4 : params.steps * (params.cfg > 1 ? 2 : 1), h3Passes = (params: Params): number => params.turbo ? 8 : params.steps;
 
 function wan14(params: Params, file: File, recipe: Recipe): Graph {
   const g = new GraphBuilder(), steps = params.turbo ? 4 : params.steps, cfg = params.turbo ? 1 : params.cfg, half = Math.floor(steps / 2);
-  const stage = (model: string, lora: string, title: string): Link => {
+  const stage = (model: string, lora: string, title: string, half: "high" | "low"): Link => {
     const loaded = g.add("UNETLoader", { unet_name: file(model), weight_dtype: "default" }, title)();
     const quick = params.turbo ? g.add("LoraLoaderModelOnly", { model: loaded, lora_name: file(lora), strength_model: 1 }, "4-step LoRA")() : loaded;
-    return g.add("ModelSamplingSD3", { model: quick, shift: params.shift }, "Noise shift")();
+    return g.add("ModelSamplingSD3", { model: withLora(g, quick, { loras: params.loras.filter(({ name }) => forHalf(name, half)) }), shift: params.shift }, "Noise shift")();
   };
-  const high = stage("modelHigh", "fastHigh", "Video model, noisy half"), low = stage("modelLow", "fastLow", "Video model, clean half");
+  const high = stage("modelHigh", "fastHigh", "Video model, noisy half", "high"), low = stage("modelLow", "fastLow", "Video model, clean half", "low");
   const clip = g.add("CLIPLoader", { clip_name: file("text"), type: "wan", device: encoder(params) }, "Text encoder")(), vae = g.add("VAELoader", { vae_name: file("vae") }, "VAE")();
   let positive = g.add("CLIPTextEncode", { text: params.prompt, clip }, "Prompt")(), negative = g.add("CLIPTextEncode", { text: params.negative, clip }, "Negative prompt")();
   const length = frameCount(recipe, params.seconds, params.fps), canvas = { width: params.width, height: params.height, length, batch_size: 1 };
@@ -69,7 +76,7 @@ const H3_PARAMS: Partial<Record<ParamKey, ParamSpec>> = { ...size(864, 480, 1344
 
 function h3(params: Params, file: File, recipe: Recipe): Graph {
   const g = new GraphBuilder(), loaded = g.add("UNETLoader", { unet_name: file("model"), weight_dtype: "default" }, "Video model")();
-  const model = params.turbo ? g.add("LoraLoaderModelOnly", { model: loaded, lora_name: file("fast"), strength_model: 1 }, "8-step LoRA")() : loaded;
+  const model = withLora(g, params.turbo ? g.add("LoraLoaderModelOnly", { model: loaded, lora_name: file("fast"), strength_model: 1 }, "8-step LoRA")() : loaded, params);
   const clip = g.add("CLIPLoader", { clip_name: file("text"), type: "minimax", device: encoder(params) }, "Text encoder")();
   const vae = g.add("VAELoader", { vae_name: file("videoVae") }, "Video VAE")(), audioVae = g.add("VAELoader", { vae_name: file("audioVae") }, "Audio VAE")();
   const start = g.add("MiniMaxH3ImageToVideo", {
@@ -87,20 +94,20 @@ function h3(params: Params, file: File, recipe: Recipe): Graph {
 const WAN_FRAMES = { base: 1, every: 4 }, H3_FRAMES = { base: 5, every: 17 };
 
 export const VIDEO_RECIPES: readonly Recipe[] = [
-  { id: "wan5b-t2v", task: "t2v", family: "wan5b", title: text("文生视频 · Wan 2.2 5B", "Text to video · Wan 2.2 5B"), parts: WAN5_PARTS, params: WAN5_PARAMS, multiple: 32, frames: WAN_FRAMES, build(params, file) { return wan5({ ...params, images: [] }, file, this); } },
-  { id: "wan5b-i2v", task: "i2v", family: "wan5b", title: text("图生视频 · Wan 2.2 5B", "Picture to video · Wan 2.2 5B"), parts: WAN5_PARTS, params: WAN5_PARAMS, pictures: { min: 1, max: 1 }, multiple: 32, frames: WAN_FRAMES, build(params, file) { return wan5(params, file, this); } },
+  { id: "wan5b-t2v", task: "t2v", family: "wan5b", title: text("文生视频 · Wan 2.2 5B", "Text to video · Wan 2.2 5B"), parts: WAN5_PARTS, takesLora: true, params: WAN5_PARAMS, multiple: 32, frames: WAN_FRAMES, build(params, file) { return wan5({ ...params, images: [] }, file, this); } },
+  { id: "wan5b-i2v", task: "i2v", family: "wan5b", title: text("图生视频 · Wan 2.2 5B", "Picture to video · Wan 2.2 5B"), parts: WAN5_PARTS, takesLora: true, params: WAN5_PARAMS, pictures: { min: 1, max: 1 }, multiple: 32, frames: WAN_FRAMES, build(params, file) { return wan5(params, file, this); } },
   {
-    id: "wan14b-t2v", task: "t2v", family: "wan14b", title: text("文生视频 · Wan 2.2 14B", "Text to video · Wan 2.2 14B"), params: WAN14_PARAMS, passes: wan14Passes, optional: WAN14_OPTIONAL, multiple: 16, frames: WAN_FRAMES,
+    id: "wan14b-t2v", task: "t2v", family: "wan14b", title: text("文生视频 · Wan 2.2 14B", "Text to video · Wan 2.2 14B"), params: WAN14_PARAMS, passes: wan14Passes, optional: WAN14_OPTIONAL, takesLora: true, multiple: 16, frames: WAN_FRAMES,
     parts: { modelHigh: ["wan22_t2v_high"], modelLow: ["wan22_t2v_low"], fastHigh: ["wan22_t2v_fast_high"], fastLow: ["wan22_t2v_fast_low"], text: ["umt5_fp8"], vae: ["wan21_vae"] },
     build(params, file) { return wan14({ ...params, images: [] }, file, this); },
   },
   {
-    id: "wan14b-i2v", task: "i2v", family: "wan14b", title: text("图生视频 · Wan 2.2 14B", "Picture to video · Wan 2.2 14B"), params: WAN14_PARAMS, passes: wan14Passes, optional: WAN14_OPTIONAL, pictures: { min: 1, max: 1 }, multiple: 16, frames: WAN_FRAMES,
+    id: "wan14b-i2v", task: "i2v", family: "wan14b", title: text("图生视频 · Wan 2.2 14B", "Picture to video · Wan 2.2 14B"), params: WAN14_PARAMS, passes: wan14Passes, optional: WAN14_OPTIONAL, takesLora: true, pictures: { min: 1, max: 1 }, multiple: 16, frames: WAN_FRAMES,
     parts: { modelHigh: ["wan22_i2v_high"], modelLow: ["wan22_i2v_low"], fastHigh: ["wan22_i2v_fast_high"], fastLow: ["wan22_i2v_fast_low"], text: ["umt5_fp8"], vae: ["wan21_vae"] },
     build(params, file) { return wan14(params, file, this); },
   },
-  { id: "h3-t2v", task: "t2v", family: "h3", title: text("文生视频（带声音）· MiniMax H3", "Text to video with sound · MiniMax H3"), passes: h3Passes, parts: H3_PARTS, optional: { fast }, params: H3_PARAMS, multiple: 32, frames: H3_FRAMES, build(params, file) { return h3({ ...params, images: [], lastImage: "" }, file, this); } },
-  { id: "h3-i2v", task: "i2v", family: "h3", title: text("图生视频（带声音）· MiniMax H3", "Picture to video with sound · MiniMax H3"), passes: h3Passes, parts: H3_PARTS, optional: { fast }, params: H3_PARAMS, pictures: { min: 1, max: 1 }, takesLastImage: true, multiple: 32, frames: H3_FRAMES, build(params, file) { return h3(params, file, this); } },
+  { id: "h3-t2v", task: "t2v", family: "h3", title: text("文生视频（带声音）· MiniMax H3", "Text to video with sound · MiniMax H3"), passes: h3Passes, parts: H3_PARTS, takesLora: true, optional: { fast }, params: H3_PARAMS, multiple: 32, frames: H3_FRAMES, build(params, file) { return h3({ ...params, images: [], lastImage: "" }, file, this); } },
+  { id: "h3-i2v", task: "i2v", family: "h3", title: text("图生视频（带声音）· MiniMax H3", "Picture to video with sound · MiniMax H3"), passes: h3Passes, parts: H3_PARTS, takesLora: true, optional: { fast }, params: H3_PARAMS, pictures: { min: 1, max: 1 }, takesLastImage: true, multiple: 32, frames: H3_FRAMES, build(params, file) { return h3(params, file, this); } },
   {
     id: "seedvr2-video", task: "vupscale", family: "seedvr2", title: text("视频放大 · SeedVR2", "Upscale a video · SeedVR2"), parts: { model: ["seedvr2_3b", "seedvr2_7b"], vae: ["seedvr2_vae"] }, takesVideo: true, multiple: 8,
     params: { scale: range(2, 1, 4, 0.5), denoise: range(1, 0.1, 1, 0.05), seed: SEED },

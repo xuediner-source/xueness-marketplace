@@ -6,11 +6,12 @@
  * would not run. Only a workflow that passes (or needs nothing but a download) comes out.
  */
 import { shortlist } from "./advice.ts";
-import { needRecipe, recommend, RECIPES, type Surroundings } from "./catalog.ts";
+import { kinOf, needRecipe, recommend, RECIPES, type Surroundings } from "./catalog.ts";
 import { applyOps, diffGraph, readOps, type Graph } from "./graph.ts";
 import { searchNodes, type NodeSpec, type NodeTable } from "./nodes.ts";
+import type { LoraRecord, LoraUse } from "./lora-types.ts";
 import { editMessages, foundNodes, LAST_WORD, nodesIn, planMessages, refusedEdits, waysFor, type Message } from "./prompts.ts";
-import { complete, defaults, resolveParts, type Recipe } from "./recipes.ts";
+import { complete, defaults, plainWords, readLoras, resolveParts, withTriggers, type RecordOf, type Recipe } from "./recipes.ts";
 import { describeForModel } from "./troubles.ts";
 import { ComfyError, isDict, TASKS, type Dict, type ParamKey, type Params, type Problem, type Task } from "./types.ts";
 import { FIXABLE, validateGraph } from "./validate.ts";
@@ -45,12 +46,13 @@ export function readJsonAnswer(answer: string): Dict | null {
   return null;
 }
 
-async function askJson(ask: Ask, messages: Message[], tokens: number): Promise<{ value: Dict; answer: string }> {
+async function askJson(ask: Ask, messages: Message[], tokens: number, whole: (value: Dict) => boolean = () => true): Promise<{ value: Dict; answer: string }> {
   let answer = await ask(messages, tokens);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (answer === null) throw new ComfyError(502, "text_model_silent", "文本模型没有给出完整的回答，可能是想得太久了。再试一次，或换一个模型", "The text model gave no complete answer; it may have thought for too long. Try again or choose another model");
     const value = readJsonAnswer(answer);
-    if (value) return { value, answer };
+    // Of an answer that was cut off only an inner object may be complete.
+    if (value && whole(value)) return { value, answer };
     if (attempt === 0) answer = await ask([...messages, { role: "assistant", content: answer.slice(0, 4000) }, { role: "user", content: "That was not a JSON object. Answer again with the JSON object only." }], tokens);
   }
   throw new ComfyError(502, "text_model_unclear", "文本模型的回答格式不对，请再试一次或换一个模型", "The text model's answer could not be read; try again or choose another model");
@@ -79,7 +81,7 @@ export interface Plan {
   /** What the text model added beyond the recipe. */
   changes: { summary: string; diff: ReturnType<typeof diffGraph> } | null;
 }
-export interface Studio extends Surroundings { table: NodeTable; ask: Ask }
+export interface Studio extends Surroundings { table: NodeTable; ask: Ask; /** What is known of an installed LoRA. */ recordOf?: RecordOf; /** The names ComfyUI lists. */ loraFiles?: readonly string[] }
 
 /** Recipes that can serve this request, given what the user put in. */
 export function candidates(request: Pick<PlanRequest, "task" | "recipe" | "params">): Recipe[] {
@@ -91,21 +93,27 @@ export function candidates(request: Pick<PlanRequest, "task" | "recipe" | "param
 }
 
 export async function plan(request: PlanRequest, studio: Studio): Promise<Plan> {
-  const able = candidates(request), recipes = shortlist(able, studio, request.request);
+  const own = readLoras(request.params), record = studio.recordOf ?? (() => null), all = candidates(request);
+  // LoRAs that are switched on choose the model: on another one they do nothing.
+  const homes = new Set(own.flatMap((use) => record(use.name)?.families ?? [])), suited = request.recipe ? [] : all.filter((recipe) => recipe.takesLora && kinOf(recipe).some((id) => homes.has(id)));
+  const able = suited.length ? suited : all, recipes = shortlist(able, studio, request.request);
   if (able.length === 0 || recipes.length === 0) throw new ComfyError(422, "no_recipe", "现有的工作流都做不了这个组合，换一个任务或少放几张图试试", "No workflow does this combination; try another task or fewer pictures");
-  const { images, mask, video, lastImage, ...settings } = request.params, fixed = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined && value !== null && value !== ""));
-  const messages = planMessages(request.request, { recipes, suggested: new Set([...new Set(recipes.map((recipe) => recipe.task))].flatMap((name) => recommend(name, studio)?.id ?? [])), around: studio, pictures: Array.isArray(images) ? images.length : 0, mask: Boolean(mask), video: Boolean(video), language: request.language, fixed });
-  const { value } = await askJson(studio.ask, messages, PLAN_TOKENS);
+  const { images, mask, video, lastImage, loras: _loras, lora: _lora, loraStrength: _strength, ...settings } = request.params, fixed = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined && value !== null && value !== ""));
+  const offered = fitting(recipes, own, studio);
+  const messages = planMessages(request.request, { recipes, suggested: new Set([...new Set(recipes.map((recipe) => recipe.task))].flatMap((name) => recommend(name, studio)?.id ?? [])), around: studio, pictures: Array.isArray(images) ? images.length : 0, mask: Boolean(mask), video: Boolean(video), language: request.language, fixed, loras: own.map((use) => ({ ...use, ...loraWords(record(use.name)) })), offered: offered.map((row) => ({ name: row.file, strength: row.strength, ...loraWords(row) })) });
+  const { value } = await askJson(studio.ask, messages, PLAN_TOKENS, (answer) => typeof answer.recipe === "string" || typeof answer.prompt === "string");
   const task = request.task ?? (TASKS as readonly string[]).find((name) => String(value.recipe).endsWith(`-${name}`)) as Task | undefined;
   // A name that is not in the list is a slip, not a reason to stop: take the recommended recipe for the task.
   const recipe = able.find((item) => item.id === value.recipe) ?? recommendAmong(recipes, task ?? null, studio);
   const chosen = isDict(value.params) ? value.params : {};
   const prompt = line(value.prompt, 8000) || request.request.trim();
   const negative = line(value.negative, 3000) || defaults(recipe).negative;
-  const params = complete(recipe, { ...pick(chosen, recipe), prompt, negative, ...fixed, images, mask, video, lastImage });
+  const fits = (use: LoraUse): boolean => { const home = record(use.name)?.families ?? []; return recipe.takesLora === true && (!home.length || kinOf(recipe).some((id) => home.includes(id))); }, left = own.filter((use) => !fits(use)).map((use) => record(use.name)?.name ?? use.name);
+  const loras = [...own.filter(fits), ...suggestedLoras(value.loras, recipe, offered)], sorry = !left.length ? "" : request.language === "zh" ? `LoRA「${left.join("、")}」不适合这个模型，这次没用上。` : `These LoRAs do not fit this model and were left out: ${left.join(", ")}.`;
+  const params = withTriggers(complete(recipe, { ...pick(chosen, recipe), prompt, negative, ...fixed, images, mask, video, lastImage, loras }), record);
   const built = recipe.build(params, resolveParts(recipe, params, studio.installed).file);
   const base: Plan = {
-    recipe, params, title: line(value.title, 60) || request.request.trim().slice(0, 40), camera: line(value.camera, 300), motion: line(value.motion, 300), note: line(value.note, 400),
+    recipe, params, title: line(value.title, 60) || request.request.trim().slice(0, 40), camera: line(value.camera, 300), motion: line(value.motion, 300), note: [sorry, line(value.note, 400)].filter(Boolean).join(" "),
     graph: built, problems: validateGraph(built, studio.table), changes: null,
   };
   const extra = line(value.extra, 800);
@@ -120,6 +128,21 @@ export async function plan(request: PlanRequest, studio: Studio): Promise<Plan> 
   }
 }
 
+/** What the text model reads about a LoRA; the words are a stranger's, so they are kept short and on one line. */
+const loraWords = (row: LoraRecord | null | undefined): { about: string; families: string[]; triggers: string[] } =>
+  ({ about: row ? plainWords(`${row.name}. ${row.review?.summary ?? ""}`, 240) : "", families: row?.families ?? [], triggers: (row?.triggers ?? []).slice(0, 5).map((word) => plainWords(word, 200)).filter(Boolean) });
+/** Installed LoRAs made for one of the models in question, apart from those already on. */
+function fitting(recipes: readonly Recipe[], own: readonly LoraUse[], studio: Studio): LoraRecord[] {
+  const families = new Set<string>(recipes.filter((recipe) => recipe.takesLora).flatMap(kinOf)), on = new Set(own.map((use) => use.name));
+  return (studio.loraFiles ?? []).flatMap((file) => { const row = on.has(file) ? null : studio.recordOf?.(file); return row && row.families.some((id) => families.has(id)) && !(studio.commercialOnly && row.licence.commercial === "no") ? [{ ...row, file }] : []; }).slice(0, 20);
+}
+/** Only installed LoRAs for this very model; a name that was made up is dropped. */
+function suggestedLoras(value: unknown, recipe: Recipe, offered: readonly LoraRecord[]): LoraUse[] {
+  return (Array.isArray(value) ? value : []).flatMap((item) => {
+    const row = isDict(item) ? offered.find((known) => known.file === item.name && kinOf(recipe).some((id) => known.families.includes(id))) : undefined, strength = Number(isDict(item) ? item.strength ?? row?.strength : 1);
+    return row ? [{ name: row.file, strength: Number.isFinite(strength) ? strength : row.strength }] : [];
+  });
+}
 /** What a request most likely means when nothing says more: change the picture before redrawing it, a picture before a video. */
 const LIKELY: readonly Task[] = ["inpaint", "edit", "i2i", "t2i", "upscale", "i2v", "t2v", "vupscale"];
 const recommendAmong = (recipes: readonly Recipe[], task: Task | null, studio: Studio): Recipe => {
@@ -129,7 +152,7 @@ const recommendAmong = (recipes: readonly Recipe[], task: Task | null, studio: S
 };
 /** Only settings the recipe has, and never the ones a model has no business choosing. */
 function pick(values: Dict, recipe: Recipe): Dict {
-  const refused = new Set<string>(["prompt", "negative", "seed", "images", "mask", "video", "lastImage", "checkpoint", "lora"]);
+  const refused = new Set<string>(["prompt", "negative", "seed", "images", "mask", "video", "lastImage", "checkpoint", "lora", "loraStrength", "loras"]);
   return Object.fromEntries(Object.entries(values).filter(([key]) => key in recipe.params && !refused.has(key as ParamKey)));
 }
 

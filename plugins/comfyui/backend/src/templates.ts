@@ -21,6 +21,10 @@ export interface Template {
   usage: number;
   customNodes: string[];
   takesPicture: boolean;
+  /** Only in the library online: the ComfyUI here did not bring it along. */
+  online?: boolean;
+  /** It asks for a newer ComfyUI than the one that runs. */
+  old?: boolean;
 }
 
 /** The library's tags, in both languages it is read in. */
@@ -51,6 +55,14 @@ export function searchTemplates(templates: readonly Template[], query: string, t
   const words = query.toLowerCase().split(/\s+/u).filter(Boolean);
   return templates.filter((row) => (!task || row.task === task) && words.every((word) => `${row.title} ${row.description} ${row.models.join(" ")} ${row.tags.join(" ")} ${row.name}`.toLowerCase().includes(word)))
     .sort((a, b) => b.usage - a.usage || b.date.localeCompare(a.date)).slice(0, limit);
+}
+
+/** "0.9.2" is older than "0.10.0". */
+export function olderThan(version: string, wanted: string): boolean {
+  const [a, b] = [version, wanted].map((row) => (row.match(/\d+/gu) ?? []).slice(0, 3).map(Number));
+  if (!a!.length || !b!.length) return false;
+  for (let at = 0; at < 3; at += 1) if ((a![at] ?? 0) !== (b![at] ?? 0)) return (a![at] ?? 0) < (b![at] ?? 0);
+  return false;
 }
 
 export type FieldKind = "prompt" | "negative" | "seed" | "size" | "steps" | "strength" | "picture" | "video" | "seconds" | "model" | "other";
