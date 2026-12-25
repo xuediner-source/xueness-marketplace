@@ -1,0 +1,210 @@
+/**
+ * Agent tools: the chat's own model makes pictures and videos. The core's manifest pins each tool's gate and effect
+ * flags; here are only descriptions, schemas and the work. Pictures are read from, and results saved to, the
+ * workspace folders the core allows, with real paths checked.
+ */
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { advise } from "./advice.ts";
+import { describeRecipe, needRecipe, RECIPES } from "./catalog.ts";
+import { readGraph, applyOps, readOps } from "./graph.ts";
+import { signature } from "./nodes.ts";
+import { graphForModel } from "./prompts.ts";
+import type { Job } from "./store.ts";
+import type { Studio } from "./studio.ts";
+import { describeForModel } from "./troubles.ts";
+import { ComfyError, FINISHED, isDict, isTask, TASKS, type Dict, type Problem, type Task } from "./types.ts";
+
+export interface ToolEnv { cwd: string; roots: readonly string[]; artifactsDir: string; signal?: AbortSignal; modelInput?: { image?: boolean }; /** The user chose full access: the workspace folders are no limit. */ unrestricted?: boolean }
+export interface ToolResult { ok: boolean; output: string; data?: unknown; error?: { code: string; message: string }; media?: { mimeType: string; data: string; placeholder: string }[] }
+export interface AgentTool {
+  name: string;
+  description: string;
+  inputSchema: Dict;
+  subject?(input: Dict): string;
+  subjectPaths?(input: Dict): string[];
+  run(input: Dict, env: ToolEnv): Promise<ToolResult>;
+}
+
+const DEFAULT_WAIT = 300, MAX_WAIT = 1800, MAX_SHOWN = 4, MAX_SHOWN_BYTES = 4 * 1024 * 1024;
+const good = (output: string, data?: unknown, media?: ToolResult["media"]): ToolResult => ({ ok: true, output, ...(data === undefined ? {} : { data }), ...(media?.length ? { media } : {}) });
+const bad = (code: string, message: string): ToolResult => ({ ok: false, output: message, error: { code, message } });
+const str = (input: Dict, key: string): string => { const value = input[key]; return typeof value === "string" ? value.trim() : ""; };
+
+/** Whether a real path may be used: it lies in one of the workspace folders, or the user chose full access. */
+function allowed(path: string, env: ToolEnv): boolean {
+  return env.unrestricted === true || env.roots.some((root) => { try { const tail = relative(realpathSync(root), path); return tail === "" || (tail !== ".." && !tail.startsWith(`..${sep}`) && !isAbsolute(tail)); } catch { return false; } });
+}
+function readPicture(path: string, env: ToolEnv): Buffer {
+  const full = resolve(env.cwd, path);
+  let real: string;
+  try { real = realpathSync(full); } catch { throw new ComfyError(404, "not_found", `找不到 ${path}`, `${path} does not exist`); }
+  if (!allowed(real, env)) throw new ComfyError(403, "outside_workspace", `${path} 不在工作区里`, `${path} is outside the workspace`);
+  if (!lstatSync(real).isFile()) throw new ComfyError(400, "not_a_file", `${path} 不是文件`, `${path} is not a file`);
+  return readFileSync(real);
+}
+
+async function guard(work: () => Promise<ToolResult>, signal?: AbortSignal): Promise<ToolResult> {
+  try { return await work(); }
+  catch (error) {
+    if (signal?.aborted) return bad("cancelled", "Cancelled");
+    if (!(error instanceof ComfyError)) throw error;
+    const problems = Array.isArray(error.extra.problems) ? `\n${describeForModel(error.extra.problems as Problem[])}` : "";
+    const hint: Readonly<Record<string, string>> = { no_engine: " Ask the user to open the ComfyUI panel and set it up under Engine.", not_ready: " Missing model files are downloaded by the user in the ComfyUI panel (it shows size and licence first)." };
+    return bad(error.code, `${error.text.en}.${hint[error.code] ?? ""}${problems}`);
+  }
+}
+
+const describeJob = (studio: Studio, job: Job): string => {
+  const progress = studio.jobs.progress(job.id), at = progress && job.state === "running" ? `, ${progress.classType ?? "starting"} ${progress.max ? `${progress.value}/${progress.max}` : ""} (node ${progress.doneNodes}/${progress.totalNodes})` : "";
+  const files = job.outputs.map((file, index) => `  output ${index}: ${file.media} ${file.filename}`).join("\n");
+  return `Job ${job.id}: ${job.state}${at}. "${job.title}"${job.recipe ? ` with ${job.recipe}` : ""}${job.params ? `, seed ${job.params.seed}` : ""}.${files ? `\n${files}` : ""}${job.problem ? `\n${describeForModel([job.problem])}` : ""}`;
+};
+
+/** Wait for the jobs to end; the chat may stop waiting without stopping the drawing. */
+async function settle(studio: Studio, jobs: readonly Job[], seconds: number, signal?: AbortSignal): Promise<void> {
+  const deadline = Date.now() + seconds * 1000;
+  while (Date.now() < deadline && !signal?.aborted && jobs.some((job) => !FINISHED.has(job.state))) await new Promise((done) => { setTimeout(done, 400); });
+}
+async function report(studio: Studio, jobs: readonly Job[], env: ToolEnv): Promise<ToolResult> {
+  const lines = jobs.map((job) => describeJob(studio, job)), media: NonNullable<ToolResult["media"]> = [];
+  if (env.modelInput?.image) for (const job of jobs) for (const [index, file] of job.outputs.entries()) {
+    if (media.length >= MAX_SHOWN || file.media !== "image" || job.state !== "done") continue;
+    try { const found = await studio.work.output(job.id, index); if (found.bytes.length <= MAX_SHOWN_BYTES) media.push({ mimeType: found.type, data: found.bytes.toString("base64"), placeholder: `[picture ${file.filename}]` }); } catch { /* the text still names it */ }
+  }
+  const open = jobs.filter((job) => !FINISHED.has(job.state));
+  if (open.length) lines.push("Still working. Call comfyui_job with the job id to wait for it.");
+  else if (jobs.some((job) => job.state === "done")) lines.push(`Results show in the ComfyUI panel. Use comfyui_save to copy one into the workspace.${media.length ? "" : " You have not seen the result: tell the user what was asked for and let them judge it, and do not describe what it shows."}`);
+  const data = { jobs: jobs.map((job) => ({ id: job.id, state: job.state, outputs: job.outputs.map((file) => ({ media: file.media, filename: file.filename })) })) };
+  return jobs.every((job) => ["failed", "lost"].includes(job.state)) ? { ok: false, output: lines.join("\n"), data, error: { code: jobs[0]?.problem?.code ?? "failed", message: jobs[0]?.problem?.text.en ?? "Failed" } } : good(lines.join("\n"), data, media);
+}
+const waitOf = (input: Dict): number => Math.min(MAX_WAIT, Math.max(0, typeof input.wait_seconds === "number" ? input.wait_seconds : DEFAULT_WAIT));
+
+export function createTools(studio: Studio): AgentTool[] {
+  const waitSchema = { type: "number", description: `Seconds to wait for the result, 0-${MAX_WAIT} (default ${DEFAULT_WAIT}). Drawing goes on after that.` };
+  return [
+    {
+      name: "comfyui_status",
+      description: "Show the local picture and video studio (ComfyUI): whether it runs, the graphics card, which recipes are ready to use with their settings, which models suit this computer, and current jobs. Call it before comfyui_generate to choose a recipe. Recommend models only from this list, not from memory.",
+      inputSchema: { type: "object", properties: { task: { type: "string", enum: TASKS.filter((task) => task !== "custom"), description: "List every model for this task instead of the short list." } }, additionalProperties: false },
+      run: (input, env) => guard(async () => {
+        studio.requireEnabled();
+        if (studio.engine.state !== "running") await studio.look();
+        const { installed, lists } = await studio.library.installed(), around = await studio.around(installed), { machine } = around, rows = new Map(RECIPES.map((recipe) => [recipe.id, describeRecipe(recipe, around)]));
+        const facts = (id: string): string => { const row = rows.get(id)!, quality = row.quality as { elo: number } | null, needs = row.needs as { whole: number }; return `${id} (fit ${String(row.fit)}, ${needs.whole} GB video memory to run fully on the card${quality ? `, blind-vote score ${quality.elo}` : ""}, ${row.ready ? "downloaded" : `needs ${(Number(row.missingBytes) / 1e9).toFixed(1)} GB`})`; };
+        const ready = [...rows.values()].filter((row) => row.ready).map((row) => `- ${facts(String(row.id))}, ${String(row.task)}, settings: ${Object.keys(row.params as Dict).join(", ")}`).join("\n") || "- none";
+        const only = isTask(input.task) ? input.task : null, advice = TASKS.filter((task) => task !== "custom" && (!only || task === only)).map((task) => advise(task, RECIPES, around).advice);
+        const suggested = advice.map((row) => `- ${row.task}: ${[["recommended", row.best], ["faster", row.fast], ["stronger", row.strong], ...(only ? [...row.more.map((id) => ["also", id]), ...row.beyond.map((id) => ["too large here", id])] : [])].flatMap(([word, id]) => id ? [`${word} ${facts(id)}`] : []).join("; ")}`).join("\n");
+        const installation = studio.installation(), active = studio.jobs.active();
+        return good([
+          studio.engine.state === "running" ? `ComfyUI ${studio.engine.stats?.version ?? ""} is running at ${studio.engine.url}.` : installation ? "ComfyUI is installed but not running; comfyui_generate starts it." : "ComfyUI is not installed. Ask the user to open the ComfyUI panel and set it up under Engine.",
+          `Computer: ${machine.gpu ?? "graphics card unknown"}, ${machine.vram === null ? "?" : machine.vram.toFixed(0)} GB video memory, ${machine.ram === null ? "?" : machine.ram.toFixed(0)} GB RAM.`,
+          `Ready recipes:\n${ready}`, `Suggested for this computer (estimates; the user downloads missing files in the panel, where size and licence are shown first):\n${suggested}`,
+          lists.get("loras")?.length ? `LoRAs: ${lists.get("loras")!.slice(0, 40).join(", ")}` : "", active.length ? `Jobs:\n${active.map((job) => describeJob(studio, job)).join("\n")}` : "",
+        ].filter(Boolean).join("\n"), { running: studio.engine.state === "running", machine, ready: [...rows.values()].filter((row) => row.ready).map((row) => row.id), advice });
+      }, env.signal),
+    },
+    {
+      name: "comfyui_generate",
+      description: "Make or change pictures and short videos on this computer with ComfyUI. Write a full prompt in the style of the recipe's model. Pictures are workspace files: give one for i2i, edit, inpaint, upscale and i2v. Returns the job with its results.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          task: { type: "string", enum: TASKS.filter((task) => task !== "custom"), description: "t2i text to picture, edit change by instruction, i2i redraw, inpaint repaint the white part of mask, upscale, t2v text to video, i2v picture to video, vupscale." },
+          recipe: { type: "string", description: "Recipe id from comfyui_status. Leave out for the best one for the task." },
+          prompt: { type: "string" }, negative: { type: "string" },
+          images: { type: "array", items: { type: "string" }, maxItems: 4, description: "Workspace paths of source pictures." },
+          mask: { type: "string", description: "Workspace path of a black-and-white picture the size of the first image; white is redrawn." },
+          video: { type: "string", description: "Workspace path of a source video (vupscale)." },
+          settings: { type: "object", description: "Recipe settings such as width, height, steps, seconds, denoise, batch, seed, scale, turbo, lora.", additionalProperties: true },
+          count: { type: "integer", minimum: 1, maximum: 8, description: "Separate runs with different seeds." },
+          title: { type: "string" }, wait_seconds: waitSchema,
+        },
+        required: ["task", "prompt"], additionalProperties: false,
+      },
+      // The approval names the files it reads as well. They are not `subjectPaths`, which must never be empty.
+      subject: (input) => { const files = [...(Array.isArray(input.images) ? input.images : []), input.mask, input.video].filter((path) => typeof path === "string" && path); return `${str(input, "task") || "generate"}: ${str(input, "prompt").slice(0, 160)}${files.length ? ` [${files.join(", ").slice(0, 200)}]` : ""}`; },
+      run: (input, env) => guard(async () => {
+        await studio.ready();
+        const task = str(input, "task") as Task, recipe = str(input, "recipe") ? needRecipe(str(input, "recipe")) : await studio.work.recommended(task);
+        if (!recipe) return bad("no_recipe", "No recipe does this task");
+        const put = async (path: string): Promise<string> => String((await studio.work.store(readPicture(path, env))).name), images: string[] = [];
+        for (const path of Array.isArray(input.images) ? input.images : []) if (typeof path === "string") images.push(await put(path));
+        const params: Dict = { ...(isDict(input.settings) ? input.settings : {}), prompt: str(input, "prompt"), ...(str(input, "negative") ? { negative: str(input, "negative") } : {}), images, ...(str(input, "mask") ? { mask: await put(str(input, "mask")) } : {}), ...(str(input, "video") ? { video: await put(str(input, "video")) } : {}) };
+        const jobs = await studio.work.submit({ recipe: recipe.id, params, request: str(input, "prompt"), title: str(input, "title"), runs: Number(input.count) || 1, source: "chat" });
+        await settle(studio, jobs, waitOf(input), env.signal);
+        return report(studio, jobs, env);
+      }, env.signal),
+    },
+    {
+      name: "comfyui_job",
+      description: "Look at one picture or video job, optionally waiting until it ends. Shows its results, or ComfyUI's exact error.",
+      inputSchema: { type: "object", properties: { job: { type: "string" }, wait_seconds: { ...waitSchema, description: "Seconds to wait (default 0)." }, show_workflow: { type: "boolean", description: "Also list the workflow's nodes, for comfyui_workflow edits." } }, required: ["job"], additionalProperties: false },
+      run: (input, env) => guard(async () => {
+        studio.requireEnabled();
+        const job = studio.work.job(str(input, "job"));
+        await settle(studio, [job], typeof input.wait_seconds === "number" ? waitOf(input) : 0, env.signal);
+        const result = await report(studio, [job], env);
+        return input.show_workflow === true ? { ...result, output: `${result.output}\nWorkflow:\n${graphForModel(job.graph)}` } : result;
+      }, env.signal),
+    },
+    {
+      name: "comfyui_cancel",
+      description: "Stop one picture or video job, waiting or running.",
+      inputSchema: { type: "object", properties: { job: { type: "string" } }, required: ["job"], additionalProperties: false },
+      subject: (input) => `cancel ComfyUI job ${str(input, "job")}`,
+      run: (input, env) => guard(async () => { studio.requireEnabled(); await studio.work.cancel(str(input, "job")); return good(`Job ${str(input, "job")} was cancelled.`); }, env.signal),
+    },
+    {
+      name: "comfyui_nodes",
+      description: "Search the node types installed in ComfyUI, with their inputs, allowed values and outputs. Use it before writing or editing a workflow.",
+      inputSchema: { type: "object", properties: { query: { type: "string", description: "A few words, or an exact node type." } }, required: ["query"], additionalProperties: false },
+      run: (input, env) => guard(async () => { await studio.ready(); const found = await studio.work.nodes(str(input, "query")); return good(found.length ? found.slice(0, 20).map(signature).join("\n") : "No node matches. Try other words."); }, env.signal),
+    },
+    {
+      name: "comfyui_workflow",
+      description: "Run a ComfyUI workflow of your own: either a complete one in API format, or the workflow of an earlier job with edits. It is checked first and every problem is reported. Prefer comfyui_generate for ordinary requests.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          workflow: { type: "object", description: "API format: {\"1\": {\"class_type\": \"...\", \"inputs\": {...}}}; a connection is [\"node id\", output slot].", additionalProperties: true },
+          job: { type: "string", description: "Start from this job's workflow instead." },
+          edits: { type: "array", description: "Applied in order: {op:\"set\",node,input,value} | {op:\"add\",id,class_type,inputs} | {op:\"connect\",from,slot,to,input} | {op:\"disconnect\",node,input} | {op:\"remove\",node}.", items: { type: "object", additionalProperties: true } },
+          title: { type: "string" }, wait_seconds: waitSchema,
+        },
+        additionalProperties: false,
+      },
+      subject: (input) => `run ComfyUI workflow${str(input, "job") ? ` from job ${str(input, "job")}` : ""}: ${str(input, "title") || (isDict(input.workflow) ? Object.values(input.workflow).map((node) => isDict(node) ? String(node.class_type) : "").join(", ").slice(0, 200) : "")}`,
+      run: (input, env) => guard(async () => {
+        await studio.ready();
+        const from = str(input, "job") ? studio.work.job(str(input, "job")) : null;
+        if (!from && !isDict(input.workflow)) return bad("bad_request", "Give a workflow or a job");
+        const source = from ? from.graph : readGraph(input.workflow), graph = Array.isArray(input.edits) ? applyOps(source, readOps(input.edits)) : source;
+        const jobs = await studio.work.submit({ graph, task: from?.task ?? "custom", title: str(input, "title") || from?.title || "ComfyUI", from: from?.id ?? null, source: "chat" });
+        await settle(studio, jobs, waitOf(input), env.signal);
+        return report(studio, jobs, env);
+      }, env.signal),
+    },
+    {
+      name: "comfyui_save",
+      description: "Copy a finished job's picture or video into the workspace.",
+      inputSchema: { type: "object", properties: { job: { type: "string" }, output: { type: "integer", minimum: 0, description: "Which result, from 0." }, path: { type: "string", description: "Workspace path. The right file ending is added when it is missing." } }, required: ["job", "path"], additionalProperties: false },
+      subject: (input) => `save ComfyUI result to ${str(input, "path")}`,
+      subjectPaths: (input) => [str(input, "path")],
+      run: (input, env) => guard(async () => {
+        studio.requireEnabled();
+        const { bytes, filename } = await studio.work.output(str(input, "job"), Number(input.output) || 0), wanted = str(input, "path"), target = resolve(env.cwd, extname(wanted) ? wanted : `${wanted}${extname(filename)}`);
+        // The nearest folder that exists decides where the new one would really be.
+        let base = dirname(target);
+        for (;;) { try { base = realpathSync(base); break; } catch { if (dirname(base) === base) return bad("outside_workspace", "The path is outside the workspace"); base = dirname(base); } }
+        if (!allowed(base, env)) return bad("outside_workspace", `${wanted} is outside the workspace`);
+        mkdirSync(dirname(target), { recursive: true });
+        if (!allowed(realpathSync(dirname(target)), env)) return bad("outside_workspace", `${wanted} is outside the workspace`);
+        const temp = `${target}.${process.pid}.part`;
+        writeFileSync(temp, bytes);
+        renameSync(temp, target);
+        return good(`Saved ${(bytes.length / 1024).toFixed(0)} KB to ${target}.`, { path: target });
+      }, env.signal),
+    },
+  ];
+}

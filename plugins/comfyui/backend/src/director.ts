@@ -1,0 +1,179 @@
+/**
+ * The text model's part: plan a request, change a workflow in small checked steps, repair one that failed.
+ *
+ * The model never hands over a finished workflow to be trusted. It picks a recipe and settings, or lists edits;
+ * every answer is applied to a copy, checked against the installation, and sent back with the exact reasons when it
+ * would not run. Only a workflow that passes (or needs nothing but a download) comes out.
+ */
+import { shortlist } from "./advice.ts";
+import { needRecipe, recommend, RECIPES, type Surroundings } from "./catalog.ts";
+import { applyOps, diffGraph, readOps, type Graph } from "./graph.ts";
+import { searchNodes, type NodeSpec, type NodeTable } from "./nodes.ts";
+import { editMessages, foundNodes, LAST_WORD, nodesIn, planMessages, refusedEdits, waysFor, type Message } from "./prompts.ts";
+import { complete, defaults, resolveParts, type Recipe } from "./recipes.ts";
+import { describeForModel } from "./troubles.ts";
+import { ComfyError, isDict, TASKS, type Dict, type ParamKey, type Params, type Problem, type Task } from "./types.ts";
+import { FIXABLE, validateGraph } from "./validate.ts";
+
+/** One question to the chosen text model; null when it gave no usable answer. */
+export type Ask = (messages: Message[], maxOutputTokens: number) => Promise<string | null>;
+
+/**
+ * A model that thinks first spends most of the answer on that: one used all of 3000 tokens before its first word
+ * (Muse 1.5 30B, 2026-12-24) and 2300 on an ordinary plan. The host still keeps to what the model itself allows.
+ */
+const PLAN_TOKENS = 8000, EDIT_TOKENS = 8000;
+/** Rounds in all, and how many of them may go on looking nodes up: the same model searched six times and changed nothing. */
+const MAX_ROUNDS = 6, MAX_SEARCHES = 3;
+
+/** The first complete JSON object in an answer; thinking text and code fences around it do no harm. */
+export function readJsonAnswer(answer: string): Dict | null {
+  const body = answer.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/giu, "");
+  for (let start = body.indexOf("{"); start >= 0; start = body.indexOf("{", start + 1)) {
+    let depth = 0, quoted = false;
+    for (let at = start; at < body.length; at += 1) {
+      const char = body[at];
+      if (quoted) { if (char === "\\") at += 1; else if (char === '"') quoted = false; continue; }
+      if (char === '"') quoted = true;
+      else if (char === "{") depth += 1;
+      else if (char === "}" && (depth -= 1) === 0) {
+        try { const value: unknown = JSON.parse(body.slice(start, at + 1)); if (isDict(value)) return value; } catch { /* try the next brace */ }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+async function askJson(ask: Ask, messages: Message[], tokens: number): Promise<{ value: Dict; answer: string }> {
+  let answer = await ask(messages, tokens);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (answer === null) throw new ComfyError(502, "text_model_silent", "文本模型没有给出完整的回答，可能是想得太久了。再试一次，或换一个模型", "The text model gave no complete answer; it may have thought for too long. Try again or choose another model");
+    const value = readJsonAnswer(answer);
+    if (value) return { value, answer };
+    if (attempt === 0) answer = await ask([...messages, { role: "assistant", content: answer.slice(0, 4000) }, { role: "user", content: "That was not a JSON object. Answer again with the JSON object only." }], tokens);
+  }
+  throw new ComfyError(502, "text_model_unclear", "文本模型的回答格式不对，请再试一次或换一个模型", "The text model's answer could not be read; try again or choose another model");
+}
+
+const line = (value: unknown, max: number): string => typeof value === "string" ? value.trim().slice(0, max) : "";
+
+export interface PlanRequest {
+  request: string;
+  /** Null lets the model choose the task. */
+  task: Task | null;
+  /** Null lets the model choose among the recipes for the task. */
+  recipe: string | null;
+  params: Dict;
+  language: "zh" | "en";
+}
+export interface Plan {
+  recipe: Recipe;
+  params: Params;
+  title: string;
+  camera: string;
+  motion: string;
+  note: string;
+  graph: Graph;
+  problems: Problem[];
+  /** What the text model added beyond the recipe. */
+  changes: { summary: string; diff: ReturnType<typeof diffGraph> } | null;
+}
+export interface Studio extends Surroundings { table: NodeTable; ask: Ask }
+
+/** Recipes that can serve this request, given what the user put in. */
+export function candidates(request: Pick<PlanRequest, "task" | "recipe" | "params">): Recipe[] {
+  if (request.recipe) return [needRecipe(request.recipe)];
+  const pictures = Array.isArray(request.params.images) ? request.params.images.length : 0, mask = Boolean(request.params.mask), video = Boolean(request.params.video);
+  const tasks: readonly Task[] = request.task ? [request.task] : mask ? ["inpaint"] : video ? ["vupscale"] : pictures ? ["edit", "i2i", "i2v", "upscale"] : ["t2i", "t2v"];
+  // A task the user picked keeps all its recipes; what is still missing is asked for later.
+  return RECIPES.filter((recipe) => tasks.includes(recipe.task) && (request.task !== null || pictures <= (recipe.pictures?.max ?? 0)));
+}
+
+export async function plan(request: PlanRequest, studio: Studio): Promise<Plan> {
+  const able = candidates(request), recipes = shortlist(able, studio, request.request);
+  if (able.length === 0 || recipes.length === 0) throw new ComfyError(422, "no_recipe", "现有的工作流都做不了这个组合，换一个任务或少放几张图试试", "No workflow does this combination; try another task or fewer pictures");
+  const { images, mask, video, lastImage, ...settings } = request.params, fixed = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined && value !== null && value !== ""));
+  const messages = planMessages(request.request, { recipes, suggested: new Set([...new Set(recipes.map((recipe) => recipe.task))].flatMap((name) => recommend(name, studio)?.id ?? [])), around: studio, pictures: Array.isArray(images) ? images.length : 0, mask: Boolean(mask), video: Boolean(video), language: request.language, fixed });
+  const { value } = await askJson(studio.ask, messages, PLAN_TOKENS);
+  const task = request.task ?? (TASKS as readonly string[]).find((name) => String(value.recipe).endsWith(`-${name}`)) as Task | undefined;
+  // A name that is not in the list is a slip, not a reason to stop: take the recommended recipe for the task.
+  const recipe = able.find((item) => item.id === value.recipe) ?? recommendAmong(recipes, task ?? null, studio);
+  const chosen = isDict(value.params) ? value.params : {};
+  const prompt = line(value.prompt, 8000) || request.request.trim();
+  const negative = line(value.negative, 3000) || defaults(recipe).negative;
+  const params = complete(recipe, { ...pick(chosen, recipe), prompt, negative, ...fixed, images, mask, video, lastImage });
+  const built = recipe.build(params, resolveParts(recipe, params, studio.installed).file);
+  const base: Plan = {
+    recipe, params, title: line(value.title, 60) || request.request.trim().slice(0, 40), camera: line(value.camera, 300), motion: line(value.motion, 300), note: line(value.note, 400),
+    graph: built, problems: validateGraph(built, studio.table), changes: null,
+  };
+  const extra = line(value.extra, 800);
+  if (!extra) return base;
+  try {
+    const edited = await edit(built, extra, request.language, studio);
+    return { ...base, graph: edited.graph, problems: edited.problems, changes: { summary: edited.summary, diff: diffGraph(built, edited.graph) } };
+  } catch (error) {
+    // The plan itself is still good; say that the addition did not work out.
+    if (!(error instanceof ComfyError)) throw error;
+    return { ...base, changes: { summary: error.text[request.language], diff: diffGraph(built, built) } };
+  }
+}
+
+/** What a request most likely means when nothing says more: change the picture before redrawing it, a picture before a video. */
+const LIKELY: readonly Task[] = ["inpaint", "edit", "i2i", "t2i", "upscale", "i2v", "t2v", "vupscale"];
+const recommendAmong = (recipes: readonly Recipe[], task: Task | null, studio: Studio): Recipe => {
+  const tasks = task ? [task] : LIKELY.filter((name) => recipes.some((item) => item.task === name));
+  for (const name of tasks) { const found = recommend(name, studio); if (found && recipes.includes(found)) return found; }
+  return recipes[0]!;
+};
+/** Only settings the recipe has, and never the ones a model has no business choosing. */
+function pick(values: Dict, recipe: Recipe): Dict {
+  const refused = new Set<string>(["prompt", "negative", "seed", "images", "mask", "video", "lastImage", "checkpoint", "lora"]);
+  return Object.fromEntries(Object.entries(values).filter(([key]) => key in recipe.params && !refused.has(key as ParamKey)));
+}
+
+export interface Edited { graph: Graph; summary: string; problems: Problem[]; rounds: number }
+
+/**
+ * Change a workflow by instruction. The model may look nodes up, and gets the exact reasons back when its edits
+ * would not run. Problems that were there before, or that only a download solves, do not count against it.
+ */
+export async function edit(graph: Graph, instruction: string, language: "zh" | "en", studio: Pick<Studio, "table" | "ask">, options: { mustChange?: boolean } = {}): Promise<Edited> {
+  const before = new Set(options.mustChange ? [] : validateGraph(structuredClone(graph), studio.table).map(keyOf)), shown = new Set<string>();
+  const ways = waysFor(instruction, studio.table), related = [...ways.nodes, ...searchNodes(studio.table, instruction, 6)], known: NodeSpec[] = [...nodesIn(graph, studio.table), ...related].filter((spec) => !shown.has(spec.name) && shown.add(spec.name));
+  const messages = editMessages(graph, instruction, language, known, ways.notes);
+  let last: Problem[] = [], searches = 0;
+  for (let round = 1; round <= MAX_ROUNDS; round += 1) {
+    const { value, answer } = await askJson(studio.ask, messages, EDIT_TOKENS);
+    messages.push({ role: "assistant", content: answer.slice(0, 8000) });
+    if (Array.isArray(value.find) && !Array.isArray(value.edits)) {
+      searches += 1;
+      if (searches > MAX_SEARCHES) { messages.push({ role: "user", content: LAST_WORD }); continue; }
+      const queries = value.find.filter((item): item is string => typeof item === "string").slice(0, 6), ways = waysFor(queries.join(" "), studio.table);
+      const found = [...ways.nodes, ...queries.flatMap((query) => searchNodes(studio.table, query, 6))].filter((spec) => !shown.has(spec.name) && shown.add(spec.name)).slice(0, 24);
+      messages.push({ role: "user", content: foundNodes(found, queries, ways.notes, searches === MAX_SEARCHES) });
+      continue;
+    }
+    const summary = line(value.summary, 500);
+    try {
+      const ops = readOps(value.edits ?? []);
+      if (ops.length === 0) throw new ComfyError(422, "cannot_change", summary || "文本模型认为现有节点做不到", summary || "The text model found no way to do this with the installed nodes");
+      const next = applyOps(graph, ops), problems = validateGraph(next, studio.table), serious = problems.filter((problem) => FIXABLE.has(problem.code) && !before.has(keyOf(problem)));
+      if (serious.length === 0) return { graph: next, summary, problems, rounds: round };
+      last = serious;
+      messages.push({ role: "user", content: refusedEdits(describeForModel(serious)) });
+    } catch (error) {
+      if (!(error instanceof ComfyError) || error.code === "cannot_change") throw error;
+      messages.push({ role: "user", content: refusedEdits(`- ${error.text.en}`) });
+    }
+  }
+  throw new ComfyError(422, "edit_failed", `改了 ${MAX_ROUNDS} 次还是跑不通，工作流保持原样`, `After ${MAX_ROUNDS} tries the change still would not run; the workflow is unchanged`, { problems: last });
+}
+const keyOf = (problem: Problem): string => `${problem.code}|${problem.nodeId ?? ""}|${problem.input ?? ""}|${problem.value ?? ""}`;
+
+/** Fix a workflow ComfyUI refused or that failed while running, from ComfyUI's own words. */
+export function repair(graph: Graph, problems: readonly Problem[], language: "zh" | "en", studio: Pick<Studio, "table" | "ask">): Promise<Edited> {
+  const instruction = `This workflow failed. Fix the cause and keep the result the same otherwise.\n${describeForModel(problems)}\nIf a node does not exist, replace it with installed nodes that do the same. If a model file is missing, use one of the listed choices only when it is the same kind of model. If memory ran out, use a smaller size, fewer frames or tiled decoding.`;
+  return edit(graph, instruction, language, studio, { mustChange: true });
+}
