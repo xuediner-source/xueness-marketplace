@@ -13,6 +13,13 @@ ComfyUI 是 GPL-3.0 的独立程序，这里没有它的代码，只经本机回
 | `frontend` | 界面；每段文字中英文写在一起（`l("中文", "English")`） |
 | `scripts` | 生成目录的脚本，不进插件包 |
 
+## 启动和寻找 ComfyUI
+
+- `engine.ts`：Windows 上直接启动，标准输入不接任何东西，跟着 Xueness 退出靠系统的作业对象。**不要在 Windows 上再加一个读标准输入的线程**：有人在读那条管道时，别处一碰它（包括启动一个会继承它的子进程）就一起停住，ComfyUI 载入时正好会这样，端口永远不开。
+- 设成「不跟着退出」时，输出写进文件（`run-log.ts`），不用管道：Xueness 退出后管道没有人读，ComfyUI 下一次输出就会出错。
+- `locate.ts` 和 `find.ts`：每次看硬盘都是异步的，不能改回同步的读法。睡着的硬盘或断开的网络盘要几秒到几十秒才回答，同步地看会让整个 Xueness 停住。
+- 提交给 ComfyUI 的文件名要用它自己列出来的写法（`work.ts` 的 `asListed`）：Windows 上是反斜杠。
+
 ## LoRA 市场
 
 - 来源：Civitai、Hugging Face、魔搭的公开接口，浏览不需要账号。要登录才能下载的，用户可以填自己的 Key（`accounts.ts`），只发给那个网站自己。

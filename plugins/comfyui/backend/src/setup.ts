@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { freeSpace, type DownloadItem } from "./downloads.ts";
+import { roomOn, type DownloadItem } from "./downloads.ts";
 import { ComfyError, GB, isDict, text, type Dict, type Text } from "./types.ts";
 
 const RELEASE = "https://api.github.com/repos/Comfy-Org/ComfyUI/releases/latest";
@@ -43,7 +43,7 @@ export async function offer(vendor: Vendor, folder: string, fetcher: typeof fetc
   const asset = isDict(body) && Array.isArray(body.assets) ? body.assets.filter(isDict).find((row) => row.name === wanted) : undefined;
   const sha256 = /^sha256:([0-9a-f]{64})$/u.exec(String(asset?.digest ?? ""))?.[1], bytes = Number(asset?.size);
   if (!asset || !sha256 || !(bytes > 0) || !String(asset.browser_download_url).startsWith("https://github.com/Comfy-Org/ComfyUI/releases/download/")) throw new ComfyError(502, "no_release", "官方这一版没有适合这张显卡的安装包", "The official release has no build for this graphics card");
-  return { vendor, version: String((body as Dict).tag_name ?? ""), name: wanted, url: String(asset.browser_download_url), bytes, sha256, need: Math.round(bytes * (1 + UNPACKED)), free: freeSpace(folder), folder };
+  return { vendor, version: String((body as Dict).tag_name ?? ""), name: wanted, url: String(asset.browser_download_url), bytes, sha256, need: Math.round(bytes * (1 + UNPACKED)), free: await roomOn(folder), folder };
 }
 
 export function archiveItem(from: Offer): DownloadItem {

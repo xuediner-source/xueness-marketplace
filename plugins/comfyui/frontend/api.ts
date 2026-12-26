@@ -39,7 +39,7 @@ export interface Status {
     state: "stopped" | "starting" | "running" | "stopping" | "failed"; own: boolean; url: string; connected: boolean; version: string | null; torch: string | null; python: string | null;
     device: { name: string; type: string; vramTotal: number; vramFree: number } | null; ramFree: number | null; problem: { code: string; text: Text; advice: string[] } | null; log: string[]; nodes: number | null;
   };
-  machine: Machine; installation: Installation | null; vendor: Vendor | null; canInstall: boolean; official: { desktop: string; guide: string; portable: string };
+  machine: Machine; installation: Installation | null; /** Still being looked for; some drives take long to answer. */ searching?: boolean; vendor: Vendor | null; canInstall: boolean; official: { desktop: string; guide: string; portable: string };
   settings: { installation: string | null; port: number; stopOnExit: boolean; extraArgs: string[]; textModel: TextModel | null; reviewPlan: boolean; welcomed: boolean; commercialOnly: boolean };
   textModels: (TextModel & { name: string; source?: string })[]; canThink: boolean; jobs: Job[]; total: number; /** A LoRA of the user's own that is being trained. */ training: TrainNow | null;
   downloads: Download[]; unpacking: { state: "idle" | "unpacking" | "done" | "failed"; problem: Text | null };

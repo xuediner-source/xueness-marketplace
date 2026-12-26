@@ -80,7 +80,9 @@ export class Work {
     if (!recipe) throw new ComfyError(400, "bad_request", "要给出工作流或任务", "Give a workflow or a task");
     const { installed } = await this.context(), given = complete(recipe, input.params), missing = missingInput(recipe, given);
     if (missing) throw missing;
-    const params = withTriggers(given, this.recordOf);
+    // ComfyUI takes a name only in the spelling of its own list, and on Windows that has backslashes.
+    const listed = given.loras.length ? (await this.studio.library.installed()).lists.get("loras") ?? [] : [], spelled = given.loras.map((use) => ({ ...use, name: asListed(use.name, listed) }));
+    const params = withTriggers({ ...given, loras: spelled, lora: spelled[0]?.name ?? "" }, this.recordOf);
     return { graph: recipe.build(params, resolveParts(recipe, params, installed).file), recipe, params };
   }
 
@@ -213,7 +215,7 @@ export class Work {
   }
   /** While ComfyUI is stopped, its results are read from its own folders. */
   private async fromDisk(file: OutputFile): Promise<{ bytes: Buffer; type: string }> {
-    const installation = this.studio.installation(), folder = installation && resolve(installation.data, file.type === "temp" ? "temp" : "output"), path = folder && resolve(folder, file.subfolder, file.filename);
+    const installation = await this.studio.installation(), folder = installation && resolve(installation.data, file.type === "temp" ? "temp" : "output"), path = folder && resolve(folder, file.subfolder, file.filename);
     const gone = (): ComfyError => new ComfyError(409, "engine_off", "ComfyUI 没有在运行，启动以后就能看到", "ComfyUI is not running; the result shows once it does");
     if (!folder || !path || !path.startsWith(folder + sep)) throw gone();
     try {
@@ -232,6 +234,8 @@ export class Work {
   async recommended(task: Task): Promise<Recipe | null> { return recommend(task, await this.studio.around((await this.studio.library.installed()).installed)); }
 }
 
+const flat = (name: string): string => name.replaceAll("\\", "/");
+export const asListed = (name: string, listed: readonly string[]): string => listed.includes(name) ? name : listed.find((item) => flat(item) === flat(name)) ?? name;
 const tooLarge = (): ComfyError => new ComfyError(413, "too_large", "文件太大：图片不超过 40 MB，视频不超过 300 MB", "The file is too large: pictures up to 40 MB, videos up to 300 MB");
 const refusal = (problems: Problem[]): ComfyError => new ComfyError(422, "not_ready", problems[0]!.text.zh, problems[0]!.text.en, { problems });
 

@@ -5,6 +5,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
+import { statfs } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { once } from "node:events";
 import { ComfyError, GB, text, type Dict, type Text } from "./types.ts";
@@ -33,6 +34,12 @@ const SPARE = 2 * GB;
 export function freeSpace(path: string): number | null {
   for (let at = resolve(path); ; at = dirname(at)) {
     try { const stat = statfsSync(at); return stat.bavail * stat.bsize; } catch { if (dirname(at) === at) return null; }
+  }
+}
+/** The same without holding anything up: the drive may be asleep. */
+export async function roomOn(path: string): Promise<number | null> {
+  for (let at = resolve(path); ; at = dirname(at)) {
+    try { const stat = await statfs(at); return stat.bavail * stat.bsize; } catch { if (dirname(at) === at) return null; }
   }
 }
 export const inside = (root: string, path: string): boolean => { const tail = relative(resolve(root), resolve(path)); return tail !== "" && !tail.startsWith("..") && !isAbsolute(tail); };

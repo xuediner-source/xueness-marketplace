@@ -155,11 +155,12 @@ export class LearnedModels {
   }
 
   /** Off the list again; its files stay. */
-  forget(recipe: string): void {
-    const at = this.learned.recipes.findIndex((row) => row.id === recipe), row = this.learned.recipes[at];
+  /** By the id it was given here, or by the name it has in the list of new models. */
+  forget(name: string): void {
+    const at = this.learned.recipes.findIndex((item) => item.id === name || item.template === name), row = this.learned.recipes[at];
     if (!row) throw new ComfyError(404, "unknown_recipe", "没有这个自动加的模型", "There is no such added model");
     this.learned.recipes.splice(at, 1);
-    dropRecipe(recipe);
+    dropRecipe(row.id);
     if (!RECIPES.some((item) => item.family === row.family)) { const family = this.learned.families.findIndex((item) => item.id === row.family); if (family >= 0) { this.learned.families.splice(family, 1); dropFamily(row.family); } }
     this.save();
     this.studio.changed();

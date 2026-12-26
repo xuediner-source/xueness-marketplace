@@ -1,25 +1,30 @@
 /**
  * The ComfyUI process. One that already runs is used as it is and never stopped; one started here ends with Xueness.
  *
- * No orphans: a ComfyUI started here watches its standard input, which the operating system closes when Xueness goes
- * away for any reason, a crash included. A start record lets the next Xueness recognise one the user chose to keep.
+ * No orphans: on Windows a child process ends with the process that started it, by the job object it is put into. Elsewhere
+ * ComfyUI watches its standard input, which the system closes when Xueness goes away for any reason, a crash included.
+ * On Windows nothing may wait on standard input: while one thread reads that pipe, whoever else looks at it stands still,
+ * and so does the start of any helper process that inherits it. ComfyUI does this while it loads and never opened its port.
+ * A start record lets the next Xueness recognise one the user chose to keep.
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { baseUrl, ComfyClient, DEFAULT_PORT, type SystemStats } from "./client.ts";
-import { inspect, type Installation } from "./locate.ts";
+import type { Installation } from "./locate.ts";
+import { RunLog } from "./run-log.ts";
 import type { Store } from "./store.ts";
 import { recognise } from "./troubles.ts";
 import { ComfyError, text, type Text } from "./types.ts";
 
 export type EngineState = "stopped" | "starting" | "running" | "stopping" | "failed";
-const READY_MS = 300_000, POLL_MS = 700, BEAT_MS = 8000, LOG_LINES = 200, PORTS_TRIED = 20;
+const READY_MS = 300_000, POLL_MS = 700, BEAT_MS = 8000, QUIET_BEAT_MS = 1500, GONE_MS = 20_000, LOG_LINES = 200, PORTS_TRIED = 20;
+const windows = process.platform === "win32";
 /** Ports ComfyUI and Comfy Desktop use by default. */
 const USUAL_PORTS = [DEFAULT_PORT, 8000, 8189] as const;
 
-/** Ends the process when standard input closes, then runs main.py exactly as `python main.py` would. */
+/** Not for Windows: ends the process when standard input closes, then runs main.py exactly as `python main.py` would. */
 const GUARD = "import os,runpy,sys,threading\n"
   + "threading.Thread(target=lambda:(sys.stdin.buffer.read(),os._exit(0)),daemon=True).start()\n"
   + "sys.argv=sys.argv[1:]\nsys.path.insert(0,os.path.dirname(os.path.abspath(sys.argv[0])))\nrunpy.run_path(sys.argv[0],run_name='__main__')\n";
@@ -37,12 +42,16 @@ export class Engine {
   private readonly env: NodeJS.ProcessEnv;
   private readonly onUp: (client: ComfyClient) => void;
   private readonly onDown: () => void;
+  /** It answers again after a silence: it may be another run of it, with other files. */
+  private readonly onBack: (client: ComfyClient) => void;
   private readonly changed: () => void;
   private child: ChildProcess | null = null;
   private keptPid: number | null = null;
   private starting: Promise<void> | null = null;
   private beat: NodeJS.Timeout | null = null;
+  /** Since when it has not answered; 0 while it does. */
   private quiet = 0;
+  private file: RunLog | null = null;
   private closed = false;
   state: EngineState = "stopped";
   /** Started here, so it may be stopped here. */
@@ -52,12 +61,14 @@ export class Engine {
   problem: { code: string; text: Text; advice: string[] } | null = null;
   readonly log: string[] = [];
 
-  constructor(options: { store: Store; env: NodeJS.ProcessEnv; onUp(client: ComfyClient): void; onDown(): void; changed(): void }) {
-    this.store = options.store; this.env = options.env; this.onUp = options.onUp; this.onDown = options.onDown; this.changed = options.changed;
+  constructor(options: { store: Store; env: NodeJS.ProcessEnv; onUp(client: ComfyClient): void; onDown(): void; onBack?(client: ComfyClient): void; changed(): void }) {
+    this.store = options.store; this.env = options.env; this.onUp = options.onUp; this.onDown = options.onDown; this.onBack = options.onBack ?? ((): void => undefined); this.changed = options.changed;
   }
 
   get port(): number { return this.client?.port ?? this.store.settings().port; }
   get url(): string { return baseUrl(this.port); }
+  /** Running as far as is known, but not answering at the moment. */
+  get silent(): boolean { return this.quiet > 0; }
   need(): ComfyClient {
     if (this.state !== "running" || !this.client) throw new ComfyError(503, "engine_offline", "ComfyUI 没有在运行", "ComfyUI is not running");
     return this.client;
@@ -74,34 +85,41 @@ export class Engine {
     // Ours from an earlier run, when its record still names a living process on that port.
     const mine = kept && kept.port === hit.client.port && typeof kept.pid === "number" && alive(kept.pid);
     this.keptPid = mine ? kept.pid as number : null;
+    if (mine && typeof kept.log === "string") { this.file = new RunLog(kept.log, (line) => { this.note(line); }); this.file.follow(true); }
     this.up(hit.client, hit.stats, this.keptPid !== null);
     return true;
   }
 
   private up(client: ComfyClient, stats: SystemStats, own: boolean): void {
     this.client = client; this.stats = stats; this.own = own; this.state = "running"; this.problem = null; this.quiet = 0;
-    this.beat ??= setInterval(() => { void this.refresh(); }, BEAT_MS);
-    this.beat.unref();
+    client.onLost = () => { if (this.client === client && this.quiet === 0) void this.refresh(); };
+    this.listen(BEAT_MS);
     this.onUp(client);
     this.changed();
   }
-  private down(state: EngineState, problem: Engine["problem"] = null): void {
+  private listen(every: number | null): void {
     if (this.beat) clearInterval(this.beat);
-    this.beat = null;
+    this.beat = every === null ? null : setInterval(() => { void this.refresh(); }, every).unref();
+  }
+  private down(state: EngineState, problem: Engine["problem"] = null): void {
+    this.listen(null);
+    this.file?.close();
+    this.file = null; this.quiet = 0;
     this.client = null; this.stats = null; this.own = false; this.keptPid = null; this.state = state; this.problem = problem;
     this.onDown();
     this.changed();
   }
 
-  /** Check it still answers. A busy ComfyUI can be slow, so only several silent checks in a row count as gone. */
+  /** Check it still answers. A busy ComfyUI can be slow and one that is restarted comes back, so only a longer silence counts as gone. */
   async refresh(): Promise<boolean> {
     const client = this.client;
     if (this.state !== "running" || !client) return false;
     const stats = await client.probe(6000);
     if (this.client !== client || this.state !== "running") return false;
-    if (stats) { this.quiet = 0; const before = this.stats?.device?.vramFree; this.stats = stats; if (before !== stats.device?.vramFree) this.changed(); return true; }
-    this.quiet += 1;
-    if (this.child ? this.child.exitCode === null && this.child.signalCode === null : this.quiet < 3) return true;
+    if (stats && this.quiet) { this.quiet = 0; this.listen(BEAT_MS); this.stats = stats; this.onBack(client); this.changed(); return true; }
+    if (stats) { const before = this.stats?.device?.vramFree; this.stats = stats; if (before !== stats.device?.vramFree) this.changed(); return true; }
+    if (!this.quiet) { this.quiet = Date.now(); this.listen(QUIET_BEAT_MS); this.changed(); }
+    if (this.child ? this.child.exitCode === null && this.child.signalCode === null : Date.now() - this.quiet < GONE_MS) return true;
     this.down("stopped", { code: "engine_gone", advice: ["start_engine"], text: text("ComfyUI 已经停了", "ComfyUI has stopped") });
     return false;
   }
@@ -134,7 +152,7 @@ export class Engine {
       if (child.exitCode !== null || child.signalCode !== null || this.child !== child) break;
       const stats = await client.probe(3000);
       if (stats && this.child === child) {
-        this.store.note("engine.json", { pid: child.pid ?? null, port, root: installation.root, startedAt: Date.now() });
+        this.store.note("engine.json", { pid: child.pid ?? null, port, root: installation.root, startedAt: Date.now(), ...(settings.stopOnExit ? {} : { log: this.logPath(port) }) });
         this.up(client, stats, true);
         return;
       }
@@ -142,6 +160,7 @@ export class Engine {
     }
     if (this.closed || this.child !== child) { this.state = "stopped"; this.changed(); return; }
     await this.kill();
+    this.file?.drain();
     const known = recognise(this.log.join("\n"));
     this.fail(known?.code ?? "engine_failed", known?.text ?? text("ComfyUI 没有启动成功，日志最后几行写着原因", "ComfyUI did not start; the last lines of its log say why"), known?.advice ?? ["read_log"]);
   }
@@ -155,9 +174,13 @@ export class Engine {
     const main = join(installation.app, "main.py"), env: NodeJS.ProcessEnv = { ...this.env, PYTHONUTF8: "1", PYTHONUNBUFFERED: "1", COMFYUI_DISABLE_PRODUCT_TIPS: "1" };
     // Keys that belong to Xueness are none of ComfyUI's business, nor of the extensions inside it.
     for (const key of Object.keys(env)) if (/^XUENESS_|API_KEY|_TOKEN$|SECRET/iu.test(key)) delete env[key];
-    const child = spawn(installation.python!, tied ? ["-s", "-c", GUARD, main, ...options] : ["-s", main, ...options], {
-      cwd: installation.root, env, windowsHide: true, detached: !tied || process.platform !== "win32", stdio: [tied ? "pipe" : "ignore", "pipe", "pipe"],
+    const guarded = tied && !windows, file = tied ? null : new RunLog(this.logPath(port), (line) => { this.note(line); }), handle = file?.handle();
+    const child = spawn(installation.python!, guarded ? ["-s", "-c", GUARD, main, ...options] : ["-s", main, ...options], {
+      cwd: installation.root, env, windowsHide: true, detached: !tied || !windows, stdio: [guarded ? "pipe" : "ignore", handle ?? "pipe", handle ?? "pipe"],
     });
+    if (handle !== undefined) closeSync(handle);
+    this.file = file;
+    file?.follow();
     const feed = (chunk: Buffer): void => { for (const line of chunk.toString("utf8").split(/\r?\n|\r/u)) this.note(line); };
     child.stdout?.on("data", feed);
     child.stderr?.on("data", feed);
@@ -167,6 +190,7 @@ export class Engine {
       // A start that fails is reported by the start itself, which still needs to know this child; only stopping lets go of it.
       if (this.child !== child || this.state !== "running") return;
       this.child = null;
+      this.file?.drain();
       this.store.note("engine.json", null);
       const known = recognise(this.log.slice(-40).join("\n"));
       this.down("failed", { code: known?.code ?? "engine_crashed", advice: known?.advice ?? ["start_engine", "read_log"], text: known?.text ?? text(`ComfyUI 意外退出了（代码 ${code ?? "?"}）`, `ComfyUI quit unexpectedly (code ${code ?? "?"})`) });
@@ -174,6 +198,8 @@ export class Engine {
     if (!tied) child.unref();
     return child;
   }
+
+  private logPath(port: number): string { mkdirSync(this.store.root, { recursive: true }); return join(this.store.root, `engine-${port}.log`); }
 
   /** Model folders shared with other programs, handed over in ComfyUI's own way. */
   private modelPaths(installation: Installation): string[] {
@@ -205,19 +231,18 @@ export class Engine {
     this.child = null; this.keptPid = null;
     if (!pid) return;
     const gone = (): boolean => child ? child.exitCode !== null || child.signalCode !== null : !alive(pid);
-    child?.stdin?.end();
-    for (let waited = 0; waited < 1500 && !gone(); waited += 100) await sleep(100);
+    if (child?.stdin) { child.stdin.end(); for (let waited = 0; waited < 1500 && !gone(); waited += 100) await sleep(100); }
     // The process may have helpers of its own, so the whole tree goes.
-    if (process.platform === "win32") { if (!gone()) await new Promise<void>((done) => { execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => { done(); }); }); }
+    if (windows) { if (!gone()) await new Promise<void>((done) => { execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => { done(); }); }); }
     else for (const signal of ["SIGTERM", "SIGKILL"] as const) { if (gone()) break; try { process.kill(-pid, signal); } catch { try { process.kill(pid, signal); } catch { break; } } for (let waited = 0; waited < 3000 && !gone(); waited += 100) await sleep(100); }
     for (let waited = 0; waited < 5000 && !gone(); waited += 100) await sleep(100);
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    if (this.beat) clearInterval(this.beat);
-    this.beat = null;
+    this.listen(null);
     if (this.child && this.store.settings().stopOnExit) { await this.kill(); this.store.note("engine.json", null); }
+    this.file?.close();
     this.client = null;
     this.state = "stopped";
   }
@@ -230,6 +255,3 @@ export class Engine {
     if (this.log.length > LOG_LINES) this.log.splice(0, this.log.length - LOG_LINES);
   }
 }
-
-/** The installation to start: the chosen one, or null when it is gone. */
-export const chosenInstallation = (store: Store, managedRoot: string): Installation | null => { const { installation } = store.settings(); return installation ? inspect(installation, managedRoot) : null; };

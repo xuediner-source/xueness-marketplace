@@ -11,7 +11,7 @@ import { readGraph, applyOps, readOps } from "./graph.ts";
 import { MAX_LORAS } from "./lora-types.ts";
 import { signature } from "./nodes.ts";
 import { graphForModel } from "./prompts.ts";
-import { plainWords } from "./recipes.ts";
+import { ignoredSettings, plainWords } from "./recipes.ts";
 import type { Job } from "./store.ts";
 import type { Studio } from "./studio.ts";
 import { describeForModel } from "./troubles.ts";
@@ -87,7 +87,7 @@ export function createTools(studio: Studio): AgentTool[] {
   return [
     {
       name: "comfyui_status",
-      description: "Show the local picture and video studio (ComfyUI): whether it runs, the graphics card, which recipes are ready to use with their settings, which models suit this computer, installed LoRAs with their model family, trigger words and trust (reviewed, signed for by the user, or unchecked), and current jobs. Call it before comfyui_generate to choose a recipe. Recommend models only from this list, not from memory.",
+      description: "Image generation and video generation on this computer (画图 生图 绘图 生成图片 生成视频 做视频 改图): see what it can do. Shows the local picture and video studio (ComfyUI): whether it runs, the graphics card, which recipes are ready to use with their settings, which models suit this computer, installed LoRAs with their model family, trigger words and trust (reviewed, signed for by the user, or unchecked), and current jobs. Call it before comfyui_generate to choose a recipe. Recommend models only from this list, not from memory.",
       inputSchema: { type: "object", properties: { task: { type: "string", enum: TASKS.filter((task) => task !== "custom"), description: "List every model for this task instead of the short list." } }, additionalProperties: false },
       run: (input, env) => guard(async () => {
         studio.requireEnabled();
@@ -97,7 +97,7 @@ export function createTools(studio: Studio): AgentTool[] {
         const ready = [...rows.values()].filter((row) => row.ready).map((row) => `- ${facts(String(row.id))}, ${String(row.task)}, settings: ${Object.keys(row.params as Dict).join(", ")}`).join("\n") || "- none";
         const only = isTask(input.task) ? input.task : null, advice = TASKS.filter((task) => task !== "custom" && (!only || task === only)).map((task) => advise(task, RECIPES, around).advice);
         const suggested = advice.map((row) => `- ${row.task}: ${[["recommended", row.best], ["faster", row.fast], ["stronger", row.strong], ...(only ? [...row.more.map((id) => ["also", id]), ...row.beyond.map((id) => ["too large here", id])] : [])].flatMap(([word, id]) => id ? [`${word} ${facts(id)}`] : []).join("; ")}`).join("\n");
-        const installation = studio.installation(), active = studio.jobs.active(), loras = (lists.get("loras") ?? []).slice(0, 40).map((name) => { const row = studio.loras?.recordOf(name); return { name, families: row?.families ?? [], triggers: (row?.triggers ?? []).slice(0, 5).map((word) => plainWords(word, 200)), strength: row?.strength ?? 1, trust: row?.trust ?? "unchecked" }; });
+        const installation = await studio.installation(true), active = studio.jobs.active(), loras = (lists.get("loras") ?? []).slice(0, 40).map((name) => { const row = studio.loras?.recordOf(name); return { name, families: row?.families ?? [], triggers: (row?.triggers ?? []).slice(0, 5).map((word) => plainWords(word, 200)), strength: row?.strength ?? 1, trust: row?.trust ?? "unchecked" }; });
         return good([
           studio.engine.state === "running" ? `ComfyUI ${studio.engine.stats?.version ?? ""} is running at ${studio.engine.url}.` : installation ? "ComfyUI is installed but not running; comfyui_generate starts it." : "ComfyUI is not installed. Ask the user to open the ComfyUI panel and set it up under Engine.",
           `Computer: ${machine.gpu ?? "graphics card unknown"}, ${machine.vram === null ? "?" : machine.vram.toFixed(0)} GB video memory, ${machine.ram === null ? "?" : machine.ram.toFixed(0)} GB RAM.`,
@@ -108,7 +108,7 @@ export function createTools(studio: Studio): AgentTool[] {
     },
     {
       name: "comfyui_generate",
-      description: "Make or change pictures and short videos on this computer with ComfyUI. Write a full prompt in the style of the recipe's model. Pictures are workspace files: give one for i2i, edit, inpaint, upscale and i2v. Installed LoRAs of the recipe's family can be switched on; a new one is installed only by the user, in the studio's LoRA market. Returns the job with its results.",
+      description: "Image generation, image editing and video generation (text to image; 画图 生图 绘图 画一… 画一张图 生成图片 文生图 图生图 改图 做视频 生成视频). Draw a picture, change one or make a short video on this computer with ComfyUI. Write a full prompt in the style of the recipe's model. Pictures are workspace files: give one for i2i, edit, inpaint, upscale and i2v. Installed LoRAs of the recipe's family can be switched on; a new one is installed only by the user, in the studio's LoRA market. Returns the job with its results.",
       inputSchema: {
         type: "object",
         properties: {
@@ -136,7 +136,8 @@ export function createTools(studio: Studio): AgentTool[] {
         const params: Dict = { ...(isDict(input.settings) ? input.settings : {}), ...(Array.isArray(input.loras) ? { loras: input.loras.map((use) => isDict(use) ? { ...use, strength: use.strength ?? studio.loras?.recordOf(String(use.name))?.strength } : use) } : {}), prompt: str(input, "prompt"), ...(str(input, "negative") ? { negative: str(input, "negative") } : {}), images, ...(str(input, "mask") ? { mask: await put(str(input, "mask")) } : {}), ...(str(input, "video") ? { video: await put(str(input, "video")) } : {}) };
         const jobs = await studio.work.submit({ recipe: recipe.id, params, request: str(input, "prompt"), title: str(input, "title"), runs: Number(input.count) || 1, source: "chat" });
         await settle(studio, jobs, waitOf(input), env.signal);
-        return report(studio, jobs, env);
+        const result = await report(studio, jobs, env), left = ignoredSettings(recipe, input.settings), rate = recipe.frames?.fps;
+        return left.length ? { ...result, output: `${result.output}\nNot used, because ${recipe.id} has no such setting: ${left.map((key) => key.slice(0, 40)).join(", ")}.${left.includes("fps") && rate ? ` Its frame rate is fixed at ${rate} fps.` : ""} Tell the user when they asked for it.` } : result;
       }, env.signal),
     },
     {

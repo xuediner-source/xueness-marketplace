@@ -14,6 +14,8 @@ export interface LiveEvents {
 }
 
 const RETRY_MS = [500, 1000, 2000, 4000, 8000] as const;
+/** A ComfyUI that is still loading takes the connection and says nothing; then another try is better than waiting on. */
+const OPEN_MS = 10_000;
 const PREVIEW = 1, PREVIEW_WITH_FACTS = 4, MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
 
 /** Binary messages: a big-endian event number, then a picture, with a JSON block before it in the newer form. */
@@ -35,6 +37,7 @@ export function readPreview(bytes: Buffer): { jobId: string | null; nodeId: stri
 export class LiveSocket {
   private socket: WebSocket | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private patience: NodeJS.Timeout | null = null;
   private attempt = 0;
   private wanted = false;
   private readonly port: number;
@@ -52,6 +55,7 @@ export class LiveSocket {
   close(): void {
     this.wanted = false;
     if (this.timer) clearTimeout(this.timer);
+    if (this.patience) clearTimeout(this.patience);
     this.timer = null;
     const socket = this.socket;
     this.socket = null;
@@ -59,13 +63,30 @@ export class LiveSocket {
     try { socket?.close(); } catch { /* already closing */ }
   }
 
+  /** ComfyUI answers: do not wait for the next try. */
+  nudge(): void { if (this.wanted && this.timer) { clearTimeout(this.timer); this.timer = null; this.attempt = 0; this.connect(); } }
+
   private connect(): void {
     const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws?clientId=${encodeURIComponent(this.clientId)}`);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
     const mine = (): boolean => this.socket === socket;
+    const lost = (): void => {
+      if (!mine()) return;
+      if (this.patience) clearTimeout(this.patience);
+      const had = this.connected;
+      this.connected = false;
+      this.socket = null;
+      if (had) this.events.onClose();
+      if (!this.wanted) return;
+      const wait = RETRY_MS[Math.min(this.attempt, RETRY_MS.length - 1)]!;
+      this.attempt += 1;
+      this.timer = setTimeout(() => { this.timer = null; if (this.wanted) this.connect(); }, wait).unref();
+    };
+    this.patience = setTimeout(() => { if (mine() && !this.connected) { lost(); try { socket.close(); } catch { /* never opened */ } } }, OPEN_MS).unref();
     socket.addEventListener("open", () => {
       if (!mine()) return;
+      if (this.patience) clearTimeout(this.patience);
       this.attempt = 0;
       this.connected = true;
       // Ask for previews that say which job and node they belong to. It must be the first message.
@@ -84,17 +105,6 @@ export class LiveSocket {
       }
     });
     socket.addEventListener("error", () => { /* "close" follows and decides about trying again */ });
-    socket.addEventListener("close", () => {
-      if (!mine()) return;
-      const had = this.connected;
-      this.connected = false;
-      this.socket = null;
-      if (had) this.events.onClose();
-      if (!this.wanted) return;
-      const wait = RETRY_MS[Math.min(this.attempt, RETRY_MS.length - 1)]!;
-      this.attempt += 1;
-      this.timer = setTimeout(() => { this.timer = null; if (this.wanted) this.connect(); }, wait);
-      this.timer.unref();
-    });
+    socket.addEventListener("close", lost);
   }
 }

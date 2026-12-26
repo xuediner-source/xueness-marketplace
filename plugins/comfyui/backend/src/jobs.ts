@@ -55,6 +55,9 @@ export class JobTracker {
     this.timer = null;
   }
 
+  /** ComfyUI answers again after a silence. */
+  nudge(): void { this.socket?.nudge(); }
+
   /** Jobs waiting for an engine that is gone for good are lost, not waiting for ever. */
   engineGone(): void {
     this.detach();
