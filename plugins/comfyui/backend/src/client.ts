@@ -37,14 +37,19 @@ export class ComfyClient {
   readonly port: number;
   private nodes: { at: number; table: NodeTable } | null = null;
   private loading: Promise<NodeTable> | null = null;
+  /** Told when a call found nobody there. */
+  onLost: () => void = () => undefined;
   constructor(port: number) { this.port = port; }
 
   async request(path: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<Response> {
     const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
-    try { return await fetch(baseUrl(this.port) + path, { ...init, signal, redirect: "error" }); }
+    // A connection kept from before ComfyUI was restarted fails on its first use, though ComfyUI is there again.
+    for (let again = path !== "/prompt"; ; again = false) try { return await fetch(baseUrl(this.port) + path, { ...init, signal, redirect: "error" }); }
     catch (error) {
       if (init.signal?.aborted) throw error;
       if (error instanceof DOMException && error.name === "TimeoutError") throw new ComfyError(504, "engine_slow", "ComfyUI 很久没有回应", "ComfyUI took too long to answer");
+      if (again && (error as { cause?: { code?: unknown } }).cause?.code !== "ECONNREFUSED") continue;
+      this.onLost();
       throw offline();
     }
   }
@@ -100,6 +105,8 @@ export class ComfyClient {
 
   /** Queue a workflow under an id chosen here, so its events can be told apart from the first moment. */
   async submit(graph: Graph, id: string, clientId: string, front = false): Promise<void> {
+    // Its first call of a restarted ComfyUI must not be the one that cannot be repeated.
+    if (!await this.probe(8000)) throw offline();
     const { path, ...init } = this.post("/prompt", { prompt: forComfy(graph), prompt_id: id, client_id: clientId, ...(front ? { front: true } : {}), extra_data: { preview_method: "auto" } });
     const response = await this.request(path, init, 60_000);
     const body: unknown = await response.json().catch(() => null);

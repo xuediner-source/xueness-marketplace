@@ -11,7 +11,7 @@ import { Bar, Button, Notice, NumberInput, Switch, useAction, useLoad } from "./
 export function engineWords(status: Status, l: (zh: string, en: string) => string): string {
   const { engine } = status;
   return engine.state === "running" ? `ComfyUI ${engine.version ?? ""} · ${engine.own ? l("由 Xueness 启动", "started by Xueness") : l("用的是你已经开着的", "using the one you have open")}`
-    : engine.state === "starting" ? l("ComfyUI 正在启动，第一次可能要一两分钟", "ComfyUI is starting; the first time can take a minute or two") : engine.state === "stopping" ? l("正在停止", "Stopping") : status.installation ? l("ComfyUI 已经装好，还没有启动", "ComfyUI is installed but not running") : l("这台电脑还没有 ComfyUI", "This computer has no ComfyUI yet");
+    : engine.state === "starting" ? l("ComfyUI 正在启动，第一次可能要一两分钟", "ComfyUI is starting; the first time can take a minute or two") : engine.state === "stopping" ? l("正在停止", "Stopping") : status.installation ? l("ComfyUI 已经装好，还没有启动", "ComfyUI is installed but not running") : status.searching ? l("正在找这台电脑上的 ComfyUI…", "Looking for ComfyUI on this computer…") : l("这台电脑还没有 ComfyUI", "This computer has no ComfyUI yet");
 }
 
 const VENDORS: readonly { id: Vendor; zh: string; en: string }[] = [{ id: "nvidia", zh: "NVIDIA（RTX、GTX 16 系列及以后）", en: "NVIDIA (RTX, GTX 16 series and later)" }, { id: "nvidia_legacy", zh: "NVIDIA（GTX 10 系列及更早）", en: "NVIDIA (GTX 10 series and older)" }, { id: "amd", zh: "AMD Radeon", en: "AMD Radeon" }, { id: "intel", zh: "Intel Arc", en: "Intel Arc" }];

@@ -6,7 +6,7 @@ import type { Graph, NodeSpec } from "./api";
 
 const TITLES: Readonly<Record<string, string>> = {
   "Audio VAE": "声音 VAE", Canvas: "画布", Checkpoint: "模型文件", Condition: "画面条件", Decode: "解码成图", "Decode picture": "解码画面", "Decode sound": "解码声音", Denoise: "去噪", Enlarge: "放大", 
-  "Fit the frame": "对齐尺寸", "Frames and sound": "画面和声音", "Grow mask": "扩边", Guidance: "引导", "Join frames": "拼成视频", "Join picture and sound": "合并画面和声音", "Join stretches": "接起分段", "Keep the colours": "保持颜色", "Keep the rest": "保留其余部分", "Last frame": "最后一帧",
+  "Fit the frame": "对齐尺寸", "Frames and sound": "画面和声音", "Grow mask": "扩边", "Mask as picture": "遮罩转成图片", "Fade the rim": "边缘渐变", "Soft mask": "柔和的遮罩", Guidance: "引导", "Join frames": "拼成视频", "Join picture and sound": "合并画面和声音", "Join stretches": "接起分段", "Keep the colours": "保持颜色", "Keep the rest": "保留其余部分", "Last frame": "最后一帧",
   Mask: "遮罩", "Negative prompt": "不想要的", "No negative": "不用反向提示", Noise: "起始噪点", "Noise schedule": "去噪安排", "Noise shift": "噪声偏移", "Only the painted part": "只重画涂到的地方", "Painted area": "涂出的区域", "Picture model": "图片模型", Prepare: "预处理",
   Prompt: "提示词", "Prompt and canvas": "提示词和画布", "Read picture": "读入图片", "Restoration model": "修复模型", Restore: "修复", "Same size as the picture": "和图片一样大", Sampler: "采样", "Sampler, noisy half": "采样（前半）", "Sampler, clean half": "采样（后半）", Save: "保存", "Soft edge": "柔化边缘",
   "Source picture": "原图", "Source video": "原视频", "Split into stretches": "分段", "Start from the picture": "从图片开始", "Text encoder": "文本编码器", "Video model": "视频模型", "Video model, clean half": "视频模型（后半）", "Video model, noisy half": "视频模型（前半）", "Video VAE": "视频 VAE", "Working size": "工作尺寸",

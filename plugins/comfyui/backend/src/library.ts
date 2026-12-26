@@ -1,12 +1,14 @@
 /** Models, templates and extensions: what is there, what is missing, and getting it once the user agrees. */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { hubAddress, hubFileUrl } from "./hub.ts";
 import { describeModels, limitedAddress, limitedBy } from "./catalog.ts";
 import { eyesHere, EYES_FILE } from "./eyes.ts";
 import { convertWorkflow, type Converted, type ModelHint } from "./convert.ts";
-import { allowedSource, Downloads, freeSpace, inside, joinInside, type Download, type DownloadItem } from "./downloads.ts";
+import { allowedSource, Downloads, inside, roomOn, joinInside, type Download, type DownloadItem } from "./downloads.ts";
 import { MODEL_FILES, isFileId, refreshFile } from "./model-files.ts";
+import type { Installation } from "./locate.ts";
 import type { NodeTable } from "./nodes.ts";
 import { findPack, installPack, type Pack } from "./packs.ts";
 import type { Installed } from "./recipes.ts";
@@ -22,6 +24,7 @@ const LISTS: readonly (readonly [string, string, string])[] = [
 ];
 /** Older names of the same folders. */
 const ALIASES: Readonly<Record<string, string>> = { unet: "diffusion_models", clip: "text_encoders" };
+const DISK_MS = 5000;
 const FOLDER = /^[a-z][a-z0-9_]{1,40}$/u, FILE = /^[\w][\w .()+@-]{0,180}\.(?:safetensors|sft|ckpt|pt|pth|bin)$/iu;
 const tail = (name: string): string => name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1);
 
@@ -49,7 +52,8 @@ export class Library {
     this.downloads = new Downloads(() => { studio.changed(); }, fetcher, studio.accounts.headers);
     this.downloads.onDone = (item) => { void this.arrived(item); };
   }
-  forget(): void { this.shipped = null; }
+  private disk: { at: number; lists: Promise<Map<string, string[]>> } | null = null;
+  forget(): void { this.shipped = null; this.disk = null; }
   close(): void { this.downloads.close(); }
   view(): Dict { return { downloads: this.downloads.view(), unpacking: this.unpacking, pack: this.pack ? { ...this.pack, log: this.pack.log.slice(-30) } : null }; }
 
@@ -61,8 +65,7 @@ export class Library {
     try {
       const root = await unpack(item.target, join(item.target, ".."));
       this.unpacking = { state: "done", problem: null };
-      this.studio.choose(root);
-      await this.studio.launch(this.studio.installation()!).catch(() => undefined);
+      await this.studio.launch(await this.studio.choose(root)).catch(() => undefined);
     } catch (error) { this.unpacking = { state: "failed", problem: unpackFailure(error) }; }
     this.studio.changed();
   }
@@ -71,19 +74,31 @@ export class Library {
   async installed(fresh = false): Promise<{ installed: Installed; lists: Map<string, string[]> }> {
     const client = this.studio.engine.client;
     if (client) return installedFromTable(await client.table(fresh));
-    const installation = this.studio.installation(), roots = installation ? [join(installation.data, "models"), ...installation.modelRoots] : [];
-    const lists = new Map<string, string[]>();
-    for (const [folder] of LISTS) {
-      const names = [folder, ...Object.keys(ALIASES).filter((old) => ALIASES[old] === folder)];
-      lists.set(folder, roots.flatMap((root) => names.flatMap((name) => { try { return readdirSync(join(root, name), { recursive: true, encoding: "utf8" }).filter((file) => FILE.test(tail(file))); } catch { return []; } })));
-    }
+    const lists = await this.onDisk(fresh);
     return { lists, installed: { find: (folder, name) => lists.get(folder)?.find((item) => tail(item) === name) ?? null } };
+  }
+
+  /** The model folders of a stopped ComfyUI. Asked for by several views at once, so one reading serves them all for a moment. */
+  private onDisk(fresh: boolean): Promise<Map<string, string[]>> {
+    if (this.disk && !fresh && Date.now() - this.disk.at < DISK_MS) return this.disk.lists;
+    const read = async (): Promise<Map<string, string[]>> => {
+      const installation = await this.studio.installation(), roots = installation ? [join(installation.data, "models"), ...installation.modelRoots] : [], lists = new Map<string, string[]>();
+      for (const [folder] of LISTS) {
+        const files: string[] = [];
+        for (const root of roots) for (const name of [folder, ...Object.keys(ALIASES).filter((old) => ALIASES[old] === folder)]) files.push(...(await readdir(join(root, name), { recursive: true }).catch(() => [])).filter((file) => FILE.test(tail(file))));
+        lists.set(folder, files);
+      }
+      return lists;
+    };
+    const lists = read();
+    this.disk = { at: Date.now(), lists };
+    return lists;
   }
 
   async models(fresh: boolean): Promise<Dict> {
     const { installed, lists } = await this.installed(fresh), around = await this.studio.around(installed), folder = await this.folderFor("diffusion_models").catch(() => null);
     return {
-      machine: around.machine, ...describeModels(around), free: folder ? freeSpace(folder) : null, place: folder,
+      machine: around.machine, ...describeModels(around), free: folder ? await roomOn(folder) : null, place: folder,
       files: Object.fromEntries(Object.values(MODEL_FILES).map((file) => [file.id, { ...file, gated: file.gated === true && !around.unlocked, there: installed.find(file.folder, file.name) !== null, limited: limitedBy(file.id)?.id ?? null }])),
       checkpoints: lists.get("checkpoints") ?? [], loras: (lists.get("loras") ?? []).filter((name) => !/^xueness[\\/]trial[\\/]/u.test(name)), eyes: { here: await eyesHere(this.studio), get: EYES_FILE },
     };
@@ -95,7 +110,7 @@ export class Library {
     if (!FOLDER.test(folder)) throw new ComfyError(400, "bad_folder", "模型文件夹的名称不对", "The model folder name is not valid");
     const told = (await this.studio.engine.client?.modelFolders())?.get(folder);
     if (told?.length) { const main = told.find((path) => basename(path) === folder) ?? told[0]!; return [main, ...told.filter((path) => path !== main)]; }
-    const installation = this.studio.installation(), names = [folder, ...Object.keys(ALIASES).filter((old) => ALIASES[old] === folder)];
+    const installation = await this.studio.installation(), names = [folder, ...Object.keys(ALIASES).filter((old) => ALIASES[old] === folder)];
     return installation ? [join(installation.data, "models"), ...installation.modelRoots].flatMap((root) => names.map((name) => join(root, name))) : [];
   }
   /** Where a new file of this kind belongs. */
@@ -195,15 +210,15 @@ export class Library {
       row.nodes.push(name);
       found.set(pack.id, row);
     }));
-    const installation = this.studio.installation();
-    return { packs: [...found.values()].map((pack) => ({ ...pack, there: installation ? existsSync(join(installation.data, "custom_nodes", pack.id)) : false })), unknown, installable: this.installable() };
+    const installation = await this.studio.installation();
+    return { packs: [...found.values()].map((pack) => ({ ...pack, there: installation ? existsSync(join(installation.data, "custom_nodes", pack.id)) : false })), unknown, installable: this.installable(installation) };
   }
   /** Extensions go only into an installation this plugin can also restart. */
-  private installable(): boolean { const engine = this.studio.engine; return (engine.state !== "running" || engine.own) && this.studio.installation()?.python != null; }
+  private installable(installation: Installation | null): boolean { const engine = this.studio.engine; return (engine.state !== "running" || engine.own) && installation?.python != null; }
   async installPack(id: string, version: string, confirmed: boolean): Promise<Dict> {
     if (!confirmed) throw new ComfyError(409, "confirm_first", "扩展会在你的电脑上运行程序，安装前要先确认", "Extensions run programs on your computer; confirm before installing");
-    const installation = this.studio.installation();
-    if (!installation || !this.installable()) throw new ComfyError(409, "not_installable", "现在用的 ComfyUI 不是 Xueness 启动的，请在 ComfyUI 自己的管理器里安装扩展", "Xueness did not start this ComfyUI; install extensions in ComfyUI's own manager");
+    const installation = await this.studio.installation(true);
+    if (!installation || !this.installable(installation)) throw new ComfyError(409, "not_installable", "现在用的 ComfyUI 不是 Xueness 启动的，请在 ComfyUI 自己的管理器里安装扩展", "Xueness did not start this ComfyUI; install extensions in ComfyUI's own manager");
     if (this.pack?.state === "installing") throw new ComfyError(409, "busy", "正在装另一个扩展", "Another extension is being installed");
     const entry = { id, state: "installing" as "installing" | "done" | "failed", log: [] as string[], error: null as Dict | null };
     this.pack = entry;

@@ -118,8 +118,8 @@ export class Trainer {
   add(id: string, bytes: Buffer, facts: Dict): TrainPicture { this.atRest(id); const row = this.sets.add(id, bytes, facts); this.studio.changed(); return row; }
   describe(id: string, picture: string, input: Dict): TrainPicture { this.atRest(id); return this.sets.describe(id, picture, { caption: line(input.caption, 2000), by: line(input.caption, 2000) ? "user" : "none" }); }
   drop(id: string, picture: string): void { this.atRest(id); this.sets.drop(id, picture); this.studio.changed(); }
-  remove(id: string): void {
-    const set = this.atRest(id), data = this.studio.installation()?.data;
+  async remove(id: string): Promise<void> {
+    const set = this.atRest(id), data = (await this.studio.installation())?.data;
     // The copies ComfyUI was given for its training go as well, where they can be reached.
     if (data) { const root = join(data, "input", INPUTS); if (existsSync(root)) for (const name of readdirSync(root)) if (name.includes(`_${set.id}_`) && inside(root, join(root, name))) rmSync(join(root, name), { recursive: true, force: true }); }
     void this.clearTrial(set).catch(() => undefined);

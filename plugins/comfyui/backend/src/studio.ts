@@ -7,12 +7,13 @@ import { Accounts } from "./accounts.ts";
 import type { Machine, Surroundings } from "./catalog.ts";
 import { validPort, type ComfyClient } from "./client.ts";
 import { Community } from "./community.ts";
-import { chosenInstallation, Engine } from "./engine.ts";
+import { Engine } from "./engine.ts";
+import { Finder } from "./find.ts";
 import { Hub } from "./hub.ts";
 import { JobTracker } from "./jobs.ts";
 import { LearnedModels } from "./learned.ts";
 import { Library } from "./library.ts";
-import { describeInstall, discover, inspect, type Installation } from "./locate.ts";
+import { describeInstall, inspect, type Installation } from "./locate.ts";
 import { LoraMarket } from "./loras.ts";
 import type { Message } from "./prompts.ts";
 import type { Installed } from "./recipes.ts";
@@ -39,7 +40,7 @@ export interface StudioOptions extends HostPorts {
 
 /** Some services refuse a long answer limit outright instead of using what they have; GLM-4V-Flash takes at most 1024. The host may only say that the request failed. */
 const SHORT_ANSWER = 1000, TOO_LONG = /max_?\s?(?:output_?|completion_?|new_?)?tokens|request (?:failed|rejected)|request_rejected|rejected|refused|bad request|\b4(?:00|22)\b/iu;
-const COALESCE_MS = 120, MAX_WAIT_MS = 25_000, RECENT = 12, PROBE_PATIENCE_MS = 200;
+const COALESCE_MS = 120, MAX_WAIT_MS = 25_000, RECENT = 12, PROBE_PATIENCE_MS = 200, SEARCH_PATIENCE_MS = 6000;
 const LOOKING: Machine = { gpu: null, vram: null, ram: null, shared: false, source: "looking", cpuOnly: false };
 
 export class Studio {
@@ -59,13 +60,13 @@ export class Studio {
   readonly trainer: Trainer;
   readonly env: NodeJS.ProcessEnv;
   readonly managedRoot: string;
+  readonly finder: Finder;
   private host: HostPorts = {};
   private enabled: () => boolean;
   private rev = 1;
   private readonly waiters = new Set<() => void>();
   private pending: NodeJS.Timeout | null = null;
   private probe: Promise<Machine> | null = null;
-  private installs: { at: number; list: Installation[] } | null = null;
   closed = false;
 
   constructor(options: StudioOptions) {
@@ -73,11 +74,13 @@ export class Studio {
     this.env = options.env ?? process.env;
     this.store = new Store(options.stateDir);
     this.managedRoot = join(this.store.root, "engine");
+    this.finder = new Finder({ env: this.env, managedRoot: this.managedRoot, wanted: () => this.store.settings().installation, changed: () => { this.changed(); } });
     this.jobs = new JobTracker(this.store, () => { this.changed(); });
     this.engine = new Engine({
       store: this.store, env: this.env, changed: () => { this.changed(); },
       onUp: (client) => { this.jobs.attach(client); void this.warm(client); },
       onDown: () => { this.library.forget(); this.jobs.engineGone(); },
+      onBack: (client) => { this.jobs.nudge(); this.library.forget(); void client.table(true).then(() => { this.changed(); }, () => undefined); },
     });
     const fetcher = options.fetcher ?? fetch;
     this.accounts = new Accounts(this.store, fetcher);
@@ -167,19 +170,20 @@ export class Studio {
     };
   }
 
-  installations(fresh = false): Installation[] {
-    if (fresh || !this.installs || Date.now() - this.installs.at > 60_000) this.installs = { at: Date.now(), list: discover(this.env, this.managedRoot, this.store.settings().installation) };
-    return this.installs.list;
+  /** Everything there is, looked for again. A drive that does not answer is not waited for; what is on it shows up later. */
+  async installations(): Promise<Installation[]> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.finder.search(true), new Promise<void>((done) => { timer = setTimeout(done, SEARCH_PATIENCE_MS); })]);
+    clearTimeout(timer);
+    return this.finder.list();
   }
-  /** The installation in use: the chosen one, or the only sensible find. */
-  installation(): Installation | null {
-    return chosenInstallation(this.store, this.managedRoot) ?? this.installations().find((item) => item.python) ?? this.installations()[0] ?? null;
-  }
-  choose(folder: string): Installation {
-    const found = inspect(folder.trim(), this.managedRoot) ?? this.installations(true).find((item) => resolve(item.root) === resolve(folder.trim()));
+  /** The installation in use: the chosen one, or the only sensible find. `thorough`: wait for the search to end. */
+  installation(thorough = false): Promise<Installation | null> { return this.finder.installation(thorough); }
+  async choose(folder: string): Promise<Installation> {
+    const found = await inspect(folder.trim(), this.managedRoot) ?? (await this.installations()).find((item) => resolve(item.root) === resolve(folder.trim()));
     if (!found) throw new ComfyError(422, "not_comfyui", "这个文件夹里没有找到 ComfyUI（应该能看到 main.py）", "No ComfyUI was found in this folder (it should contain main.py)");
     this.store.update({ installation: found.root });
-    this.installs = null;
+    this.finder.reset();
     this.changed();
     return found;
   }
@@ -195,7 +199,7 @@ export class Studio {
   async ready(): Promise<ComfyClient> {
     this.requireEnabled();
     if (this.engine.state !== "running" && !await this.look()) {
-      const installation = this.installation();
+      const installation = await this.installation(true);
       if (!installation) throw new ComfyError(409, "no_engine", "这台电脑还没有 ComfyUI，先到「引擎」里装一个", "This computer has no ComfyUI yet; get one under Engine");
       await this.launch(installation);
     }
@@ -224,14 +228,14 @@ export class Studio {
 
   async view(): Promise<Dict> {
     const machine = await this.machineSoon(), engine = this.engine, settings = this.store.settings(), all = this.store.list(), active = this.jobs.active(), waiting = active.filter((job) => job.state !== "running").reverse();
-    const installation = engine.state === "running" && !engine.own ? null : this.installation();
+    const installation = engine.state === "running" && !engine.own ? null : await this.installation();
     return {
       rev: this.rev, enabled: true,
       engine: {
-        state: engine.state, own: engine.own, url: engine.url, connected: this.jobs.connected, version: engine.stats?.version ?? null, torch: engine.stats?.torch ?? null, python: engine.stats?.python ?? null,
+        state: engine.state, own: engine.own, url: engine.url, connected: this.jobs.connected && !engine.silent, version: engine.stats?.version ?? null, torch: engine.stats?.torch ?? null, python: engine.stats?.python ?? null,
         device: engine.stats?.device ?? null, ramFree: engine.stats?.ramFree ?? null, problem: engine.problem, log: engine.log.slice(-60), nodes: engine.client?.cachedTable?.size ?? null,
       },
-      machine, installation: installation ? describeInstall(installation) : null, vendor: vendorOf(machine.gpu), canInstall: canInstall(), official: OFFICIAL,
+      machine, installation: installation ? describeInstall(installation) : null, searching: !installation && engine.state !== "running" && this.finder.busy, vendor: vendorOf(machine.gpu), canInstall: canInstall(), official: OFFICIAL,
       settings: { ...settings, textModel: this.textModel() }, textModels: this.textModels(), canThink: this.host.text !== undefined && this.textModels().length > 0,
       training: this.trainer.now(),
       jobs: [...active.filter((job) => !job.training), ...all.filter((job) => FINISHED.has(job.state) && !job.training).slice(0, RECENT)].map((job) => { const at = waiting.indexOf(job); return this.jobView(job, at < 0 ? null : at); }),

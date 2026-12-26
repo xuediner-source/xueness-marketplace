@@ -1,5 +1,4 @@
 /** Routes under `/api/comfyui/*`. Input is checked here or in the call it reaches; every refusal has a code and both languages. */
-import { chosenInstallation } from "./engine.ts";
 import { describeInstall } from "./locate.ts";
 import { reversePicture } from "./reverse.ts";
 import { readBodyObject, type Studio } from "./studio.ts";
@@ -32,8 +31,8 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   "GET /api/comfyui/live": (studio, { query }) => studio.live(Number(first(query, "rev")) || 0),
   "POST /api/comfyui/settings": async (studio, { body }) => { studio.updateSettings(body); return studio.view(); },
   // engine
-  "GET /api/comfyui/installations": async (studio) => ({ installations: studio.installations(true).map(describeInstall), chosen: chosenInstallation(studio.store, studio.managedRoot)?.root ?? null }),
-  "POST /api/comfyui/engine/choose": async (studio, { body }) => ({ installation: describeInstall(studio.choose(need(body, "folder"))) }),
+  "GET /api/comfyui/installations": async (studio) => ({ installations: (await studio.installations()).map(describeInstall), chosen: studio.store.settings().installation }),
+  "POST /api/comfyui/engine/choose": async (studio, { body }) => ({ installation: describeInstall(await studio.choose(need(body, "folder"))) }),
   "POST /api/comfyui/engine/start": async (studio) => { await studio.ready(); return studio.view(); },
   "POST /api/comfyui/engine/stop": async (studio) => { await studio.engine.stop(); return studio.view(); },
   "POST /api/comfyui/engine/look": async (studio) => { await studio.look(); return studio.view(); },
@@ -54,7 +53,7 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   // what came out since this version of the studio
   "GET /api/comfyui/community": (studio, { query }) => studio.learned.arrivals(language(query), first(query, "fresh") === "1").then((row) => ({ ...row })),
   "POST /api/comfyui/community/adopt": async (studio, { body }) => ({ ...await studio.learned.adopt(need(body, "name")) }),
-  "POST /api/comfyui/community/forget": async (studio, { body }) => { studio.learned.forget(need(body, "recipe")); return { ok: true }; },
+  "POST /api/comfyui/community/forget": async (studio, { body }) => { studio.learned.forget(str(body, "recipe") || need(body, "name")); return { ok: true }; },
   // the user's own keys for sites with accounts
   "GET /api/comfyui/accounts": async (studio) => ({ accounts: studio.accounts.view() }),
   "POST /api/comfyui/accounts": async (studio, { body }) => ({ ...await studio.accounts.save(body) }),
@@ -77,7 +76,7 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   "POST /api/comfyui/training/trainer": async (studio, { body }) => { studio.trainer.setPort(body.port); return { ...await studio.trainer.targets(true) }; },
   "GET /api/comfyui/training/:id": (studio, { params }) => studio.trainer.detail(params.id!),
   "POST /api/comfyui/training/:id": (studio, { params, body }) => studio.trainer.change(params.id!, body),
-  "DELETE /api/comfyui/training/:id": async (studio, { params }) => { studio.trainer.remove(params.id!); return { ok: true }; },
+  "DELETE /api/comfyui/training/:id": async (studio, { params }) => { await studio.trainer.remove(params.id!); return { ok: true }; },
   "POST /api/comfyui/training/:id/pictures": async (studio, { params, body }) => { const bytes = studio.work.collect(body); return typeof bytes === "number" ? { received: bytes } : { picture: studio.trainer.add(params.id!, bytes, isDict(body.facts) ? body.facts : {}) }; },
   "GET /api/comfyui/training/:id/pictures/:picture": async (studio, { params }) => { const { sets } = studio.trainer; return media({ bytes: sets.read(params.id!, sets.picture(params.id!, params.picture!)), type: TYPES[sets.picture(params.id!, params.picture!).type] }); },
   "POST /api/comfyui/training/:id/pictures/:picture": async (studio, { params, body }) => ({ picture: studio.trainer.describe(params.id!, params.picture!, body) }),

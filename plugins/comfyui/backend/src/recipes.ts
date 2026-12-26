@@ -125,6 +125,12 @@ export function complete(recipe: Recipe, input: unknown): Params {
   return params;
 }
 
+/** Settings that were given and that this recipe does not have; leaving them out silently looks like a mistake of the model. */
+export function ignoredSettings(recipe: Recipe, input: unknown): string[] {
+  const given = isDict(input) ? input : {};
+  return Object.keys(given).filter((key) => given[key] !== null && given[key] !== undefined && !(key in recipe.params) && !ALWAYS.has(key as ParamKey) && !["lora", "loraStrength", "loras", "images", "mask", "lastImage", "video", "checkpoint"].includes(key) && !(key === "fps" && given.fps === recipe.frames?.fps));
+}
+
 /** What is still missing before the recipe can run, apart from files. */
 export function missingInput(recipe: Recipe, params: Params): ComfyError | null {
   if (recipe.pictures && params.images.length < recipe.pictures.min) return new ComfyError(422, "need_picture", "先放一张图片进来", "Add a picture first");

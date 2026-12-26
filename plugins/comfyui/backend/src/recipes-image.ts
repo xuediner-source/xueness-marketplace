@@ -20,12 +20,18 @@ const source = (g: GraphBuilder, name: string, steps: number): { image: Link; lo
   return { loaded, image: g.add("ImageScaleToTotalPixels", { image: loaded(), upscale_method: "lanczos", megapixels: 1, resolution_steps: steps }, "Working size")() };
 };
 
-/** The painted area as a mask of the working size, grown a little so the seam lies outside the painting. */
+/**
+ * The painted area as a mask of the working size, grown a little so the seam lies outside the painting. Its rim fades out
+ * over the same distance: with a hard rim the new part ends in a line, whatever "Soft edge" does while drawing.
+ */
 const paintedArea = (g: GraphBuilder, params: Params, steps: number): Link => {
   const loaded = g.add("LoadImage", { image: params.mask }, "Painted area");
   const scaled = g.add("ImageScaleToTotalPixels", { image: loaded(), upscale_method: "bilinear", megapixels: 1, resolution_steps: steps }, "Working size")();
   const mask = g.add("ImageToMask", { image: scaled, channel: "red" }, "Mask")();
-  return g.add("GrowMask", { mask, expand: params.grow, tapered_corners: true }, "Grow mask")();
+  const grown = g.add("GrowMask", { mask, expand: params.grow, tapered_corners: true }, "Grow mask")(), rim = Math.min(31, Math.round(params.grow));
+  if (rim < 1) return grown;
+  const soft = g.add("ImageBlur", { image: g.add("MaskToImage", { mask: grown }, "Mask as picture")(), blur_radius: rim, sigma: Math.min(10, Math.max(0.5, rim / 2)) }, "Fade the rim")();
+  return g.add("ImageToMask", { image: soft, channel: "red" }, "Soft mask")();
 };
 /** Put the untouched pixels back, so only the painted part changes. */
 const compose = (g: GraphBuilder, original: Link, drawn: Link, mask: Link): Link =>

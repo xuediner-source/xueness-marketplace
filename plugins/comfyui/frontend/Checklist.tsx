@@ -25,6 +25,7 @@ export function Checklist() {
       <Step number={1} title={l("ComfyUI（画的人）", "ComfyUI (the one who draws)")} state={on ? "done" : "now"}>
         {on ? <p>{l(`正在运行，版本 ${engine.version}`, `Running, version ${engine.version}`)}</p> : engine.state === "starting" ? <p role="status">{l("正在启动，第一次可能要一两分钟…", "Starting; the first time can take a minute or two…")}</p>
           : status.installation?.startable ? <><p>{l("找到了：", "Found: ")}<code>{status.installation.root}</code></p><div className="xn-cu-row"><Button kind="main" icon={<Play size={14} aria-hidden="true" />} busy={act.busy === "start"} onClick={() => { void act.run("start", async () => accept(await api.engine("start"))); }}>{l("启动它", "Start it")}</Button><Button kind="quiet" onClick={() => setGetting(true)}>{l("用别的", "Use another")}</Button></div></>
+          : status.searching ? <p role="status">{l("正在这台电脑上找它。有的硬盘反应慢，要多等一会儿…", "Looking for it on this computer. Some drives take a moment to answer…")}</p>
           : <><p>{l("它是一个独立的免费程序，负责用你的显卡画图。这台电脑上还没找到。", "A separate, free program that draws on your graphics card. None was found on this computer.")}</p><Button kind="main" onClick={() => setGetting(true)}>{l("去安装，或选一个已经装好的", "Install it, or choose one you have")}</Button></>}
         {engine.problem && <Notice tone="error"><strong>{pick(engine.problem.text)}</strong><Advice codes={engine.problem.advice} /></Notice>}
       </Step>
