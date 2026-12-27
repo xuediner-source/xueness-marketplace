@@ -1,0 +1,70 @@
+@layer plugins {
+/* What Ensemble lends the workbench: the faces, the bots in the sidebar, and what stands around a bot's conversation. */
+.xn-ens-face { flex: none; display: block; overflow: visible; }
+.xn-ens-face__eyes { transform-origin: 50px 48px; }
+.xn-ens-face:is([data-mood="resting"], [data-mood="waiting"]) .xn-ens-face__eyes { animation: xn-ens-blink 6.4s var(--blink, 0s) infinite; }
+.xn-ens-face[data-mood="working"] .xn-ens-face__eyes { animation: xn-ens-look 3.2s ease-in-out infinite; }
+.xn-ens-face[data-mood="paused"] { opacity: .6; }
+@keyframes xn-ens-blink { 0%, 95%, 100% { transform: none; } 97.5% { transform: scaleY(.1); } }
+@keyframes xn-ens-look { 0%, 100% { transform: translate(-5px, 2px); } 30% { transform: translate(5px, 2px); } 55% { transform: translate(5px, -3px); } 75% { transform: translate(-3px, -3px); } }
+.xn-ens-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* In the sidebar: a face and a name, above everything else that was talked about. They stay while the projects scroll. */
+.xn-ens-side { position: sticky; z-index: 3; top: 0; padding: 4px 10px 8px; background: var(--sidebar-bg); font-family: var(--font-sans); }
+.xn-ens-side ul { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.xn-ens-side button { position: relative; display: flex; align-items: center; gap: 11px; box-sizing: border-box; width: 100%; min-height: 40px; padding: 5px 10px; border: 0; border-radius: 12px; background: transparent; color: var(--fg); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.xn-ens-side button:hover { background: var(--bg-hover); }
+.xn-ens-side button:focus-visible { outline: 2px solid var(--focus-ring, var(--border-focus)); outline-offset: -2px; }
+.xn-ens-side button[aria-current="page"] { background: var(--bg-active, var(--bg-hover)); }
+.xn-ens-side button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-ens-side button[data-unread] > span { font-weight: 700; }
+.xn-ens-side .xn-ens-side__quiet { min-height: 34px; color: var(--fg-muted); font-size: 13px; }
+.xn-ens-side__quiet > :is(svg, b) { flex: none; width: 26px; text-align: center; font-weight: 400; }
+/* On a low window they would leave no room for the rest. */
+@media (max-height: 640px) { .xn-ens-side { position: static; } }
+
+/* Above the conversation */
+.xn-ens-chat-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.xn-ens-chat-head > button:first-child { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 12px 4px 6px; border: 0; border-radius: 12px; background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.xn-ens-chat-head > button:first-child:hover { background: var(--bg-hover); }
+.xn-ens-chat-head span { display: grid; min-width: 0; }
+.xn-ens-chat-head strong { overflow: hidden; font-size: 14.5px; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.xn-ens-chat-head small { overflow: hidden; max-width: 46ch; color: var(--fg-muted); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.xn-ens-chat-head small[data-mood="waiting"] { color: var(--warn-fg, inherit); }
+.xn-ens-chat-head__main { flex: none; min-height: 28px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 14px; background: transparent; color: var(--fg-subtle); font: inherit; font-size: 12.5px; cursor: pointer; }
+.xn-ens-chat-head__main:hover { background: var(--bg-hover); color: var(--fg); }
+.xn-ens-chat-head__new { margin-left: auto; }
+
+/* What it did for itself, between the messages */
+.xn-ens-events { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.xn-ens-events li { display: flex; align-items: center; gap: 8px; box-sizing: border-box; max-width: 100%; min-height: 34px; padding: 6px 13px 6px 11px; border-radius: 17px; background: var(--bg-subtle); font-size: 12.5px; }
+.xn-ens-events svg { flex: none; color: var(--fg-muted); }
+.xn-ens-events strong { flex: none; font-weight: 600; }
+.xn-ens-events span { min-width: 0; overflow: hidden; color: var(--fg-subtle); text-overflow: ellipsis; white-space: nowrap; }
+
+/* Beside the conversation */
+.xn-ens-details { position: relative; flex: 0 0 300px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px; width: 300px; max-width: 100%; height: 100%; padding: 26px 20px 24px; overflow-y: auto; border-left: 1px solid var(--border); background: var(--bg-panel); color: var(--fg); font-family: var(--font-sans); font-size: 13px; line-height: 1.55; }
+.xn-ens-details :is(h2, h3, p, ul) { margin: 0; padding: 0; list-style: none; }
+.xn-ens-details > header { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.xn-ens-details h2 { margin-top: 8px; font-size: 17px; font-weight: 600; }
+.xn-ens-details p { color: var(--fg-muted); font-size: 12.5px; }
+.xn-ens-details__close { position: absolute; top: 10px; right: 10px; }
+.xn-ens-details > section { display: grid; gap: 7px; }
+.xn-ens-details :is(h3, .xn-ens-details__title) { display: flex; align-items: center; gap: 7px; box-sizing: border-box; width: 100%; min-height: 28px; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; text-align: left; }
+.xn-ens-details__title { cursor: pointer; }
+.xn-ens-details__title small { color: var(--fg-muted); font-size: 12px; font-weight: 400; }
+.xn-ens-details__title svg { margin-left: auto; color: var(--fg-muted); }
+.xn-ens-details__title:hover svg { color: var(--fg); translate: 2px 0; }
+.xn-ens-details h3 > button { margin-left: auto; }
+.xn-ens-details li { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.xn-ens-details li > div { flex: 1; display: grid; min-width: 0; }
+.xn-ens-details li strong { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.xn-ens-details li small { flex: none; color: var(--fg-muted); font-size: 12px; }
+.xn-ens-details__file { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 32px; margin-inline: -7px; padding: 3px 7px; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.xn-ens-details__file:hover:not(:disabled) { background: var(--bg-hover); }
+.xn-ens-details__file svg { flex: none; color: var(--fg-muted); }
+.xn-ens-details__file span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-ens-details > .xn-ens-btn { margin-top: auto; font: inherit; }
+@media (max-width: 1080px) { .xn-ens-details { position: absolute; z-index: 20; inset: 0 0 0 auto; box-shadow: var(--shadow-lg, 0 10px 40px rgb(0 0 0 / .25)); } }
+@media (prefers-reduced-motion: reduce) { .xn-ens-face__eyes { animation: none !important; } }
+}
