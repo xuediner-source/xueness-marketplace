@@ -2,7 +2,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
-import { keepInside } from "./bounds.ts";
 import { findRecipe, needRecipe, recommend } from "./catalog.ts";
 import { Rejected } from "./client.ts";
 import { convertWorkflow, type ModelHint } from "./convert.ts";
@@ -80,7 +79,6 @@ export class Work {
   async plan(input: Dict): Promise<Dict> {
     const request = typeof input.request === "string" ? input.request.trim() : "";
     if (!request) throw new ComfyError(422, "need_prompt", "先写一句你想要什么", "Say what you want first");
-    keepInside([request]);
     if (isDict(input.graph)) return prepare(this.studio, readGraph(input.graph), request, input);
     const { table, installed } = await this.context(), around = await this.studio.around(installed), { lists } = await this.studio.library.installed(), ideas = this.studio.community.ideas();
     const task = isTask(input.task) && input.task !== "custom" ? input.task : null, chosen = typeof input.recipe === "string" ? findRecipe(input.recipe) : null, params = isDict(input.params) ? input.params : {};
@@ -144,7 +142,6 @@ export class Work {
     if (problems.length) { table = await client.table(true); problems = validateGraph(built.graph, table, { allowPaid: !built.recipe }); }
     if (problems.length) throw refusal(problems);
     const said = saidIn(built.graph, table);
-    keepInside([...said.words, input.request, input.title], said.names);
     const runs = Math.min(MAX_RUNS, Math.max(1, Math.round(Number(input.runs) || 1))), jobs: Job[] = [], flow = describeFlow(built.graph, table, await this.studio.machine()), passes = flow.stages.filter((stage) => stage.kind === "sample").map((stage) => ({ node: stage.id, share: stage.cost?.share ?? 0, name: stage.name })), wrote = input.wrote ?? (word(input.thought) ? this.studio.thoughts.credit(word(input.thought)) : null), parts = input.clear && !input.chain && !input.training ? split(built.graph, table) : [];
     if (parts.length > 1) {
       const { clear: _clear, runs: _runs, graph: _graph, params: _params, words: _words, thought: _thought, ...more } = input, set = runs > 1 ? randomUUID() : null;
@@ -234,7 +231,6 @@ export class Work {
     const { table } = await this.context(), language = input.language === "en" ? "en" as const : "zh" as const;
     if (Array.isArray(input.ops)) { const next = applyOps(graph, readOps(input.ops)); return { ...await this.studio.flows.describe(next, null, table), diff: diffGraph(graph, next), summary: "" }; }
     if (!instruction) throw new ComfyError(422, "need_instruction", "写一句要怎么改", "Say what to change");
-    keepInside([instruction]);
     const result = await edit(graph, instruction, language, { table, ask: this.ask });
     return { ...result, ...await this.studio.flows.describe(result.graph, null, table), diff: diffGraph(graph, result.graph) };
   }

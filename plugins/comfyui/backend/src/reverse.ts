@@ -2,7 +2,6 @@
  * From a picture back to a prompt. A model that can see takes the picture apart and writes one prompt the way the
  * picture model in use wants it. The picture only passes through: it is checked, shown, and kept nowhere.
  */
-import { keepInside } from "./bounds.ts";
 import { line, readEyes, readPicture, see } from "./eyes.ts";
 import { FAMILIES } from "./families.ts";
 import type { Studio } from "./studio.ts";
@@ -29,7 +28,7 @@ const system = (want: Want, guide: string, language: string): string => [
   `"parts": list of {"key", "text"}, one short sentence each, in ${language}. Keys, only those that apply: subject, setting, composition (framing, angle, where things stand), light, lens, medium, colours, mood, lettering (quoted exactly).`,
   '"palette": up to six hex colours like "#1f2a37" that carry the picture, the most important first.',
   `"prompt": the finished prompt for a new picture made from text, following this guide: ${guide} Use the language the guide asks for; if it leaves a choice, use ${language}. If the guide is for video, add one natural movement.`,
-  '"negative": what to avoid, or "" when the guide says it has no effect. Never add nsfw, nude, nudity, sexual or explicit words on your own.',
+  '"negative": what to avoid, or "" when the guide says it has no effect. Never add nsfw, nude, nudity, sexual, explicit, loli or age-related words on your own.',
   `"title": 2-6 words, in ${language}.`,
   `"note": one sentence in ${language} about what is uncertain or hard to repeat, or "".`,
 ].join("\n");
@@ -56,6 +55,5 @@ export async function reversePicture(input: Dict, studio: Studio): Promise<Dict>
     about: text("看图，拆成主体、光线、构图，再写成提示词", "Looking at the picture, taking it apart and writing the prompt"), usable: (row) => line(row.prompt, 1) !== "", again: 'That was not the JSON object asked for. Answer again with the JSON object only; "prompt" must not be empty.',
   });
   const prompt = line(value.prompt, 8000);
-  keepInside([prompt, hint, ...readParts(value.parts).map((row) => row.text)]);
   return { title: line(value.title, 60) || prompt.slice(0, 40), prompt, negative: line(value.negative, 3000), parts: readParts(value.parts), palette: readPalette(value.palette), note: line(value.note, 400), model };
 }

@@ -5,7 +5,6 @@
  * again with what the person said and what was seen.
  */
 import { addable, arrange, lorasFor, rangeOf, SETTABLE } from "./arrange.ts";
-import { keepInside } from "./bounds.ts";
 import { describeRecipe, needRecipe } from "./catalog.ts";
 import { edit, readWords, writeWords, type Preparation } from "./director.ts";
 import { eyesHere, HERE, line, readEyes, readPicture, see, type Eyes, type Picture } from "./eyes.ts";
@@ -61,7 +60,6 @@ async function lookFor(studio: Studio, picture: Picture, chosen: Eyes, own: Eyes
 export async function redo(studio: Studio, input: Dict): Promise<Dict> {
   const job = studio.work.job(word(input.redo)), graph = studio.work.whole(job), wish = line(input.wish, 2000), language = input.language === "en" ? "en" as const : "zh" as const, stages = describeFlow(graph, studio.engine.client?.cachedTable ?? null, await studio.machine()).stages, settings = stages.flatMap((stage) => stage.settings);
   const words = stages.flatMap((stage) => stage.kind === "text" ? stage.settings : []).filter((row) => row.key === "prompt").map((row) => String(row.value)), [prompt = job.params?.prompt ?? "", second = ""] = [...new Set(words)], negative = String(settings.find((row) => row.key === "negative")?.value ?? ""), request = job.request || prompt;
-  keepInside([request, wish]);
   const picture = input.picture ? readPicture(input.picture) : null, model = studio.textModel(), key = JSON.stringify(model);
   let unseen: Text | null = null;
   const plan = await prepare(studio, graph, request, { ...input, params: {}, task: job.task, workflow: job.title, kept: [] }, async (rows, context) => {

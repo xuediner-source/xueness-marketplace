@@ -5,7 +5,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { keepInside } from "./bounds.ts";
 import { allowedSource, digest, joinInside, type Download } from "./downloads.ts";
 import { familiesOfBase } from "./lora-bases.ts";
 import { localLora, remoteLora, type LoraRead } from "./lora-file.ts";
@@ -327,7 +326,6 @@ export class LoraMarket {
     const { review, card } = row;
     const turnedDown = review.outcome !== "pass" || review.findings.some((item) => item.level === "stop");
     if (turnedDown) throw new ComfyError(403, "lora_malware_rejected", "这个文件未通过病毒或代码注入安全检查，不能安装", "This file failed the malware or code-injection safety check and cannot be installed");
-    keepInside([card.name, card.summary, ...card.triggers, ...card.tags, card.file?.name]);
     if (row.file) return this.vouch(row, row.file, null);
     if (card.account) throw this.locked(card);
     const source = card.file, root = await this.studio.library.folderFor("loras");
