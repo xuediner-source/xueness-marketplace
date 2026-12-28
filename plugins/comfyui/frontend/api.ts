@@ -1,5 +1,6 @@
 /** What the backend answers, and the calls the panel makes. */
 import { del, get, post } from "@xueness/host";
+import type { FlowView } from "./flowApi";
 import type { Text } from "./i18n";
 import type { LoraUse } from "./loraApi";
 import type { TrainNow } from "./trainApi";
@@ -24,9 +25,12 @@ export const isNumberSpec = (spec: ParamSpec | undefined): spec is { default: nu
 
 export interface Output { filename: string; subfolder: string; type: string; media: "image" | "video" | "audio" | "other" }
 export interface Progress { nodeId: string | null; classType: string | null; value: number; max: number; doneNodes: number; totalNodes: number }
+export interface Pass { node: string; share: number; name: string | null }
 export interface Job {
+  /** Its sampling stages, where there are several, and whether the first one left a picture to look at. */
+  passes?: Pass[]; look?: Output;
   id: string; createdAt: number; startedAt: number | null; finishedAt: number | null; state: JobState; task: Task; recipe: string | null; title: string; request: string; params: Params | null; outputs: Output[];
-  problem: Problem | null; from: string | null; source: "panel" | "chat"; favourite: boolean; engine: string | null; nodes: number; progress: Progress | null; previewAt: number | null; position?: number;
+  problem: Problem | null; from: string | null; source: "panel" | "chat"; favourite: boolean; engine: string | null; nodes: number; progress: Progress | null; /** How many of `passes` are behind it. */ passed?: number; previewAt: number | null; position?: number;
 }
 export interface Download { id: string; name: string; folder: string; bytes: number; received: number; speed: number; state: "waiting" | "running" | "checking" | "done" | "failed" | "cancelled"; problem: { code: string; text: Text } | null; source: string; target: string }
 export interface TextModel { providerId: string; model: string | null }
@@ -37,12 +41,14 @@ export interface Status {
   rev: number;
   engine: {
     state: "stopped" | "starting" | "running" | "stopping" | "failed"; own: boolean; url: string; connected: boolean; version: string | null; torch: string | null; python: string | null;
-    device: { name: string; type: string; vramTotal: number; vramFree: number } | null; ramFree: number | null; problem: { code: string; text: Text; advice: string[] } | null; log: string[]; nodes: number | null;
+    device: { name: string; type: string; vramTotal: number; vramFree: number } | null; ramFree: number | null; problem: { code: string; text: Text; advice: string[] } | null; log: string[]; nodes: number | null; /** When its nodes and files were last read. */ read: number | null;
   };
   machine: Machine; installation: Installation | null; /** Still being looked for; some drives take long to answer. */ searching?: boolean; vendor: Vendor | null; canInstall: boolean; official: { desktop: string; guide: string; portable: string };
   settings: { installation: string | null; port: number; stopOnExit: boolean; extraArgs: string[]; textModel: TextModel | null; reviewPlan: boolean; welcomed: boolean; commercialOnly: boolean };
   textModels: (TextModel & { name: string; source?: string })[]; canThink: boolean; jobs: Job[]; total: number; /** A LoRA of the user's own that is being trained. */ training: TrainNow | null;
   downloads: Download[]; unpacking: { state: "idle" | "unpacking" | "done" | "failed"; problem: Text | null };
+  /** What the text model was asked lately, the newest first; it belongs to the service, whichever page is open. */
+  thoughts: Thought[]; /** This Xueness passes the text model's words on while they come. */ streams: boolean;
   pack: { id: string; state: "installing" | "done" | "failed"; log: string[]; error: { error: string; errorEn: string } | null } | null;
 }
 
@@ -51,17 +57,22 @@ export interface Recipe {
   takes: { mask: boolean; lastImage: boolean; video: boolean; checkpoint: boolean; lora: boolean }; fit: Fit; files: string[]; missing: string[]; bytes: number; missingBytes: number; ready: boolean;
   parts: Record<string, string[]>; /** The files in use, or that would be. */ uses: string[]; gated: boolean; /** GB. */ needs: { whole: number; least: number; ram: number; main: number; text: number; work: number };
   /** Only good for comparing. */ effort: number; /** What a run took here. */ seconds: number | null; quality: { elo: number; basis: "board" | "derived"; from: Text } | null; lacks: string[]; minComfy: string; template: string | null;
-  /** Families that draw with the same model file; a LoRA for one of them works here too. */ kin: string[];
+  /** Families that draw with the same model file; a LoRA for one of them works here too. */ kin: string[]; /** It can go on from a picture, as a second sampling. */ redraws: boolean;
 }
 export interface Advice { task: Making; best: string | null; fast: string | null; strong: string | null; more: string[]; beyond: string[] }
 export interface Family { id: string; name: string; maker: string; kind: "image" | "video"; summary: Text; licence: { name: string; url: string; commercial: "yes" | "conditional" | "no"; note: Text; excluded?: Text }; released: string; /** The day the studio took it in by itself. */ learned?: string }
 export interface ModelFile { id: string; folder: string; name: string; repo: string; url: string; bytes: number; sha256: string; there: boolean; gated?: boolean; /** The family whose licence has to be read first. */ limited: string | null }
 export interface Models { machine: Machine; best: Partial<Record<Task, string>>; advice: Record<Making, Advice>; catalogue: { generatedAt: string; comfyui: string; boards: Record<"t2i" | "edit" | "t2v" | "i2v" | "readOn", string>; models: number; files: number }; families: Family[]; recipes: Recipe[]; free: number | null; place: string | null; files: Record<string, ModelFile>; checkpoints: string[]; loras: string[]; /** The vision model in ComfyUI's folder, and the file to get where there is none. */ eyes: { here: string | null; get: string } }
 export interface Field { node: string; input: string; kind: string; title: string; value: unknown; min?: number; max?: number; step?: number; multiline?: boolean }
-export interface Plan { recipe: string; task: Task; params: Params; title: string; camera: string; motion: string; note: string; graph: Graph; problems: Problem[]; missing: string[]; changes: { summary: string; diff: Diff } | null }
+/** `recipe` is null when the workflow was the user's own; `workflow` names one of several stages. */
+export interface Plan { flow: FlowView; workflow: { id: string; title: Text } | null; recipe: string | null; task: Task; params: Params; title: string; camera: string; motion: string; note: string; graph: Graph; problems: Problem[]; missing: string[]; changes: { summary: string; diff: Diff } | null }
 export interface ModelHint { name: string; folder: string; url: string }
-export interface Opened { graph: Graph; title: string; problems: Problem[]; fields: Field[]; notes: string[]; models: ModelHint[]; download: ModelHint[] }
-export interface Edited { graph: Graph; summary: string; problems: Problem[]; diff: Diff; fields: Field[] }
+/** A graph together with everything read from it. `checked`: ComfyUI was there to check it. */
+export interface Seen { graph: Graph; flow: FlowView; problems: Problem[]; fields: Field[]; checked: boolean; download: ModelHint[] }
+export interface Opened extends Seen { title: string; notes: string[]; models: ModelHint[] }
+export interface Edited extends Seen { summary: string; diff: Diff }
+export type ThoughtKind = "plan" | "edit" | "repair" | "reverse" | "review" | "caption";
+export interface Thought { id: string; kind: ThoughtKind; /** The place that asked. */ slot: string; title: string; state: "running" | "done" | "failed" | "stopped"; startedAt: number; endedAt: number | null; model: string; /** Its result was not used or put away yet. */ open: boolean; turns: number; about: Text | null; picture: boolean; error: { error?: string; errorEn?: string; code?: string; problems?: Problem[] } | null }
 export interface LookedUp { name: string; folder: string; url: string; bytes: number; licence: string; repo: string; gated: boolean; there: boolean; /** Its repository does not have it any more. */ gone: boolean; limited: string | null }
 /** A model or workflow that came out lately; `recipe` once it is one of the studio's. */
 export interface Arrival { name: string; title: string; description: string; task: Making; models: string[]; date: string; size: number; minComfy: string; recipe: string | null; old: boolean }
@@ -103,12 +114,10 @@ export const api = {
   open: (workflow: unknown, title: string) => post<Opened>(`${ROOT}/open`, { workflow, title }),
   packs: (nodes: string[]) => post<{ packs: Pack[]; unknown: string[]; installable: boolean }>(`${ROOT}/packs/find`, { nodes }),
   installPack: (id: string, version: string) => post<unknown>(`${ROOT}/packs/install`, { id, version, confirmed: true }),
-  plan: (body: { request: string; task: Task | null; recipe: string | null; params: Partial<Params>; language: string }, signal?: Signal) => post<Plan>(`${ROOT}/plan`, body, signal),
-  preview: (body: { recipe?: string; params?: Partial<Params>; graph?: Graph }) => post<{ graph: Graph; problems: Problem[]; fields: Field[] }>(`${ROOT}/preview`, body),
-  edit: (body: { graph: Graph; instruction: string; language: string }, signal?: Signal) => post<Edited>(`${ROOT}/edit`, body, signal),
-  repair: (body: { job?: string; graph?: Graph; language: string }, signal?: Signal) => post<Edited & { title: string }>(`${ROOT}/repair`, body, signal),
+  /** `draft`: only to look at, with whatever is still missing left open. */
+  preview: (body: { recipe?: string; params?: Partial<Params>; graph?: Graph; draft?: boolean }, signal?: Signal) => post<Seen & { missing: string[] }>(`${ROOT}/preview`, body, signal),
   nodes: (q: string, signal?: Signal) => get<{ nodes: NodeSpec[] }>(`${ROOT}/nodes${query({ q })}`, signal),
-  submit: (body: { recipe?: string | null; params?: Partial<Params>; graph?: Graph; task?: Task; title?: string; request?: string; from?: string | null; runs?: number }) => post<{ jobs: Job[] }>(`${ROOT}/jobs`, body),
+  submit: (body: { words?: { prompt?: string; negative?: string; images?: string[]; video?: string; fresh?: boolean }; recipe?: string | null; params?: Partial<Params>; graph?: Graph; task?: Task; title?: string; request?: string; from?: string | null; runs?: number }) => post<{ jobs: Job[] }>(`${ROOT}/jobs`, body),
   jobs: (filter: { q?: string; task?: string; favourite?: string; offset?: number }, signal?: Signal) => get<{ total: number; jobs: Job[] }>(`${ROOT}/jobs${query(filter)}`, signal),
   job: (id: string, signal?: Signal) => get<{ job: Job & { graph: Graph } }>(`${ROOT}/jobs/${id}`, signal),
   cancel: (id: string) => post<unknown>(`${ROOT}/jobs/${id}/cancel`, {}),
@@ -118,6 +127,7 @@ export const api = {
   remove: (id: string) => del<unknown>(`${ROOT}/jobs/${id}`),
   use: (id: string, index: number) => post<{ name: string; media: string }>(`${ROOT}/jobs/${id}/outputs/${index}/use`, {}),
 };
+export const lookUrl = (job: string): string => `${ROOT}/jobs/${job}/look`;
 export const outputUrl = (job: string, index: number): string => `${ROOT}/jobs/${job}/outputs/${index}`;
 export const previewUrl = (job: Job): string => `${ROOT}/jobs/${job.id}/preview?at=${job.previewAt ?? 0}`;
 export const inputUrl = (name: string): string => `${ROOT}/input?name=${encodeURIComponent(name)}`;

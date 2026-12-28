@@ -5,15 +5,18 @@ import { resolve, sep } from "node:path";
 import { findRecipe, needRecipe, recommend } from "./catalog.ts";
 import { Rejected } from "./client.ts";
 import { convertWorkflow, type ModelHint } from "./convert.ts";
-import { edit, plan, repair } from "./director.ts";
+import { edit, plan, repair, writeWords, type Ask } from "./director.ts";
+import { describeFlow } from "./flow.ts";
 import { applyOps, diffGraph, readGraph, readOps, type Graph } from "./graph.ts";
 import { searchNodes, type NodeSpec, type NodeTable } from "./nodes.ts";
 import { complete, isNumberSpec, missingInput, randomSeed, resolveParts, withTriggers, type RecordOf, type Recipe } from "./recipes.ts";
 import type { Job } from "./store.ts";
 import type { Studio } from "./studio.ts";
-import { fieldsOf } from "./templates.ts";
 import { ComfyError, FINISHED, isDict, isTask, type Dict, type OutputFile, type Params, type Problem, type Task } from "./types.ts";
+import { buildIdea, findIdea, kitchenFor, suggestFlows } from "./suggest.ts";
+import type { FlowWords } from "./prompts.ts";
 import { validateGraph } from "./validate.ts";
+import { fillIn } from "./workflows.ts";
 
 const MAX_RUNS = 8, CHUNK = 900_000, MAX_PICTURE = 40 * 1024 * 1024, MAX_VIDEO = 300 * 1024 * 1024, UPLOAD_IDLE_MS = 5 * 60_000;
 const SEED_INPUTS = new Set(["seed", "noise_seed"]);
@@ -41,7 +44,14 @@ export interface SubmitInput {
   source?: "panel" | "chat";
   runs?: number;
   training?: string;
+  /** Only to look at: pictures and words that are still missing do not matter. */
+  draft?: boolean;
+  /** What the form says, for a workflow that is given as a graph: words, pictures, and whether a new seed is wanted. */
+  words?: Dict;
 }
+/** Tasks the text model may choose a workflow of several stages for. */
+const FLOW_TASKS: ReadonlySet<Task> = new Set<Task>(["t2i", "edit", "upscale"]);
+const list = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [], word = (value: unknown): string => typeof value === "string" ? value : "";
 
 export class Work {
   private readonly studio: Studio;
@@ -58,28 +68,59 @@ export class Work {
   async plan(input: Dict): Promise<Dict> {
     const request = typeof input.request === "string" ? input.request.trim() : "";
     if (!request) throw new ComfyError(422, "need_prompt", "先写一句你想要什么", "Say what you want first");
-    const { table, installed } = await this.context(), around = await this.studio.around(installed), { lists } = await this.studio.library.installed();
-    const result = await plan({
-      request, task: isTask(input.task) && input.task !== "custom" ? input.task : null, recipe: typeof input.recipe === "string" && findRecipe(input.recipe) ? input.recipe : null,
-      params: isDict(input.params) ? input.params : {}, language: input.language === "en" ? "en" : "zh",
-    }, { ...around, table, recordOf: this.recordOf, loraFiles: lists.get("loras") ?? [], ask: (messages, tokens) => this.studio.ask(messages, tokens) });
-    const { recipe, ...rest } = result;
-    return { ...rest, recipe: recipe.id, task: recipe.task, missing: resolveParts(recipe, result.params, installed).missing.map((row) => row.file) };
+    if (isDict(input.graph)) return this.planFor(readGraph(input.graph), request, input);
+    const { table, installed } = await this.context(), around = await this.studio.around(installed), { lists } = await this.studio.library.installed(), ideas = this.studio.community.ideas();
+    const task = isTask(input.task) && input.task !== "custom" ? input.task : null, chosen = typeof input.recipe === "string" ? findRecipe(input.recipe) : null, params = isDict(input.params) ? input.params : {};
+    // Only what can run at once is offered to the text model; anything to download is the person's to decide.
+    const near: Task = task ?? (list(params.images).length ? "edit" : "t2i"), open = !chosen && FLOW_TASKS.has(near) && !params.mask && !params.video, flows = (open ? suggestFlows(ideas, { task: near, request, goal: null, recipe: null }, around) : []).filter((row) => row.kind === "flow" && row.ready && !row.lacks.length && row.steps.length > 1 && row.total?.fit !== "tight").slice(0, 5)
+      .flatMap((row): FlowWords[] => { const [first] = findIdea(ideas, row.id).steps; return first && "recipe" in first ? [{ id: row.id, recipe: kitchenFor(row.task, around, null, {}).recipe(first.recipe).id, about: row.good.en }] : []; });
+    const result = await plan({ request, task, recipe: chosen?.id ?? null, params, language: input.language === "en" ? "en" : "zh" }, { ...around, table, recordOf: this.recordOf, loraFiles: lists.get("loras") ?? [], flows, ask: this.ask });
+    const { recipe, workflow, ...rest } = result, idea = workflow ? findIdea(ideas, workflow) : null;
+    const graph = idea ? buildIdea(idea.steps, idea.task, kitchenFor(idea.task, around, recipe, { ...result.params })) : result.graph, problems = idea ? validateGraph(graph, table) : result.problems;
+    return {
+      ...rest, graph, problems, recipe: recipe.id, task: recipe.task, missing: resolveParts(recipe, result.params, installed).missing.map((row) => row.file), workflow: idea && { id: idea.id, title: idea.title },
+      flow: describeFlow(graph, table, around.machine, idea || result.changes ? null : { recipe, params: result.params }),
+    };
+  }
+  private readonly ask: Ask = (messages, tokens, about) => this.studio.ask(messages, tokens, null, about);
+
+  /** The workflow is chosen already: the text model only writes for it. */
+  private async planFor(graph: Graph, request: string, input: Dict): Promise<Dict> {
+    const { table } = await this.context(), machine = await this.studio.machine(), stages = describeFlow(graph, table, machine).stages.filter((stage) => stage.kind === "sample"), params = isDict(input.params) ? input.params : {}, images = list(params.images), video = word(params.video), title = word(input.workflow).slice(0, 80);
+    const words = await writeWords(request, stages.map((stage) => ({ family: stage.family, name: stage.name ?? "a model of the user's own", redraws: (stage.noise?.from ?? 1) < 1 ? stage.noise!.from : null })), {
+      language: input.language === "en" ? "en" : "zh", given: images.length ? `${images.length} picture(s)` : video ? "a video" : "text only", video: Object.values(graph).some((node) => /^SaveVideo/u.test(node.class_type)),
+    }, this.ask);
+    const next = fillIn(graph, { ...words, images, video, fresh: input.keepSeed !== true }, table);
+    return {
+      recipe: null, task: isTask(input.task) ? input.task : "custom", params: { prompt: words.prompt, negative: words.negative, images, video }, title: words.title, camera: words.camera, motion: words.motion, note: words.note, graph: next,
+      problems: validateGraph(next, table, { allowPaid: true }), missing: [], changes: null, workflow: { id: "", title: { zh: title, en: title } }, flow: describeFlow(next, table, machine),
+    };
+  }
+  /** Plans, and draws at once where the user does not want to look at plans first. */
+  async planned(input: Dict): Promise<Dict> {
+    const made = await this.plan(input), clear = !(made.problems as Problem[]).length && !(made.missing as string[]).length;
+    if (this.studio.store.settings().reviewPlan || !clear || typeof input.runs !== "number") return { plan: made, jobs: [] };
+    const jobs = await this.submit({ graph: made.graph, recipe: made.recipe as string | null, params: made.params as Dict, task: made.task as Task, title: made.title as string, request: String(input.request), runs: input.runs });
+    return { plan: made, jobs: jobs.map((job) => job.id) };
   }
 
   /** The workflow a request would run, without running it. */
   async preview(input: SubmitInput): Promise<Dict> {
-    const { table } = await this.context(), { graph, recipe, params } = await this.build(input);
-    const problems = validateGraph(graph, table, { allowPaid: recipe === null });
-    return { graph, problems, fields: fieldsOf(graph, table), recipe: recipe?.id ?? null, params };
+    const { installed } = await this.studio.library.installed(), { graph, recipe, params } = await this.build(input), table = await this.studio.engine.client?.table() ?? null;
+    const seen = await this.studio.flows.describe(graph, recipe && params ? { recipe, params } : null, table);
+    return { ...seen, ...(input.draft ? { problems: seen.problems.filter((row) => row.code !== "need_file") } : {}), recipe: recipe?.id ?? null, params, missing: recipe && params ? resolveParts(recipe, params, installed).missing.map((row) => row.file) : [] };
   }
 
   private async build(input: SubmitInput): Promise<{ graph: Graph; recipe: Recipe | null; params: Params | null }> {
     const recipe = input.recipe ? needRecipe(input.recipe) : null;
-    if (input.graph !== undefined && input.graph !== null) return { graph: readGraph(input.graph), recipe, params: recipe && input.params ? complete(recipe, input.params) : null };
+    if (input.graph !== undefined && input.graph !== null) {
+      const graph = readGraph(input.graph), { words } = input;
+      return { graph: isDict(words) ? fillIn(graph, { prompt: word(words.prompt), negative: word(words.negative), images: list(words.images), video: word(words.video), fresh: words.fresh === true }, this.studio.engine.client?.cachedTable ?? null) : graph, recipe, params: recipe && input.params ? complete(recipe, input.params) : null };
+    }
     if (!recipe) throw new ComfyError(400, "bad_request", "要给出工作流或任务", "Give a workflow or a task");
-    const { installed } = await this.context(), given = complete(recipe, input.params), missing = missingInput(recipe, given);
+    const { installed } = await this.studio.library.installed(), given = complete(recipe, input.params), missing = input.draft ? null : missingInput(recipe, given);
     if (missing) throw missing;
+    if (input.draft) { while (given.images.length < (recipe.pictures?.min ?? 0)) given.images.push("picture.png"); given.mask ||= "mask.png"; given.video ||= "video.mp4"; }
     // ComfyUI takes a name only in the spelling of its own list, and on Windows that has backslashes.
     const listed = given.loras.length ? (await this.studio.library.installed()).lists.get("loras") ?? [] : [], spelled = given.loras.map((use) => ({ ...use, name: asListed(use.name, listed) }));
     const params = withTriggers({ ...given, loras: spelled, lora: spelled[0]?.name ?? "" }, this.recordOf);
@@ -93,13 +134,13 @@ export class Work {
     // The list of files may be older than a download or a new extension: read it again before saying no.
     if (problems.length) { table = await client.table(true); problems = validateGraph(built.graph, table, { allowPaid: !built.recipe }); }
     if (problems.length) throw refusal(problems);
-    const runs = Math.min(MAX_RUNS, Math.max(1, Math.round(Number(input.runs) || 1))), jobs: Job[] = [];
+    const runs = Math.min(MAX_RUNS, Math.max(1, Math.round(Number(input.runs) || 1))), jobs: Job[] = [], passes = describeFlow(built.graph, table, await this.studio.machine()).stages.filter((stage) => stage.kind === "sample").map((stage) => ({ node: stage.id, share: stage.cost?.share ?? 0, name: stage.name }));
     for (let run = 0; run < runs; run += 1) {
       const graph = run === 0 ? built.graph : reseed(built.graph), params = built.params && run > 0 ? { ...built.params, seed: seedOf(graph) ?? built.params.seed } : built.params;
       const job: Job = {
         id: randomUUID(), createdAt: Date.now(), startedAt: null, finishedAt: null, state: "waiting", task: built.recipe?.task ?? (isTask(input.task) ? input.task : "custom"), recipe: built.recipe?.id ?? null,
         title: (input.title ?? "").trim().slice(0, 80) || (params?.prompt || input.request || "ComfyUI").trim().slice(0, 40), request: (input.request ?? "").slice(0, 6000), params, graph, outputs: [], problem: null,
-        from: input.from ?? null, source: input.source ?? "panel", favourite: false, engine: this.studio.engine.stats?.version ?? null, ...(input.training ? { training: input.training } : {}),
+        from: input.from ?? null, source: input.source ?? "panel", favourite: false, engine: this.studio.engine.stats?.version ?? null, ...(input.training ? { training: input.training } : {}), ...(passes.length > 1 ? { passes } : {}),
       };
       // On record before it is sent: an event can arrive before the answer does.
       this.studio.store.add(job);
@@ -128,6 +169,13 @@ export class Work {
   /** Once more: exactly the same, with a new seed, or in a smaller version that needs less memory. */
   async again(id: string, how: { newSeed?: boolean; lighter?: boolean }): Promise<Job[]> {
     const job = this.job(id), recipe = job.recipe ? findRecipe(job.recipe) : null, common = { title: job.title, request: job.request, from: job.id, task: job.task };
+    if (how.lighter && (job.passes || !recipe)) {
+      // A workflow keeps all its stages and only becomes smaller.
+      const [first] = describeFlow(job.graph, null, await this.studio.machine()).stages.filter((stage) => stage.kind === "sample"), size = first?.size;
+      if (!size) throw new ComfyError(409, "cannot_shrink", "这个工作流的大小跟着图片走，换一张小一点的图", "The size of this workflow follows its picture; use a smaller one");
+      const { graph } = await this.studio.flows.change({ graph: job.graph, change: { op: "size", width: size.width * 0.75, height: size.height * 0.75 } });
+      return this.submit({ ...common, ...(recipe ? { recipe: recipe.id } : {}), graph, ...(job.params ? { params: { ...job.params, width: Math.round(size.width * 0.75 / 16) * 16, height: Math.round(size.height * 0.75 / 16) * 16 } } : {}) });
+    }
     if (how.lighter) {
       if (!recipe || !job.params) throw new ComfyError(409, "cannot_shrink", "这个工作流请在参数里自己调小尺寸", "Make the size of this workflow smaller yourself in its settings");
       return this.submit({ ...common, recipe: recipe.id, params: lighter(recipe, job.params) as unknown as Dict });
@@ -152,10 +200,10 @@ export class Work {
   async edit(input: Dict): Promise<Dict> {
     const instruction = typeof input.instruction === "string" ? input.instruction.trim() : "", graph = readGraph(input.graph);
     const { table } = await this.context(), language = input.language === "en" ? "en" as const : "zh" as const;
-    if (Array.isArray(input.ops)) { const next = applyOps(graph, readOps(input.ops)); return { graph: next, problems: validateGraph(next, table, { allowPaid: true }), diff: diffGraph(graph, next), fields: fieldsOf(next, table), summary: "" }; }
+    if (Array.isArray(input.ops)) { const next = applyOps(graph, readOps(input.ops)); return { ...await this.studio.flows.describe(next, null, table), diff: diffGraph(graph, next), summary: "" }; }
     if (!instruction) throw new ComfyError(422, "need_instruction", "写一句要怎么改", "Say what to change");
-    const result = await edit(graph, instruction, language, { table, ask: (messages, tokens) => this.studio.ask(messages, tokens) });
-    return { ...result, diff: diffGraph(graph, result.graph), fields: fieldsOf(result.graph, table) };
+    const result = await edit(graph, instruction, language, { table, ask: this.ask });
+    return { ...result, ...await this.studio.flows.describe(result.graph, null, table), diff: diffGraph(graph, result.graph) };
   }
 
   /** Let the text model fix a failed job, or a workflow that was not accepted, from the exact errors. */
@@ -163,8 +211,8 @@ export class Work {
     const job = typeof input.job === "string" ? this.job(input.job) : null, graph = job ? job.graph : readGraph(input.graph), { table } = await this.context(true);
     const problems = job?.problem ? [job.problem] : validateGraph(structuredClone(graph), table);
     if (!problems.length) throw new ComfyError(409, "nothing_wrong", "这个工作流没有发现问题", "No problem was found in this workflow");
-    const result = await repair(graph, problems, input.language === "en" ? "en" : "zh", { table, ask: (messages, tokens) => this.studio.ask(messages, tokens) });
-    return { ...result, diff: diffGraph(graph, result.graph), fields: fieldsOf(result.graph, table), recipe: job?.recipe ?? null, title: job?.title ?? "" };
+    const result = await repair(graph, problems, input.language === "en" ? "en" : "zh", { table, ask: this.ask });
+    return { ...result, ...await this.studio.flows.describe(result.graph, null, table), diff: diffGraph(graph, result.graph), recipe: job?.recipe ?? null, title: job?.title ?? "" };
   }
 
   async open(value: unknown, title = ""): Promise<Dict> {
@@ -172,10 +220,10 @@ export class Work {
     return this.opened(converted, table, title);
   }
   async openTemplate(name: string): Promise<Dict> { const { table } = await this.context(), found = await this.studio.library.openTemplate(name); return this.opened(found, table, found.title); }
-  private opened(converted: { graph: Graph; models: ModelHint[]; notes: string[] }, table: NodeTable, title: string): Dict {
-    const problems: Problem[] = validateGraph(converted.graph, table, { allowPaid: true });
-    const wanted = new Set(problems.filter((problem) => problem.code === "missing_model").map((problem) => String(problem.value).split(/[\\/]/u).at(-1)));
-    return { ...converted, title, problems, fields: fieldsOf(converted.graph, table), download: converted.models.filter((model) => wanted.has(model.name)) };
+  private async opened(converted: { graph: Graph; models: ModelHint[]; notes: string[] }, table: NodeTable, title: string): Promise<Dict> {
+    const seen = await this.studio.flows.describe(converted.graph, null, table), wanted = new Set(seen.problems.filter((problem) => problem.code === "missing_model").map((problem) => String(problem.value).split(/[\\/]/u).at(-1))), own = converted.models.filter((model) => wanted.has(model.name));
+    // Addresses the file itself names come first; the catalogue helps out with the others.
+    return { ...converted, ...seen, title, download: [...own, ...seen.download.filter((hint) => !own.some((model) => model.name === hint.name))] };
   }
 
   async nodes(query: string): Promise<NodeSpec[]> { const { table } = await this.context(), exact = table.get(query); return exact ? [exact] : searchNodes(table, query, 40); }
@@ -205,6 +253,12 @@ export class Work {
     return { name, media: kind.video ? "video" : "image" };
   }
 
+  /** What the first sampling of a longer workflow looked like. ComfyUI keeps it only until it is restarted. */
+  async firstLook(id: string): Promise<{ bytes: Buffer; type: string }> {
+    const file = this.job(id).look, { client } = this.studio.engine;
+    if (!file || !client) throw new ComfyError(404, "no_look", "第一次采样的样子没有留下来", "What the first sampling looked like was not kept");
+    return client.media(file);
+  }
   /** Bring a result back as the source of the next step. */
   async useOutput(id: string, index: number): Promise<Dict> { const { bytes } = await this.output(id, index); return this.store(bytes); }
   async output(id: string, index: number): Promise<{ bytes: Buffer; type: string; filename: string }> {

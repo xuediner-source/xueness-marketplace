@@ -1,5 +1,6 @@
 /** Ready-made starting points. Using one fills the form; nothing runs by itself. */
 import type { Params, Task } from "./api";
+import { toForm } from "./bench";
 import type { Text } from "./i18n";
 import { remember } from "./studio";
 
@@ -33,5 +34,6 @@ const HINTS: Readonly<Partial<Record<Task, Text>>> = {
 };
 export const exampleFor = (task: Task): Text => HINTS[task] ?? HINTS.t2i!;
 export function applyExample(example: Example, locale: "zh" | "en"): void {
-  remember((now) => ({ view: "create", task: example.task, recipe: null, request: example.request[locale], plan: null, workflow: null, settings: false, flow: false, params: { ...(example.params ?? {}), ...(["edit", "i2i", "inpaint", "upscale", "i2v"].includes(example.task) && now.params.images?.length ? { images: now.params.images.slice(0, 1) } : {}) } }));
+  toForm();
+  remember((now) => ({ view: "create", task: example.task, recipe: null, request: example.request[locale], settings: false, params: { ...(example.params ?? {}), ...(["edit", "i2i", "inpaint", "upscale", "i2v"].includes(example.task) && now.params.images?.length ? { images: now.params.images.slice(0, 1) } : {}) } }));
 }

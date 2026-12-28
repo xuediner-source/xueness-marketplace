@@ -1,14 +1,32 @@
 /**
- * What the views share. The draft, the plan and the open workflow live outside React, so going to another panel of
- * the workbench and back loses nothing; the engine's state arrives through one long-waiting request.
+ * What the views share. The draft, the plan and the workflow live outside React, so going to another panel of the
+ * workbench and back loses nothing, and in the tab's own storage, so a reload does not either; the engine's state
+ * arrives through one long-waiting request.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { api, refusalText, type Diff, type Field, type Graph, type Making, type ModelHint, type Models, type Params, type Plan, type Problem, type Recipe, type Status, type Task } from "./api";
+import { api, refusalText, type Diff, type Field, type Graph, type Making, type ModelHint, type Models, type Params, type Plan, type Problem, type Recipe, type Seen, type Status, type Task } from "./api";
+import type { FlowView, Goal, Origin } from "./flowApi";
 import { useTr } from "./i18n";
 import type { SourceId } from "./loraApi";
+import type { PictureFacts, SmallPicture } from "./pictureFacts";
+import type { Want } from "./loraApi";
 
-export type View = "create" | "works" | "models" | "loras" | "learn" | "engine";
-export interface OpenWorkflow { graph: Graph; title: string; recipe: string | null; fields: Field[]; problems: Problem[]; diff: Diff | null; download: ModelHint[]; past: Graph[]; request: string; /** What the text model says it changed. */ note?: string; /** The jobs started from exactly this workflow. */ jobs?: string[] }
+export type View = "create" | "works" | "flows" | "models" | "loras" | "learn" | "engine";
+/** A workflow of the user's own: a suggestion, a file, a template, or the form's one after a stage was changed. While there is one, it is what runs. */
+export interface OpenWorkflow {
+  graph: Graph; flow: FlowView; title: string; task: Task; origin: Origin | null;
+  /** What it was made from, to say what is different by now. */
+  base: { title: string; graph: Graph } | null;
+  /** The one on the user's shelf it was saved as. */
+  saved: string | null;
+  fields: Field[]; problems: Problem[]; diff: Diff | null; download: ModelHint[]; past: Graph[]; future: Graph[]; checked: boolean;
+  /** The seed in it stays as it is instead of a new one each time. */
+  keepSeed: boolean;
+  /** What the text model says it changed. */
+  note?: string;
+}
+/** A picture on its way back into words; it outlives the dialog that shows it. */
+export interface Reversing { open: boolean; url: string | null; name: string; file: File | null; small: SmallPicture | null; facts: PictureFacts | null; want: Want; hint: string; /** The prompt after the user changed it, for the answer with this id. */ edited: { id: string; prompt: string } | null; /** What was asked about this very picture. */ asked: string | null }
 export interface Memory {
   view: View;
   request: string;
@@ -19,14 +37,25 @@ export interface Memory {
   params: Partial<Params>;
   runs: number;
   plan: Plan | null;
+  /** The thinking behind the plan. */
+  planned: string | null;
   workflow: OpenWorkflow | null;
+  /** The workflow that was put aside for the form's own; it can be had back. */
+  aside: OpenWorkflow | null;
   /** All settings under the form. */
   settings: boolean;
-  /** The workflow beside the picture. */
+  /** The workflow beside the picture, in stages or as nodes. */
   flow: boolean;
+  bench: "stages" | "nodes";
+  /** The stage and the node that are open. */
+  stage: string | null;
+  node: string | null;
   /** The piece on the stage; null follows the newest one. */
   shown: string | null;
   lesson: string | null;
+  /** What the page of workflows suggests for. */
+  flowTask: Making; goal: Goal | "";
+  reversing: Reversing | null;
   /** What the models page advises on, and the model looked at there; null is the recommended one. */
   modelTask: Making;
   model: string | null;
@@ -42,20 +71,49 @@ export interface Memory {
   /** The model that looks at pictures; null follows the studio's text model. */
   eyes: string | null;
 }
-const EMPTY: Memory = { view: "create", request: "", task: null, recipe: null, params: {}, runs: 1, plan: null, workflow: null, settings: false, flow: false, shown: null, lesson: null, modelTask: "t2i", model: null, loraTarget: null, loraSource: "civitai", loraSearch: "", loraReviewer: null, loraTab: "market", trainSet: null, eyes: null };
-let memory: Memory = EMPTY;
+const EMPTY: Memory = {
+  view: "create", request: "", task: null, recipe: null, params: {}, runs: 1, plan: null, planned: null, workflow: null, aside: null, settings: false, flow: true, bench: "stages", stage: null, node: null, shown: null, lesson: null, flowTask: "t2i", goal: "", reversing: null,
+  modelTask: "t2i", model: null, loraTarget: null, loraSource: "civitai", loraSearch: "", loraReviewer: null, loraTab: "market", trainSet: null, eyes: null,
+};
+
+// -- kept for this tab ------------------------------------------------------------------------------------------
+const DRAFT = "xn-cu-draft", KEPT = ["view", "request", "task", "recipe", "params", "runs", "workflow", "settings", "flow", "bench", "flowTask", "goal", "loraTab", "trainSet", "eyes", "loraReviewer"] as const, MOST = 1_500_000;
+/** What was being written before the page was loaded again. Anything odd in there only means starting afresh. */
+export function readDraft(text: string | null): Partial<Memory> {
+  try {
+    const row = JSON.parse(text ?? "null") as Partial<Memory> | null;
+    if (!row || typeof row !== "object" || typeof row.request !== "string" || typeof row.params !== "object") return {};
+    const { workflow, ...rest } = row, sound = workflow && typeof workflow.graph === "object" && Array.isArray(workflow.flow?.stages);
+    return { ...Object.fromEntries(KEPT.flatMap((key) => key in rest ? [[key, rest[key as keyof typeof rest]]] : [])), workflow: sound ? { ...workflow, past: [], future: [] } : null };
+  } catch { return {}; }
+}
+const stored = (): string | null => { try { return sessionStorage.getItem(DRAFT); } catch { return null; } };
+let memory: Memory = { ...EMPTY, ...readDraft(typeof sessionStorage === "undefined" ? null : stored()) }, saving: ReturnType<typeof setTimeout> | null = null;
+function writeDraft(): void {
+  if (!saving) return;
+  clearTimeout(saving); saving = null;
+  try { const { workflow } = memory, text = JSON.stringify({ ...Object.fromEntries(KEPT.map((key) => [key, memory[key]])), workflow: workflow && { ...workflow, past: [], future: [] } }); if (text.length < MOST) sessionStorage.setItem(DRAFT, text); } catch { /* no storage: a reload starts afresh */ }
+}
+function keepDraft(): void { if (!saving && typeof sessionStorage !== "undefined") saving = setTimeout(writeDraft, 300); }
+// The last change counts as well when the page is loaded again right after it.
+if (typeof addEventListener === "function") addEventListener("pagehide", writeDraft);
+
 const listeners = new Set<() => void>();
 export function remember(patch: Partial<Memory> | ((now: Memory) => Partial<Memory>)): void {
   memory = { ...memory, ...(typeof patch === "function" ? patch(memory) : patch) };
   for (const listener of listeners) listener();
+  keepDraft();
 }
 export const currentMemory = (): Memory => memory;
 export const useMemory = (): Memory => useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, currentMemory);
 
+/** The workflow the form makes on its own, as it would run now. */
+export interface FormFlow extends Seen { recipe: string; missing: string[] }
 export interface Studio {
   status: Status;
   models: Models | null;
   modelsError: string | null;
+  formFlow: FormFlow | null;
   reloadModels(fresh?: boolean): void;
   accept(status: Status): void;
   /** Dialogs any view can open. */
@@ -96,10 +154,12 @@ export function useStatus(): { status: Status | null; error: string | null; acce
   return { status, error, accept };
 }
 
+/** What changes which files and nodes are there. */
+export const placeKey = (status: Status): string => `${status.engine.state}|${status.engine.read ?? 0}|${status.installation?.root ?? ""}|${status.downloads.filter((row) => row.state === "done").length}`;
 /** Recipes and files, read again when the engine or the downloads change what is there. */
 export function useModels(status: Status | null) {
   const { locale } = useTr(), [models, setModels] = useState<Models | null>(null), [error, setError] = useState<string | null>(null), [ask, setAsk] = useState({ tick: 0, fresh: false });
-  const key = status ? `${status.engine.state}|${status.engine.nodes ?? 0}|${status.installation?.root ?? ""}|${status.downloads.filter((row) => row.state === "done").length}|${status.total}` : null;
+  const key = status ? `${placeKey(status)}|${status.total}` : null;
   useEffect(() => {
     if (key === null) return;
     const abort = new AbortController();
@@ -110,22 +170,36 @@ export function useModels(status: Status | null) {
   return { models, error, reload: useCallback((fresh = false) => setAsk((now) => ({ tick: now.tick + 1, fresh })), []) };
 }
 
+type Form = Pick<Memory, "task" | "recipe" | "params">;
 /** The recipe in force: the chosen one, or the recommendation for the task. */
+export function recipeFor(models: Models | null, { task, recipe: chosen, params }: Form): { recipe: Recipe | null; task: Task; recipes: Recipe[] } {
+  const wanted = task ?? (params.mask ? "inpaint" : params.video ? "vupscale" : params.images?.length ? "edit" : "t2i"), recipes = (models?.recipes ?? []).filter((row) => row.task === wanted);
+  return { recipe: recipes.find((row) => row.id === chosen) ?? recipes.find((row) => row.id === models?.best[wanted]) ?? recipes[0] ?? null, task: wanted, recipes };
+}
 export function useRecipe(): { recipe: Recipe | null; task: Task; recipes: Recipe[] } {
-  const { models } = useStudio(), { task, recipe: chosen, params } = useMemory();
-  return useMemo(() => {
-    const wanted = task ?? (params.mask ? "inpaint" : params.video ? "vupscale" : params.images?.length ? "edit" : "t2i"), all = models?.recipes ?? [], recipes = all.filter((row) => row.task === wanted);
-    return { recipe: recipes.find((row) => row.id === chosen) ?? recipes.find((row) => row.id === models?.best[wanted]) ?? recipes[0] ?? null, task: wanted, recipes };
-  }, [models, task, chosen, params.mask, params.video, params.images]);
+  const { models } = useStudio(), { task, recipe, params } = useMemory();
+  return useMemo(() => recipeFor(models, { task, recipe, params }), [models, task, recipe, params]);
+}
+
+/** Asked for once, for all who show it: what the form would run right now. */
+export function useFormFlow(status: Status | null, models: Models | null): FormFlow | null {
+  const now = useMemory(), { recipe } = recipeFor(models, now), [flow, setFlow] = useState<FormFlow | null>(null), id = recipe?.id ?? null, place = status ? placeKey(status) : "", ask = JSON.stringify([id, now.params, now.request, place]);
+  useEffect(() => {
+    if (!id || now.workflow) return;
+    const abort = new AbortController(), timer = setTimeout(() => {
+      const { params, request } = currentMemory();
+      api.preview({ recipe: id, params: { ...params, prompt: request }, draft: true }, abort.signal).then((found) => { if (!abort.signal.aborted) setFlow({ ...found, recipe: id }); }, () => undefined);
+    }, 260);
+    return () => { clearTimeout(timer); abort.abort(); };
+  }, [ask, now.workflow === null]); // eslint-disable-line react-hooks/exhaustive-deps -- `ask` stands for the form
+  return flow?.recipe === id ? flow : null;
 }
 
 /** The models page, open at a task. */
 export const showModels = (task: Task, model: string | null = null): void => remember({ view: "models", modelTask: task === "custom" ? "t2i" : task, model });
-
+/** The page of workflows, open at a task. */
+export const showFlows = (task: Task, goal: Goal | "" = ""): void => remember({ view: "flows", flowTask: task === "custom" ? "t2i" : task, goal });
 /** The LoRA market, open for a model. */
 export const showLoras = (target: string | null): void => remember({ view: "loras", loraTab: "market", loraTarget: target, loraSearch: "" });
 /** A collection to train from. */
 export const showTraining = (id: string): void => remember({ view: "loras", loraTab: "train", trainSet: id });
-
-/** Show a workflow beside the picture. */
-export const showWorkflow = (workflow: Omit<OpenWorkflow, "past" | "diff"> & { diff?: Diff | null }): void => remember({ view: "create", flow: true, workflow: { past: [], diff: null, ...workflow } });

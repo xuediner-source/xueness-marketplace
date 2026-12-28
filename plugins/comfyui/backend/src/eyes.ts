@@ -9,9 +9,10 @@ import { readJsonAnswer } from "./director.ts";
 import type { Graph } from "./graph.ts";
 import type { Message } from "./prompts.ts";
 import { readTextModel, type TextModel } from "./store.ts";
+import { isStopped, stopped } from "./thoughts.ts";
 import type { Studio } from "./studio.ts";
 import { readFailure } from "./troubles.ts";
-import { ComfyError, isDict, type Dict } from "./types.ts";
+import { ComfyError, isDict, text, type Dict, type Text } from "./types.ts";
 import { sniff } from "./work.ts";
 
 /** One request to the backend carries less than a megabyte. Models that think first need the room in the answer. */
@@ -37,6 +38,8 @@ export function readPicture(value: unknown): Picture {
 export const noEyes = (reason = ""): ComfyError => new ComfyError(422, "no_eyes", `这个模型看不了图片，换一个能看图的再试${reason ? `。服务的说法：${reason}` : ""}`, `This model can not see pictures; choose one that can${reason ? `. The service said: ${reason}` : ""}`, reason ? { reason } : {});
 
 export interface Look {
+  /** What it is for, said to the person who looks on. */
+  about: Text;
   rules: string;
   words: string;
   picture: Picture;
@@ -51,14 +54,14 @@ const unclear = (): ComfyError => new ComfyError(502, "text_model_unclear", "模
 
 // -- a text model of Xueness ------------------------------------------------------------------------------------
 /** Ask, and once more when the answer can not be used. */
-async function ask(studio: Studio, messages: Message[], model: TextModel | null, { usable, again }: Look): Promise<Dict> {
-  let answer = await studio.ask(messages, TOKENS, model);
+async function ask(studio: Studio, messages: Message[], model: TextModel | null, { usable, again, about }: Look): Promise<Dict> {
+  let answer = await studio.ask(messages, TOKENS, model, about);
   for (let attempt = 0; ; attempt += 1) {
     if (answer === null) throw new ComfyError(502, "text_model_silent", "文本模型没有给出完整的回答，可能是想得太久了。再试一次，或换一个模型", "The text model gave no complete answer; it may have thought for too long. Try again or choose another model");
     const value = readJsonAnswer(answer);
     if (settled(value, usable)) return value;
     if (attempt > 0) throw unclear();
-    answer = await studio.ask([...messages, { role: "assistant", content: answer.slice(0, 4000) }, { role: "user", content: again }], TOKENS, model);
+    answer = await studio.ask([...messages, { role: "assistant", content: answer.slice(0, 4000) }, { role: "user", content: again }], TOKENS, model, text("回答的格式不对，请它再写一次", "The answer had the wrong form; asked to write it again"));
   }
 }
 
@@ -73,7 +76,7 @@ function reasonOf(error: ComfyError): string {
 }
 /** Services often hide why they refuse. When the same model answers plain words, it was the picture. */
 async function answersWords(studio: Studio, model: TextModel | null): Promise<boolean> {
-  try { return await studio.ask([{ role: "user", content: "Answer with the single word yes." }], 1000, model) !== null; } catch { return false; }
+  try { return await studio.ask([{ role: "user", content: "Answer with the single word yes." }], 1000, model, text("图没看成，先问一句普通的话，看是不是图片的问题", "The picture did not work; a plain question tells whether it was the picture")) !== null; } catch (error) { if (isStopped(error)) throw error; return false; }
 }
 
 /**
@@ -114,7 +117,8 @@ export async function eyesHere(studio: Studio): Promise<string | null> {
 async function wordsFrom(studio: Studio, graph: Graph, out: string): Promise<string> {
   const client = studio.engine.need(), id = randomUUID(), until = Date.now() + HERE_MS;
   try { await client.submit(graph, id, studio.jobs.clientId); } catch (error) { if (error instanceof Rejected) throw new ComfyError(422, "not_ready", error.problems[0]!.text.zh, error.problems[0]!.text.en, { problems: error.problems }); throw error; }
-  for (let missing = 0; Date.now() < until && !studio.closed;) {
+  const { signal } = studio.thoughts;
+  for (let missing = 0; Date.now() < until && !studio.closed && !signal?.aborted;) {
     const record = await client.history(id);
     if (record) {
       const status = isDict(record.status) ? record.status : {}, messages = Array.isArray(status.messages) ? status.messages.filter((row): row is [string, Dict] => Array.isArray(row) && isDict(row[1])) : [], failed = messages.find((row) => row[0] === "execution_error")?.[1];
@@ -128,10 +132,11 @@ async function wordsFrom(studio: Studio, graph: Graph, out: string): Promise<str
     await new Promise((done) => { setTimeout(done, POLL_MS); });
   }
   await client.cancel(id).catch(() => undefined);
+  if (signal?.aborted) throw stopped();
   throw new ComfyError(504, "eyes_silent", "本机的看图模型没有给出回答，再试一次", "The model on this computer gave no answer; try again");
 }
 
-async function showHere(studio: Studio, { rules, words, picture, usable, again }: Look): Promise<Dict> {
+async function showHere(studio: Studio, { rules, words, picture, usable, again, about }: Look): Promise<Dict> {
   const client = studio.engine.need(), table = await client.table(), file = await eyesHere(studio);
   if (!table.has(TALKS)) throw new ComfyError(409, "comfyui_too_old", "本机看图要新一点的 ComfyUI（0.50 以上），请先更新", "Reading pictures here needs a newer ComfyUI (0.50 or later); update it first");
   if (!file) throw new ComfyError(409, "no_eyes_here", "这台电脑上还没有能看图的模型，先下载一个", "There is no model on this computer that can see yet; download one first", { file: EYES_FILE });
@@ -142,7 +147,7 @@ async function showHere(studio: Studio, { rules, words, picture, usable, again }
       words: { class_type: TALKS, inputs: { clip: ["eyes", 0], prompt: `${rules}\n\n${words}${attempt ? `\n\n${again}` : ""}`, max_length: TOKENS_HERE, "images.image1": ["picture", 0], sampling_mode: "on", "sampling_mode.temperature": attempt ? 0.6 : 0.3, "sampling_mode.top_k": 64, "sampling_mode.top_p": 0.95, "sampling_mode.min_p": 0.05, "sampling_mode.repetition_penalty": 1.05, "sampling_mode.presence_penalty": 0, "sampling_mode.seed": attempt + 1, thinking: false, use_default_template: true, mtp: "auto" } },
       out: { class_type: "PreviewAny", inputs: { source: ["words", 0] } },
     };
-    const value = readJsonAnswer(await wordsFrom(studio, graph, "out"));
+    const value = readJsonAnswer(await studio.thoughts.question(about, file.replace(/^.*[\\/]/u, ""), () => wordsFrom(studio, graph, "out")) ?? "");
     if (settled(value, usable)) return value;
   }
   throw unclear();

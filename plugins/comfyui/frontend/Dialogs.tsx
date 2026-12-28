@@ -5,10 +5,10 @@ import { api, type ModelHint, type Task } from "./api";
 import { KeyForm } from "./AccountKey";
 import { ago, gigabytes, useTr } from "./i18n";
 import { loraApi } from "./loraApi";
+import { openWorkflow } from "./bench";
 import { currentMemory, useStudio } from "./studio";
 import { Button, Choice, Dialog, Notice, useAction, useLoad } from "./ui";
 import { TASK_WORDS } from "./words";
-import { openInDrawer } from "./WorkflowDrawer";
 
 /** Source, size, licence and disk space, then a yes. Nothing is downloaded before. */
 export function GetModels({ files, hints, onClose }: { files: string[]; hints: ModelHint[]; onClose(started: boolean): void }) {
@@ -76,7 +76,7 @@ export function TemplatesDialog({ onClose }: { onClose(): void }) {
     <div className="xn-cu-row"><input type="search" className="xn-cu-search" data-autofocus value={query} aria-label={l("找模板", "Search templates")} placeholder={l("模型或用途，例如 Wan、ControlNet、抠图", "A model or a purpose, such as Wan, ControlNet or background")} onChange={(event) => setQuery(event.target.value)} />
       <Choice small label={l("用途", "Purpose")} value={task} onChange={(next) => setTask(next)} options={FILTERS.map((id) => ({ id, label: id === "" ? l("全部", "All") : id === "custom" ? l("其它", "Other") : pick(TASK_WORDS[id].name) }))} /></div>
     {(found.error ?? act.error) && <Notice tone="error">{found.error ?? act.error}</Notice>}
-    <ul className="xn-cu-templates">{found.data?.templates.map((row) => <li key={row.name}><button type="button" disabled={act.busy !== null} aria-busy={act.busy === row.name || undefined} onClick={() => { void act.run(row.name, async () => { openInDrawer({ ...await api.openTemplate(row.name), title: row.title }); onClose(); }); }}>
+    <ul className="xn-cu-templates">{found.data?.templates.map((row) => <li key={row.name}><button type="button" disabled={act.busy !== null} aria-busy={act.busy === row.name || undefined} onClick={() => { void act.run(row.name, async () => { openWorkflow(await api.openTemplate(row.name), { title: row.title, task: row.task, origin: { kind: "template", id: row.name, title: { zh: row.title, en: row.title } } }); onClose(); }); }}>
       <strong>{row.title}</strong><span>{row.description}</span><small>{[pick(TASK_WORDS[row.task].name), row.models.slice(0, 2).join(" + "), row.size ? l(`模型约 ${gigabytes(row.size)}`, `models about ${gigabytes(row.size)}`) : "", row.customNodes.length ? l("要装扩展", "needs an extension") : "", row.old ? l(`要 ComfyUI ${row.minComfy} 以上`, `needs ComfyUI ${row.minComfy} or newer`) : ""].filter(Boolean).join(" · ")}</small></button></li>)}</ul>
     {found.data && !found.data.templates.length && <p className="xn-cu-hint">{l("没有符合的模板。", "No template matches.")}</p>}
   </Dialog>;

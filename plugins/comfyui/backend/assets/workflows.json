@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "readOn": "2026-12-27",
+  "flows": [
+    {
+      "id": "moss-krea2", "task": "t2i", "goals": ["detail", "text"],
+      "title": { "zh": "MOSS 一采，Krea 2 二采", "en": "MOSS first, Krea 2 second" },
+      "good": { "zh": "构图和字由 MOSS 定，光影和质感由 Krea 2 补", "en": "MOSS settles composition and lettering, Krea 2 adds light and texture" },
+      "why": { "zh": "MOSS-Image 只有 5B，起稿快，构图和长段文字强。Krea 2 质感更好，但从头画慢。所以先用 MOSS 画完，再让 Krea 2 只重画四成。", "en": "MOSS-Image is small (5B), quick, and strong at composition and long lettering. Krea 2 has the better texture but is slow from nothing. So MOSS draws the whole picture and Krea 2 redraws only four tenths of it." },
+      "example": { "zh": "电影感插画，黄昏的火车站月台，站牌上写着“海边”，前景一只旧皮箱，铁轨往远处收成一个点", "en": "A cinematic illustration of a railway platform at dusk, a sign that reads \"SEASIDE\", an old suitcase in front, rails running to one point in the distance" },
+      "steps": [{ "do": "draw", "recipe": "moss-t2i" }, { "do": "redraw", "recipe": "krea2-t2i", "denoise": 0.42, "set": { "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple" } }],
+      "note": { "zh": "一采用官方模板的设置，二采的 8 步和 0.42 来自第一个来源。第二个来源说 0.3 更像底稿，0.6 改得更多。", "en": "The first sampling uses the official template's settings; 8 steps and 0.42 for the second come from the first source. The second source says 0.3 stays closer to the draft and 0.6 changes more." },
+      "sources": [
+        { "name": "labmem-yifan/krea2-anime-colab", "url": "https://github.com/labmem-yifan/krea2-anime-colab", "date": "2026-12-23" },
+        { "name": "simonxluo/moss-krea2-4k", "url": "https://github.com/simonxluo/moss-krea2-4k", "date": "2026-12-12" },
+        { "name": "dskjal", "url": "https://note.com/dskjal/n/n0d2136ba5d53", "date": "2026-10-17" }
+      ]
+    },
+    {
+      "id": "moss-krea2-large", "task": "t2i", "goals": ["large", "detail"],
+      "title": { "zh": "MOSS 一采，放大后 Krea 2 二采", "en": "MOSS first, enlarged, Krea 2 second" },
+      "good": { "zh": "直接出接近 4K 的大图，细节是重新画出来的", "en": "A picture close to 4K in one run, with detail that is drawn and not stretched" },
+      "why": { "zh": "网上叫「双采」的就是这一种：MOSS 慢慢画 50 步，潜空间放大 2.8 倍，Krea 2 只走最后 3 步。", "en": "This is what people share as \"double sampling\": MOSS takes 50 careful steps, the latent grows 2.8 times, and Krea 2 runs only the last 3 steps." },
+      "example": { "zh": "雨后的旧城小巷，石板路反着暖色灯光，远处有人撑伞走过，胶片质感", "en": "An old town lane after rain, warm lamps mirrored in the cobbles, somebody with an umbrella far off, film look" },
+      "steps": [{ "do": "draw", "recipe": "moss-t2i", "set": { "steps": 50, "cfg": 3.5, "sampler": "er_sde", "scheduler": "simple" } }, { "do": "redraw", "recipe": "krea2-t2i", "denoise": 0.334, "grow": 2.8, "by": "latent", "method": "bicubic", "set": { "steps": 3, "cfg": 1, "sampler": "euler", "scheduler": "beta" } }],
+      "note": { "zh": "原作者还叠了五个画风 LoRA，并跳过 MOSS 的第 22 层，这里都没有带上，所以颜色和味道会不一样。", "en": "Its author also stacks five style LoRAs and skips layer 22 of MOSS. Neither is included here, so colours and mood will differ." },
+      "sources": [{ "name": "ifever/moss-krea2-workflow", "url": "https://huggingface.co/ifever/moss-krea2-workflow", "date": "2026-12-27" }]
+    },
+    {
+      "id": "any-zimage-2k", "task": "t2i", "goals": ["large", "detail"],
+      "title": { "zh": "画完放大两倍，Z-Image 再采一次", "en": "Draw, double the size, sample again with Z-Image" },
+      "good": { "zh": "什么模型画的都行，变成 2K 以上还是清楚的", "en": "Works after any model and stays sharp above 2K" },
+      "why": { "zh": "单纯拉大会糊。先用放大模型拉大，再让 Z-Image Turbo 用很小的力度重画一遍，把细节补回来。", "en": "Stretching alone goes soft. An upscaling model enlarges first, then Z-Image Turbo redraws lightly to bring the detail back." },
+      "example": { "zh": "一只橘猫趴在窗台上晒太阳，毛发根根分明，窗外是模糊的绿树", "en": "A ginger cat in the sun on a windowsill, every hair visible, blurred green trees outside" },
+      "steps": [{ "do": "draw", "recipe": "@" }, { "do": "redraw", "recipe": "zimage-t2i", "denoise": 0.33, "grow": 2, "with": "esrgan_x4", "set": { "steps": 5, "cfg": 1, "sampler": "dpmpp_2m_sde", "scheduler": "beta" } }],
+      "note": { "zh": "官方说明：0.15 到 0.25 几乎不走样，0.25 到 0.35 细节更多，超过 0.35 容易出怪东西。", "en": "The official page says 0.15 to 0.25 stays close, 0.25 to 0.35 gives more detail, and more than 0.35 can bring artifacts." },
+      "sources": [{ "name": { "zh": "ComfyUI 官方文档 · Image Upscale", "en": "ComfyUI docs · Image Upscale" }, "url": "https://docs.comfy.org/tutorials/utility/image-upscale", "date": "2026-12-27" }, { "name": { "zh": "官方模板 Z-Image-Turbo 2K", "en": "Official template Z-Image-Turbo 2K" }, "url": "https://github.com/Comfy-Org/workflow_templates", "date": "2026-02-19" }]
+    },
+    {
+      "id": "krea2-twice", "task": "t2i", "goals": ["detail", "large"],
+      "title": { "zh": "Krea 2 画两遍（高清修复）", "en": "Krea 2 twice (hires fix)" },
+      "good": { "zh": "只用一个模型，不多占硬盘，细节比画一遍多", "en": "One model, no extra download, more detail than a single run" },
+      "why": { "zh": "先画小的定构图，把潜空间放大 1.5 倍，再用同一个模型重画一半。", "en": "A small picture settles the composition, its latent grows 1.5 times, and the same model redraws half of it." },
+      "example": { "zh": "竖版封面，雪山脚下的红色小屋，烟囱冒着烟，天空是淡紫色", "en": "An upright cover: a red cabin below a snowy mountain, smoke from the chimney, a pale violet sky" },
+      "steps": [{ "do": "draw", "recipe": "krea2-t2i", "set": { "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple" } }, { "do": "redraw", "recipe": "krea2-t2i", "denoise": 0.5, "grow": 1.5, "by": "latent", "method": "nearest-exact", "set": { "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple" } }],
+      "note": { "zh": "两位作者都从 0.5 附近试起；越低越像第一遍，细节也越少。", "en": "Both authors start near 0.5; lower stays closer to the first picture and adds less." },
+      "sources": [{ "name": "AIKSK · Civitai 2750419", "url": "https://civitai.com/models/2750419", "date": "2026-07-03" }, { "name": "kotojima_junichi · Civitai 2851328", "url": "https://civitai.com/models/2851328", "date": "2026-08-14" }, { "name": { "zh": "ComfyUI 示例 · 2 Pass Txt2Img", "en": "ComfyUI examples · 2 Pass Txt2Img" }, "url": "https://github.com/comfyanonymous/ComfyUI_examples/tree/master/2_pass_txt2img", "date": "2026-12-27" }]
+    },
+    {
+      "id": "zimage-two", "task": "t2i", "goals": ["detail", "large", "people"],
+      "title": { "zh": "Z-Image 一采，Turbo 二采", "en": "Z-Image first, its Turbo second" },
+      "good": { "zh": "一家两个模型接力：原版听话、变化多，Turbo 收尾快", "en": "Two of one family: the full model follows the prompt and varies more, Turbo finishes quickly" },
+      "why": { "zh": "原版 20 步定主体和构图，放大两倍以后，Turbo 用 2 步补细节。两个模型共用文本编码器和 VAE，多下载的不多。", "en": "The full model settles subject and layout in 20 steps; after doubling the size Turbo adds detail in 2. They share the text encoder and the VAE, so little more has to be downloaded." },
+      "example": { "zh": "自然光人像，中年木匠在工作台前刨木头，木屑飞起来，浅景深", "en": "A natural-light portrait of a middle-aged carpenter planing wood, shavings in the air, shallow depth of field" },
+      "steps": [{ "do": "draw", "recipe": "zimagebase-t2i", "set": { "steps": 20, "cfg": 4, "sampler": "res_multistep", "scheduler": "simple" } }, { "do": "redraw", "recipe": "zimage-t2i", "denoise": 0.36, "grow": 2, "set": { "steps": 2, "cfg": 1, "sampler": "res_multistep" } }],
+      "note": { "zh": "原作者的二采用的是别人微调过的 Turbo，这里换成官方的 Turbo。", "en": "The author's second stage is a Turbo model somebody fine-tuned; the official Turbo stands in for it here." },
+      "sources": [{ "name": "Cseti/ComfyUI-Workflows · z-image/two-stage", "url": "https://huggingface.co/datasets/Cseti/ComfyUI-Workflows/blob/main/z-image/two-stage/README.md", "date": "2026-03-29" }, { "name": "DungeonsAndDosages · Civitai 2532169", "url": "https://civitai.com/models/2532169", "date": "2026-06-01" }]
+    },
+    {
+      "id": "krea2-qwen", "task": "t2i", "goals": ["people", "detail"],
+      "title": { "zh": "Krea 2 一采，Qwen 2.1 二采", "en": "Krea 2 first, Qwen 2.1 second" },
+      "good": { "zh": "去掉那股「AI 味」，眼睛和皮肤更自然", "en": "Takes the artificial edge off; eyes and skin look more natural" },
+      "why": { "zh": "Krea 2 有创意，但有时太像艺术照。Qwen Image 2.1 轻轻重画一遍，会柔和一些，也多一点细节。", "en": "Krea 2 is inventive but can look too artistic. A light pass of Qwen Image 2.1 softens it and adds some detail." },
+      "example": { "zh": "手机随手拍的感觉，两个朋友在大排档吃宵夜，笑得很开心，灯光有点黄", "en": "Like a phone snapshot: two friends laughing over supper at a street stall, slightly yellow light" },
+      "steps": [{ "do": "draw", "recipe": "krea2-t2i" }, { "do": "redraw", "recipe": "qwenturbo-t2i", "denoise": 0.3 }],
+      "note": { "zh": "第一个来源讲做法，没有给数字；0.3 来自第二个来源的 Qwen 精修段，它提醒超过 0.4 左右脸会变样。", "en": "The first source describes the pairing without numbers; 0.3 is the Qwen refiner of the second one, which warns that above about 0.4 faces start to change." },
+      "sources": [{ "name": "Chris Green · Diffusion Doodles", "url": "https://diffusiondoodles.substack.com/p/small-model-overload-krea-2-qwen", "date": "2026-11-05" }, { "name": "lvladikov/MOSS-PiD-SuperFast-HighRes", "url": "https://huggingface.co/lvladikov/MOSS-PiD-SuperFast-HighRes", "date": "2026-12-27" }]
+    },
+    {
+      "id": "moss-qwen", "task": "t2i", "goals": ["people"],
+      "title": { "zh": "MOSS 一采，Qwen 2.1 二采", "en": "MOSS first, Qwen 2.1 second" },
+      "good": { "zh": "生活照那种自然、随意的画面", "en": "Natural, casual pictures, like everyday photos" },
+      "why": { "zh": "同一位作者说，这个做法用在 MOSS-Image 后面也行，出来的更像随手拍的。", "en": "The same author finds that this works after MOSS-Image too and gives a more natural, casual picture." },
+      "example": { "zh": "早晨的厨房，爷爷在煎蛋，阳光从百叶窗照进来，桌上有半杯咖啡", "en": "A kitchen in the morning, a grandfather frying eggs, sun through the blinds, half a cup of coffee on the table" },
+      "steps": [{ "do": "draw", "recipe": "moss-t2i" }, { "do": "redraw", "recipe": "qwenturbo-t2i", "denoise": 0.3 }],
+      "note": { "zh": "0.3 来自第二个来源的 Qwen 精修段；第一个来源没有给数字。", "en": "0.3 is the Qwen refiner of the second source; the first one gives no numbers." },
+      "sources": [{ "name": "Chris Green · Diffusion Doodles", "url": "https://diffusiondoodles.substack.com/p/small-model-overload-krea-2-qwen", "date": "2026-11-05" }, { "name": "lvladikov/MOSS-PiD-SuperFast-HighRes", "url": "https://huggingface.co/lvladikov/MOSS-PiD-SuperFast-HighRes", "date": "2026-12-27" }]
+    },
+    {
+      "id": "any-seedvr2", "task": "t2i", "goals": ["large", "keep"],
+      "title": { "zh": "画完用 SeedVR2 放大", "en": "Draw, then enlarge with SeedVR2" },
+      "good": { "zh": "要大图，又不想画面变样", "en": "A large picture that does not change" },
+      "why": { "zh": "SeedVR2 只走一步，专门修复和放大，不看提示词，所以几乎不会改内容。", "en": "SeedVR2 takes one step, only restores and enlarges and reads no prompt, so the content hardly changes." },
+      "example": { "zh": "产品海报，一瓶玻璃香水放在湿石头上，背景是深绿色的叶子", "en": "A product poster: a glass perfume bottle on wet stone in front of dark green leaves" },
+      "steps": [{ "do": "draw", "recipe": "@" }, { "do": "through", "recipe": "seedvr2-upscale", "set": { "scale": 2 } }],
+      "sources": [{ "name": { "zh": "官方模板 SeedVR2 3B Int8", "en": "Official template SeedVR2 3B Int8" }, "url": "https://github.com/Comfy-Org/workflow_templates", "date": "2026-07-13" }]
+    },
+    {
+      "id": "any-kandinsky-tiles", "task": "t2i", "goals": ["large"],
+      "title": { "zh": "画完分块放大四倍", "en": "Draw, then enlarge four times in tiles" },
+      "good": { "zh": "要印出来的大图，显存不用很大", "en": "Prints and posters, without a large card" },
+      "why": { "zh": "把大图切成一块一块，一次只处理一块，最后拼回去，所以显存只看一块要多少。", "en": "The large picture is cut into tiles, worked on one at a time and joined again, so the card only has to hold one tile." },
+      "example": { "zh": "航拍的梯田，清晨有雾，颜色层次很多", "en": "Rice terraces from the air in morning mist, many layers of colour" },
+      "steps": [{ "do": "draw", "recipe": "@" }, { "do": "through", "recipe": "kandinskysr-upscale", "set": { "scale": 4 } }],
+      "sources": [{ "name": { "zh": "官方模板 Kandinsky ImageSR 2.0", "en": "Official template Kandinsky ImageSR 2.0" }, "url": "https://github.com/Comfy-Org/workflow_templates", "date": "2026-12-22" }]
+    },
+    {
+      "id": "fast", "task": "t2i", "goals": ["fast"],
+      "title": { "zh": "只采一次，先求快", "en": "One sampling, as fast as possible" },
+      "good": { "zh": "试提示词、多出几张来挑", "en": "Trying out prompts, or making many to choose from" },
+      "why": { "zh": "蒸馏过的模型几步就能画完。先用它找到喜欢的构图，再换两段的工作流画好的。", "en": "Distilled models finish in a few steps. Find a composition you like first, then draw it well with a workflow of two stages." },
+      "example": { "zh": "六种不同颜色的独角仙标本，白底，俯拍", "en": "Six beetle specimens in different colours on white, seen from above" },
+      "steps": [{ "do": "draw", "recipe": "@fast" }],
+      "sources": [{ "name": { "zh": "官方模板库", "en": "Official library" }, "url": "https://github.com/Comfy-Org/workflow_templates", "date": "2026-12-24" }]
+    },
+    {
+      "id": "photo-zimage-2k", "task": "upscale", "goals": ["large", "detail"],
+      "title": { "zh": "旧图变清楚：放大后 Z-Image 重画", "en": "Sharpen an old picture: enlarge, redraw with Z-Image" },
+      "good": { "zh": "又小又糊的图，想要新的细节", "en": "Small, soft pictures that need new detail" },
+      "why": { "zh": "放大模型只会拉大，Z-Image Turbo 会照着画面把细节补出来。力度 0.33，主体不会走样太多。", "en": "An upscaling model only enlarges; Z-Image Turbo fills in detail that fits the picture. At 0.33 the subject stays recognisable." },
+      "example": { "zh": "清晰的照片，细节丰富", "en": "A sharp photo, rich in detail" },
+      "steps": [{ "do": "given" }, { "do": "redraw", "recipe": "zimage-t2i", "denoise": 0.33, "grow": 2, "with": "esrgan_x4", "set": { "steps": 5, "cfg": 1, "sampler": "dpmpp_2m_sde", "scheduler": "beta" } }],
+      "note": { "zh": "人脸要保持原样的话，把力度调到 0.15 到 0.25，或者改用 SeedVR2。", "en": "Where faces have to stay as they are, use 0.15 to 0.25, or SeedVR2 instead." },
+      "sources": [{ "name": { "zh": "ComfyUI 官方文档 · Image Upscale", "en": "ComfyUI docs · Image Upscale" }, "url": "https://docs.comfy.org/tutorials/utility/image-upscale", "date": "2026-12-27" }]
+    },
+    {
+      "id": "edit-polish", "task": "edit", "goals": ["detail", "keep"],
+      "title": { "zh": "改完图，轻轻补一遍质感", "en": "Edit, then polish lightly" },
+      "good": { "zh": "改过的地方和原图更像一张图", "en": "The changed part and the rest look like one picture" },
+      "why": { "zh": "改图模型常把画面抹平。改完以后让 Z-Image Turbo 只重画两成，纹理会回来，内容不动。", "en": "Editing models often smooth a picture out. A redraw of two tenths with Z-Image Turbo brings texture back and leaves the content alone." },
+      "example": { "zh": "把外套换成深蓝色羊毛的，其余都不要动", "en": "Make the coat dark blue wool and leave everything else as it is" },
+      "steps": [{ "do": "draw", "recipe": "@" }, { "do": "redraw", "recipe": "zimage-t2i", "denoise": 0.2, "set": { "steps": 5, "cfg": 1, "sampler": "dpmpp_2m_sde", "scheduler": "beta" } }],
+      "note": { "zh": "0.2 落在官方说的「几乎不走样」的范围里（0.15 到 0.25）；接在改图后面是画室的搭配。", "en": "0.2 is within the range the official page calls close to the source (0.15 to 0.25); putting it behind an edit is the studio's own pairing." },
+      "sources": [{ "name": { "zh": "ComfyUI 官方文档 · Image Upscale", "en": "ComfyUI docs · Image Upscale" }, "url": "https://docs.comfy.org/tutorials/utility/image-upscale", "date": "2026-12-27" }]
+    },
+    {
+      "id": "edit-seedvr2", "task": "edit", "goals": ["large", "keep"],
+      "title": { "zh": "改完图，放大两倍", "en": "Edit, then double the size" },
+      "good": { "zh": "改图通常只有一百万像素，这样能拿去用", "en": "Edits are usually one megapixel; this makes them usable" },
+      "why": { "zh": "改图模型在一百万像素上工作。SeedVR2 一步放大，不看提示词，不会再改内容。", "en": "Editing models work at one megapixel. SeedVR2 enlarges in one step, reads no prompt and changes nothing else." },
+      "example": { "zh": "把背景换成傍晚的海边，人物不变", "en": "Change the background to a beach at dusk and keep the person" },
+      "steps": [{ "do": "draw", "recipe": "@" }, { "do": "through", "recipe": "seedvr2-upscale", "set": { "scale": 2 } }],
+      "sources": [{ "name": { "zh": "官方模板 SeedVR2 3B Int8", "en": "Official template SeedVR2 3B Int8" }, "url": "https://github.com/Comfy-Org/workflow_templates", "date": "2026-07-13" }]
+    },
+    {
+      "id": "picture-film", "task": "t2v", "goals": ["video", "keep"],
+      "title": { "zh": "先画第一帧，再让它动", "en": "Draw the first frame, then animate it" },
+      "good": { "zh": "画面和人物先定好，再加动作", "en": "The look and the people are settled before anything moves" },
+      "why": { "zh": "图片模型画一张比视频模型画一段细得多。先用它把第一帧画好，视频模型只管动。", "en": "A picture model draws one frame in far more detail than a video model draws a clip. It makes the first frame; the video model only has to move it." },
+      "example": { "zh": "一艘纸船在下雨的水沟里慢慢往前漂，镜头跟着它", "en": "A paper boat drifting along a rainy gutter while the camera follows" },
+      "steps": [{ "do": "draw", "recipe": "@t2i" }, { "do": "through", "recipe": "@i2v" }],
+      "note": { "zh": "两半各用官方模板的设置，接在一起是画室做的。", "en": "Each half uses its official template's settings; the studio joins them." },
+      "sources": [{ "name": { "zh": "官方模板库 · Image to Video", "en": "Official library · Image to Video" }, "url": "https://github.com/Comfy-Org/workflow_templates", "date": "2026-12-24" }]
+    },
+    {
+      "id": "film-seedvr2", "task": "t2v", "goals": ["large", "video"],
+      "title": { "zh": "小尺寸做视频，再放大", "en": "Make the clip small, then enlarge it" },
+      "good": { "zh": "显存不够直接做大视频的时候", "en": "When the card can not make a large clip at once" },
+      "why": { "zh": "视频的尺寸翻倍，时间和显存涨得很快。先做小的，再用 SeedVR2 一段一段放大。", "en": "Doubling the size of a clip costs far more time and memory. Make it small and let SeedVR2 enlarge it a stretch at a time." },
+      "example": { "zh": "蒲公英的种子被风吹起来，慢动作，逆光", "en": "Dandelion seeds lifted by the wind in slow motion, against the light" },
+      "steps": [{ "do": "draw", "recipe": "@" }, { "do": "through", "recipe": "seedvr2-video", "set": { "scale": 2 } }],
+      "sources": [{ "name": { "zh": "官方模板 SeedVR2 3B Int8 Video", "en": "Official template SeedVR2 3B Int8 Video" }, "url": "https://github.com/Comfy-Org/workflow_templates", "date": "2026-07-14" }]
+    },
+    {
+      "id": "animate-seedvr2", "task": "i2v", "goals": ["large", "video"],
+      "title": { "zh": "让图动起来，再放大视频", "en": "Animate the picture, then enlarge the clip" },
+      "good": { "zh": "想要清楚一点的成品，又不想重做", "en": "A sharper result without making it again" },
+      "why": { "zh": "先用小尺寸把动作做对，再交给 SeedVR2 放大两倍。", "en": "Get the motion right at a small size first, then let SeedVR2 double it." },
+      "example": { "zh": "头发和衣角被风轻轻吹动，镜头慢慢推近", "en": "Hair and coat move gently in the wind as the camera slowly moves in" },
+      "steps": [{ "do": "draw", "recipe": "@" }, { "do": "through", "recipe": "seedvr2-video", "set": { "scale": 2 } }],
+      "sources": [{ "name": { "zh": "官方模板 SeedVR2 3B Int8 Video", "en": "Official template SeedVR2 3B Int8 Video" }, "url": "https://github.com/Comfy-Org/workflow_templates", "date": "2026-07-14" }]
+    }
+  ],
+  "templates": [
+    {
+      "id": "control-zimage", "task": "t2i", "goals": ["control"], "template": "image_z_image_turbo_fun_union_controlnet",
+      "title": { "zh": "照着线稿、姿势或深度画（Z-Image）", "en": "Follow lines, a pose or depth (Z-Image)" },
+      "good": { "zh": "构图要和参考图一模一样", "en": "The layout has to match a reference exactly" },
+      "why": { "zh": "ControlNet 从参考图取出线条、姿势或远近，画的时候照着走。这一个支持 Canny、HED、深度、姿势和直线。", "en": "A ControlNet takes lines, pose or depth from a reference and holds the picture to them. This one knows Canny, HED, depth, pose and straight lines." },
+      "example": { "zh": "放一张建筑照片，画成同样构图的水彩", "en": "Give a photo of a building and get a watercolour with the same layout" }
+    },
+    {
+      "id": "control-qwen", "task": "t2i", "goals": ["control", "text"], "template": "image_qwen_Image_2512_controlnet",
+      "title": { "zh": "照着线稿或姿势画（Qwen 2512）", "en": "Follow lines or a pose (Qwen 2512)" },
+      "good": { "zh": "要控制构图，画面里还要有中文", "en": "A fixed layout with Chinese lettering in it" },
+      "why": { "zh": "Qwen-Image 2512 的 ControlNet，多了涂鸦和灰度两种参考。", "en": "The ControlNet of Qwen-Image 2512, which also takes scribbles and greyscale pictures." },
+      "example": { "zh": "手绘一张潦草的店面草图，变成有招牌字的照片", "en": "Turn a rough sketch of a shop front into a photo with a lettered sign" }
+    },
+    {
+      "id": "control-moss", "task": "t2i", "goals": ["control"], "template": "image_moss_image_color_depth_control",
+      "title": { "zh": "换姿势、换画风，保留立体关系（MOSS）", "en": "New pose or style, same depth (MOSS)" },
+      "good": { "zh": "照片里的空间感要留着，别的都能变", "en": "Keep the space of a photo and change the rest" },
+      "why": { "zh": "先估出参考图的远近，再让 MOSS-Image 照着远近和颜色重新画。", "en": "It works out the depth of the reference and has MOSS-Image draw anew along that depth and its colours." },
+      "example": { "zh": "放一张舞者的照片，画成同样站位的油画", "en": "Give a photo of a dancer and get an oil painting in the same stance" }
+    },
+    {
+      "id": "face-detail", "task": "t2i", "goals": ["people", "detail"], "template": "templates_hellorob_facegen_skindetail_upscale",
+      "title": { "zh": "人像：单独修脸和皮肤，再放大", "en": "Portraits: work on face and skin, then enlarge" },
+      "good": { "zh": "近景人像，毛孔和发丝都要看得见", "en": "Close portraits where pores and hair should show" },
+      "why": { "zh": "先画人像，再把脸单独找出来重画，最后放大到 4K。它要装几个第三方扩展。", "en": "It draws a portrait, finds the face and redraws it on its own, then enlarges to 4K. It needs several third-party extensions." },
+      "example": { "zh": "棚拍半身像，柔光，直视镜头", "en": "A studio half-length portrait, soft light, looking at the camera" }
+    },
+    {
+      "id": "sdxl-refiner", "task": "t2i", "goals": ["detail"], "template": "sdxl_refiner_prompt_example",
+      "title": { "zh": "SDXL 加精修模型", "en": "SDXL with its refiner" },
+      "good": { "zh": "手上主要是 SDXL 和它的 LoRA", "en": "When SDXL and its LoRAs are what you have" },
+      "why": { "zh": "最早的两段做法：SDXL 画前面大部分，专门的精修模型接着画最后一小段。", "en": "The first of the two-stage recipes: SDXL draws most of the way and a refiner made for it finishes the last part." },
+      "example": { "zh": "森林里的玻璃温室，夜晚，里面亮着灯", "en": "A glass greenhouse in a forest at night, lit from inside" }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 /** All recipes, and what the panel is told about them on this computer. */
 import { advise, judge, startWith, type Advice, type Surroundings } from "./advice.ts";
 import { CATALOGUE, type CatalogueRecipe } from "./catalogue.ts";
+import { canRedraw } from "./compose.ts";
 import { FAMILIES, family, facts, type Family } from "./families.ts";
 import { MODEL_FILES, type FileId } from "./model-files.ts";
 import { CATALOGUE_RECIPES, toRecipe } from "./recipes-catalogue.ts";
@@ -54,7 +55,7 @@ export function describeRecipe(recipe: Recipe, around: Surroundings): Dict {
     ...(recipe.pictures ? { pictures: recipe.pictures } : {}), takes: { mask: recipe.takesMask === true, lastImage: recipe.takesLastImage === true, video: recipe.takesVideo === true, checkpoint: recipe.takesCheckpoint === true, lora: recipe.takesLora === true },
     fit: row.fit, files: row.files, uses: row.uses, missing: row.missing, bytes: totalBytes(row.files), missingBytes: row.missingBytes, ready: row.ready, gated: row.gated,
     needs: { whole: round(demand.whole), least: round(demand.least), ram: round(demand.ram), main: round(demand.main), text: round(demand.text), work: round(demand.work) },
-    effort: Math.max(0.1, round(row.effort)), seconds: around.seconds?.get(recipe.id) ?? null, quality: row.quality, lacks: row.lacks, minComfy: recipe.minComfy || family(recipe.family).minComfy, template: recipe.template ?? null, kin: kinOf(recipe),
+    effort: Math.max(0.1, round(row.effort)), seconds: around.seconds?.get(recipe.id) ?? null, quality: row.quality, lacks: row.lacks, minComfy: recipe.minComfy || family(recipe.family).minComfy, template: recipe.template ?? null, kin: kinOf(recipe), redraws: canRedraw(recipe),
   };
 }
 
@@ -67,6 +68,12 @@ export function describeModels(around: Surroundings): Dict {
     families: Object.values(FAMILIES).map(({ promptGuide: _guide, ...row }) => ({ ...row, released: facts(row.id).released })), recipes: RECIPES.map((recipe) => describeRecipe(recipe, around)),
     catalogue: { generatedAt: CATALOGUE.generatedAt, comfyui: CATALOGUE.comfyui, boards: CATALOGUE.boards, models: Object.keys(FAMILIES).length, files: Object.keys(MODEL_FILES).length },
   };
+}
+
+/** The catalogue's file of this name, and whose drawing model it is; null for a file of the user's own. */
+export function knownFile(folder: string, name: string): { id: FileId; family: string | null } | null {
+  const tail = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1), file = Object.values(MODEL_FILES).find((row) => row.name === tail && row.folder === folder);
+  return file ? { id: file.id, family: RECIPES.find((recipe) => drawingFiles(recipe).includes(file.id))?.family ?? null } : null;
 }
 
 const USERS = new Map<FileId, Set<string>>();

@@ -10,6 +10,8 @@ export interface Noted { root: string; record: LoraRecord; /** When the file was
 interface Book { kept: Noted[]; rejected: string[]; /** Which text models turned a file down: asking the same one until it gives in is no second opinion. */ by: Record<string, string[]> }
 
 const FILE = "loras.json", KEEP_REJECTED = 5000;
+/** Counted up when the text model is told something else: it may then be asked about a file again that it turned down. */
+const RULES = 2;
 export const flat = (file: string): string => file.replaceAll("\\", "/");
 export const sizeOf = (path: string): number | null => { try { return statSync(path).size; } catch { return null; } };
 export const mtimeOf = (path: string): number | undefined => { try { return Math.round(statSync(path).mtimeMs); } catch { return undefined; } };
@@ -24,7 +26,7 @@ function readNoted(value: unknown): Noted | null {
 function readBook(raw: Dict | null): Book {
   return {
     kept: Array.isArray(raw?.records) ? raw.records.flatMap((row) => readNoted(row) ?? []) : [], rejected: Array.isArray(raw?.rejected) ? raw.rejected.filter((id): id is string => typeof id === "string") : [],
-    by: isDict(raw?.by) ? Object.fromEntries(Object.entries(raw.by).flatMap(([id, who]) => Array.isArray(who) ? [[id, who.map(String)]] : [])) : {},
+    by: raw?.rules === RULES && isDict(raw.by) ? Object.fromEntries(Object.entries(raw.by).flatMap(([id, who]) => Array.isArray(who) ? [[id, who.map(String)]] : [])) : {},
   };
 }
 
@@ -41,7 +43,7 @@ export class LoraNotes {
     }
     return this.read;
   }
-  private save(): void { const { kept, rejected, by } = this.book(), left = rejected.slice(-KEEP_REJECTED), still = new Set(left); this.store.note(FILE, { records: kept, rejected: left, by: Object.fromEntries(Object.entries(by).filter(([id]) => still.has(id))) }); }
+  private save(): void { const { kept, rejected, by } = this.book(), left = rejected.slice(-KEEP_REJECTED), still = new Set(left); this.store.note(FILE, { rules: RULES, records: kept, rejected: left, by: Object.fromEntries(Object.entries(by).filter(([id]) => still.has(id))) }); }
 
   all(): readonly Noted[] { return this.book().kept; }
   find(roots: readonly string[], file: string): Noted | undefined { return this.book().kept.find((row) => roots.includes(row.root) && flat(row.record.file) === flat(file)); }
