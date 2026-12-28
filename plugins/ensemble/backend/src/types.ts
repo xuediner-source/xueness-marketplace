@@ -33,6 +33,8 @@ export interface Bot {
   /** The one of its own, made when it first needs it and kept under the name it had then. */
   home: string | null;
   skills: Skill[]; rights: Rights;
+  /** It may have Geodesic work the window in front of the person. Off until the person says so. */
+  geodesic: boolean;
   /** Connectors it may use, by id; null is all of them. */
   servers: string[] | null;
   /** The conversation that goes on with the person; the others are beside it. */
@@ -56,7 +58,11 @@ export interface Routine {
 
 export interface Talk { id: string; botId: string; routineId: string | null; from: string | null; at: number }
 export interface Memory { id: string; text: string; kind: "job" | "person" | "state"; pinned: boolean; createdAt: number; updatedAt: number; talk: string | null; by: "bot" | "person" }
-export type EventKind = "made" | "answered" | "routine" | "routine-off" | "remembered" | "asked" | "changed";
+/** Something that could not be read when Xueness started: how many of what, and where it is kept as it was. `saved`: an earlier copy took its place. */
+export interface Lost { id: string; kind: "file" | "bots" | "routines" | "talks" | "memories"; count: number; file: string; saved: boolean; at: number }
+/** A conversation in the list whose file is gone or cannot be read. */
+export interface Broken { id: string; why: "gone" | "damaged" }
+export type EventKind = "made" | "answered" | "routine" | "routine-off" | "remembered" | "let-go" | "asked" | "screen" | "changed";
 export interface Happening { id: string; at: number; botId: string; kind: EventKind; text: string; talk: string | null; state?: RunState }
 export interface State { version: 1; bots: Bot[]; routines: Routine[]; talks: Talk[]; events: Happening[] }
 
@@ -66,11 +72,22 @@ export interface ToolRow { name: string; owner: string; gate: string }
 /** A conversation as the list of conversations knows it. */
 export interface TalkRow { id: string; title: string; status: string; updatedAt: string }
 /** Something a conversation waits for: an answer to "may I?", or to a question. */
-export interface Waiting { talk: string; kind: "approval" | "question"; callId: string; tool: string; permission: string; subject: string; canRemember: boolean; live: boolean }
+export interface Waiting { talk: string; /** `screen`: Geodesic asks, while it works for this bot. */ kind: "approval" | "question" | "screen"; callId: string; tool: string; permission: string; subject: string; canRemember: boolean; live: boolean }
 /** How a run ended, and the bot's last words in it. */
 export interface RunEnd { state: "done" | "waiting" | "failed" | "stopped"; text: string }
 
+/** Geodesic, lent by the host while it is on. Whatever it asks goes to the person. */
+export interface ScreenPort {
+  work(text: string, by: string, signal: AbortSignal): Promise<{ ending: string; text: string }>;
+  question(): { id: number; why?: string; what: string } | null;
+  answer(id: number, yes: boolean): void;
+}
+
 export interface HostPorts {
+  /** Null while Geodesic is off or not installed. */
+  screen?(): ScreenPort | null;
+  /** Which of these conversations cannot be opened any more. */
+  broken?(ids: readonly string[]): Broken[];
   /** Real model calls are allowed here. */
   canRun: boolean;
   /** There is a model to call, a saved one or one given to this start of Xueness. */

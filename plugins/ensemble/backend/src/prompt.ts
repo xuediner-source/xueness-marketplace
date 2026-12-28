@@ -29,8 +29,8 @@ const section = (tag: string, text: string): string => text ? `<${tag}>\n${text}
 /** A name or a remembered sentence is a fact, not part of the frame around it. */
 const plain = (text: string): string => text.replaceAll("<", "‹").replaceAll(">", "›");
 
-export interface PromptInput { bot: Bot; memory: readonly Memory[]; routines: readonly Routine[]; others: readonly Pick<Bot, "name" | "summary">[]; firing: Routine | null; askedBy: string | null }
-export function botPrompt({ bot, memory, routines, others, firing, askedBy }: PromptInput): string {
+export interface PromptInput { bot: Bot; memory: readonly Memory[]; routines: readonly Routine[]; others: readonly Pick<Bot, "name" | "summary">[]; firing: Routine | null; askedBy: string | null; /** It may have Geodesic work the person's screen. */ screen?: boolean }
+export function botPrompt({ bot, memory, routines, others, firing, askedBy, screen = false }: PromptInput): string {
   const { shown, more } = carried(memory), off = AREAS.filter((area) => bot.rights[area] === "never");
   return [
     section("bot", `In this conversation you are ${plain(bot.name)}, a bot the person set up in Xueness${bot.summary ? `: ${plain(bot.summary)}` : "."} If you are asked who you are, that is the answer.`),
@@ -47,7 +47,8 @@ export function botPrompt({ bot, memory, routines, others, firing, askedBy }: Pr
     bot.skills.length ? section("your_skills", `Skills of your own. When one fits what is asked, or the person names it, read it with bot_skill before you start:\n${bot.skills.map((skill) => `- ${skill.slug}: ${plain(skill.title)}. ${plain(skill.summary)}`).join("\n")}`) : "",
     section("your_routines", routines.length ? `Work you do on a schedule:\n${routines.map((row) => `- [${row.id}] ${plain(row.title)} (${row.cron}, ${row.timeZone}${row.enabled ? "" : ", switched off"})`).join("\n")}\nChange one, or add one the person asks for, with bot_routine.` : "You have no routines. When the person wants something done regularly, set it up with bot_routine; they confirm it."),
     others.length && !askedBy ? section("other_bots", `The person's other bots. Ask one with bot_ask when the question is its job and not yours:\n${others.map((row) => `- ${plain(row.name)}${row.summary ? `: ${plain(row.summary)}` : ""}`).join("\n")}`) : "",
-    off.length ? section("not_allowed", `The person set that you do not ${off.map((area) => AREA_WORDS[area]).join(", ")}. Do not look for a way around it; when a task needs it, say so. They can change it on your page.`) : "",
+    screen ? section("the_persons_screen", "The person lets you use Geodesic: bot_geodesic works the window in front of them with their mouse and keyboard, also their own browser. Use it only when the job needs their screen and no other tool does it, one request at a time, in one plain sentence that stands on its own, with exact names: a whole address, the name of a program. It asks the person itself before it pays, sends, deletes or signs in, and leaves passwords to them; you never need to ask for that, and a no there is final. It is no way around anything else you may not do, and no way to run commands.") : "",
+    off.length ? section("not_allowed", `The person set that you do not ${off.map((area) => AREA_WORDS[area]).join(", ")}. Do not look for a way around it; when a task needs it, say so. They can change it on your page.${screen && (off.includes("computer") || off.includes("browser")) ? " This is about your own tools for the browser and the screen. bot_geodesic is something else: they switched it on for you, so use it when the job needs their screen." : ""}`) : "",
   ].filter(Boolean).join("\n\n");
 }
 

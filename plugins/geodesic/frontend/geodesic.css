@@ -119,3 +119,5 @@
 }
 @media (prefers-reduced-motion: reduce) { .xn-geo-figure__light, .xn-geo-spin, .xn-geo-stage__view::after { animation: none !important; } }
 }
+.xn-geo-course > h3 > small { display: block; color: var(--fg-muted); font-size: 12px; font-weight: 400; }
+.xn-geo-options > p > .xn-geo-link { margin-left: 8px; }

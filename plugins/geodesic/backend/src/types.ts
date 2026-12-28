@@ -48,6 +48,8 @@ export interface Desktop {
   enter(phase: "look" | "act"): Promise<void>;
   leave(phase: "look" | "act"): void;
   end(): void;
+  /** What the browser that opens links here is called, where the system says it. */
+  browser?(): Promise<string | null>;
   /** The keys that bring the page up from any window, or null. */
   shortcut?(): string | null;
 }

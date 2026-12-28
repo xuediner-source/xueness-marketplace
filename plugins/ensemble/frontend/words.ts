@@ -84,6 +84,8 @@ export function happened(row: Happening, l: L): string {
     case "routine": return `${l(`定时任务「${row.text}」`, `routine “${row.text}”: `)}${row.state ? runWords(row.state, l).toLowerCase() : ""}`;
     case "routine-off": return l(`「${row.text}」连续失败十次，已经关掉`, `“${row.text}” failed ten times in a row and was switched off`);
     case "remembered": return l(`记住了：${row.text}`, `remembered: ${row.text}`);
+    case "let-go": return l(`记忆满了，放下了没钉住的一条：${row.text}`, `its memory was full; it let go of one that was not pinned: ${row.text}`);
+    case "screen": return l(`让测地线做：${row.text}`, `had Geodesic do: ${row.text}`);
     case "asked": return l(`请教了 ${row.text}`, `asked ${row.text}`);
     default: return row.text;
   }
@@ -103,8 +105,14 @@ export const areaWords = (area: Area, l: L): [string, string] => ({
 })[area];
 export const rightWords = (right: Right, l: L): string => right === "free" ? l("直接做", "Without asking") : right === "ask" ? l("先问我", "Ask me first") : l("不许", "Never");
 
+/** What Geodesic asks while it works for a bot; the same words as on its own page. */
+const SCREEN: Record<string, [string, string]> = {
+  payment: ["要在屏幕上付款", "Wants to pay on the screen"], credentials: ["要在屏幕上登录或填账号", "Wants to sign in or enter an account"], signature: ["要替你签名", "Wants to sign for you"], sends: ["要在屏幕上发送", "Wants to send on the screen"], deletes: ["要在屏幕上删除", "Wants to delete on the screen"], closes: ["要关掉窗口，没保存的会丢", "Wants to close it; unsaved work would be lost"], power: ["要锁屏、关机或强制退出", "Wants to lock, shut down or force quit"],
+};
+export const LOST: Record<string, [string, string]> = { bots: ["个机器人", "bots"], routines: ["个定时任务", "routines"], talks: ["条对话记录", "conversation entries"], memories: ["条记忆", "memories"], file: ["个文件", "files"] };
 /** What it wants to do, and with what. */
 export function wants(row: Waiting, l: L): { title: string; what: string } {
+  if (row.kind === "screen") return { title: l(...SCREEN[row.permission] ?? ["在屏幕上有一步拿不准", "Is not sure about a step on the screen"]), what: /"((?:[^"\\]|\\.)*)"/.exec(row.subject)?.[1] ?? row.subject };
   if (row.kind === "question") return { title: l("有个问题要你回答", "It has a question for you"), what: row.subject };
   const server = /^mcp__(.+?)__(.+)$/.exec(row.tool), strip = (text: string): string => text.replace(/^(?:routine|ask): /, "");
   if (server) return { title: l(`要用连接器 ${server[1]} 的「${server[2]}」`, `Wants to use “${server[2]}” of ${server[1]}`), what: row.subject === row.tool ? "" : row.subject };
@@ -114,6 +122,7 @@ export function wants(row: Waiting, l: L): { title: string; what: string } {
     const title = action === "add" ? l("要加一个定时任务", "Wants to add a routine") : action === "remove" ? l("要删掉一个定时任务", "Wants to delete a routine") : l("要改一个定时任务", "Wants to change a routine");
     return { title, what: found ? [[name, cron && sentence(cron, l), zone, off && l("关掉", "switched off")].filter(Boolean).join(" · "), work].filter(Boolean).join("\n") : strip(row.subject) };
   }
+  if (row.tool === "bot_geodesic") return { title: l("要用测地线操作你的屏幕", "Wants Geodesic to work your screen"), what: row.subject.replace(/^screen: /, "") };
   if (row.tool === "bot_ask") { const [name = "", ...rest] = strip(row.subject).split(" | "); return { title: l(`要请教 ${name}`, `Wants to ask ${name}`), what: rest.join(" | ") }; }
   const known: Record<string, [string, string]> = { web_fetch: ["要打开网页", "Wants to open a page"], web_search: ["要上网搜索", "Wants to search the web"], task: ["要派出子智能体", "Wants to send out a sub-agent"] };
   if (known[row.tool]) return { title: l(...known[row.tool]!), what: strip(row.subject) };

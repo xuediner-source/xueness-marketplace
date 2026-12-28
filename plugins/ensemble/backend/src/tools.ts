@@ -2,7 +2,7 @@
 import type { Ensemble } from "./service.ts";
 import { type Dict, EnsembleError } from "./types.ts";
 
-interface Env { session?: { id: string; ref: string | null } }
+interface Env { session?: { id: string; ref: string | null }; signal?: AbortSignal }
 interface Result { ok: boolean; output: string; data?: unknown; error?: { code: string; message: string } }
 export interface AgentTool { name: string; description: string; inputSchema: Dict; subject?(input: Dict): string; run(input: Dict, env: Env): Promise<Result> }
 
@@ -10,19 +10,19 @@ const object = (properties: Dict, required: readonly string[] = []): Dict => ({ 
 const words = (description: string, maxLength = 600): Dict => ({ type: "string", description, maxLength });
 
 export function agentTools(ensemble: () => Ensemble | null): AgentTool[] {
-  const tool = (name: string, description: string, inputSchema: Dict, work: (service: Ensemble, input: Dict, session: { id: string; ref: string }) => Promise<[string, unknown?]> | [string, unknown?], subject?: (input: Dict) => string): AgentTool => ({
+  const tool = (name: string, description: string, inputSchema: Dict, work: (service: Ensemble, input: Dict, session: { id: string; ref: string }, signal: AbortSignal) => Promise<[string, unknown?]> | [string, unknown?], subject?: (input: Dict) => string): AgentTool => ({
     name, description, inputSchema, ...(subject ? { subject } : {}),
     async run(input, env) {
       const service = ensemble(), session = env.session;
       if (!service || !session?.ref) return { ok: false, output: "This tool works only in a conversation with one of the person's bots.", error: { code: "not_a_bot", message: "not a bot's conversation" } };
-      try { const [output, data] = await work(service, input, { id: session.id, ref: session.ref }); return { ok: true, output, ...(data === undefined ? {} : { data }) }; }
+      try { const [output, data] = await work(service, input, { id: session.id, ref: session.ref }, env.signal ?? new AbortController().signal); return { ok: true, output, ...(data === undefined ? {} : { data }) }; }
       catch (error) { if (error instanceof EnsembleError) return { ok: false, output: error.en, error: { code: error.code, message: error.en } }; throw error; }
     },
   });
   return [
     tool("bot_remember", "Keep one short sentence for this bot's next conversations: how the person wants this job done, a fact you keep looking up, or where you left off. Give the id of an older memory to replace it. Never passwords or keys.",
       object({ text: words("The sentence to keep."), kind: { type: "string", enum: ["job", "person", "state"], description: "job: how this work is done; person: about the person; state: where you left off." }, id: words("The memory this replaces.", 40) }, ["text"]),
-      (service, input, session) => { const { memory, replaced } = service.rememberFor(session, input); return [`${replaced ? "Updated" : "Remembered"} [${memory.id}]: ${memory.text}`]; }),
+      (service, input, session) => { const { memory, replaced, gone } = service.rememberFor(session, input); return [`${replaced ? "Updated" : "Remembered"} [${memory.id}]: ${memory.text}${gone ? `\nThe list was full, so the oldest that is not pinned was let go: ${gone.text}` : ""}`]; }),
     tool("bot_recall", "Look something up among everything this bot remembers. Without a query, the pinned and newest memories.",
       object({ query: words("What it is about, in a few words.", 300) }),
       (service, input, session) => { const found = service.recallFor(session.ref, input.query); return [found.length ? found.map((row) => `- [${row.id}] ${row.text}`).join("\n") : "Nothing remembered about that."]; }),
@@ -49,5 +49,12 @@ export function agentTools(ensemble: () => Ensemble | null): AgentTool[] {
         return [out.state === "done" ? `${out.bot} answered:\n\n${out.answer}` : out.state === "waiting" ? `${out.bot} waits for the person to allow something in its own conversation, so there is no answer yet. Go on without it and say so.` : `${out.bot} could not finish (${out.state}). ${out.answer}`.trim(), { talk: out.talk }];
       },
       (input) => `ask: ${String(input.bot ?? "")} | ${String(input.message ?? "")}`),
+    tool("bot_geodesic", "Have Geodesic do something in the window in front of the person, with their mouse and keyboard: open a program or a page, click, type, read what is there. Waits until it has ended and says how. It asks the person before paying, sending, deleting or signing in, and never types passwords.",
+      object({ request: words("What to do, in the person's language, in one plain sentence that stands on its own, with exact names and whole addresses.", 2000) }, ["request"]),
+      async (service, input, session, signal) => {
+        const { ending, text: end } = await service.screenFor(session, input.request, signal);
+        return [({ done: `Done. ${end}`, answered: end, asks: `It stopped to ask the person: ${end}`, stopped: "The person stopped it. Do not start it again unless they ask.", stuck: `It stopped: the same step changed nothing on the screen, so it was not repeated (${end}). Try another, more specific way or tell the person.`, limit: "It used up its rounds before it was finished.", failed: `It did not work. ${end}` } as Record<string, string>)[ending]?.trim() || `${ending}. ${end}`.trim(), { ending }];
+      },
+      (input) => `screen: ${String(input.request ?? "")}`),
   ];
 }

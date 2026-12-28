@@ -1,18 +1,22 @@
 /** Geodesic's page: the window being worked, what is done in it, the question that needs an answer, and the line to say what is wanted. */
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUp, Mic, Settings2, Square } from "lucide-react";
 import { EmptyState } from "@xueness/host";
-import { api, said, useView, type Mode, type Model, type Settings, type View, type Win } from "./api";
+import { api, said, useView, type Mode, type Model, type Settings, type Sight, type View, type Win } from "./api";
 import { Course } from "./Course";
 import { Stage } from "./Stage";
 import { askedThing, askWords, problemWords, useTr, type L } from "./words";
 import "./geodesic.css";
 
-export interface GeodesicPageProps { onOpenModels?: () => void; onOpenPlugins?: () => void }
+/** The workbench's microphone channel, drawn by it; absent where there is none. */
+export type LiveVoice = (props: { label?: string; disabled?: boolean; onSpeaking?(on: boolean): void; onText(text: string): void; instead?: { label: string; run(): void } }) => ReactNode;
+export interface GeodesicPageProps { onOpenModels?: () => void; onOpenPlugins?: () => void; liveVoice?: LiveVoice }
 /** The page's window; `window` in here is the one being worked. */
 const window_ = globalThis.window;
 /** What was being written survives a look at another page. */
 let draft = "", chosenMode: Mode = "do";
+/** Dictated words stand still this long before they go out. */
+const STILL_MS = 1600;
 
 function Asked({ view, l, accept, fail }: { view: View; l: L; accept(view: View): void; fail(error: unknown): void }) {
   const question = view.run!.question!, [sent, setSent] = useState(false), give = (yes: boolean): void => { setSent(true); api.answer(question.id, yes).then(accept, (error) => { setSent(false); fail(error); }); };
@@ -23,23 +27,32 @@ function Asked({ view, l, accept, fail }: { view: View; l: L; accept(view: View)
 }
 
 const keyOf = (model: Pick<Model, "providerId" | "model">): string => JSON.stringify([model.providerId, model.model]);
-function Options({ view, l, save, onOpenModels }: { view: View; l: L; save(patch: Partial<Settings>): void; onOpenModels?: () => void }) {
-  const { settings, model, models } = view, blind = settings.pictures === "off" || settings.pictures === "auto" && model?.image === false;
+/** What is done now, and who says so. */
+function sightWords({ sight, tested }: View, l: L): string {
+  if (!sight) return l("还没试过这个模型。第一次用它时，会先让它在一张小图上指五个色块（多花一个请求），看它指得准不准。", "This model has not been tried yet. The first time, it is asked to point at five coloured squares in a small picture (one more request), to see how well it points.");
+  const how = { names: l("只发控件的名字，不发画面", "names of the controls only, no picture"), pixels: l("发画面，坐标按像素写", "the picture, with places in pixels"), grid: l("发画面，坐标按 0–1000 的网格写", "the picture, with places on a 0–1000 grid") }[sight.how];
+  const why = { person: l("你选的", "you chose this"), known: l("这类模型就是这样写坐标的", "this family of models writes places that way"), blind: l("这个模型看不了图", "this model takes no pictures"), test: l(`试过：五个色块指中 ${tested?.hits ?? 0} 个`, `tried: it hit ${tested?.hits ?? 0} of five squares`) }[sight.by];
+  return l(`现在：${how}。${why}。`, `Now: ${how}. ${why[0]!.toUpperCase()}${why.slice(1)}.`);
+}
+function Options({ view, l, save, retry, onOpenModels }: { view: View; l: L; save(patch: Partial<Settings> & { sight?: Sight | null }): void; retry(): Promise<void>; onOpenModels?: () => void }) {
+  const { settings, model, models, sight } = view, blind = sight?.how === "names", [trying, setTrying] = useState(false);
   return <div className="xn-geo-options" id="xn-geo-options">
     <label><span>{l("用哪个模型", "Model")}</span><select value={model ? keyOf(model) : ""} onChange={(event) => { const [providerId, name] = JSON.parse(event.target.value) as [string, string | null]; save({ model: { providerId, model: name } }); }}>
       {models.map((row) => <option key={keyOf(row)} value={keyOf(row)}>{row.name}{row.image === false ? l("（看不了图）", " (no pictures)") : ""}</option>)}</select></label>
-    <label><span>{l("把画面发给模型", "Send the picture")}</span><select value={settings.pictures} onChange={(event) => save({ pictures: event.target.value as Settings["pictures"] })}>
-      <option value="auto">{l("模型看得了图就发", "When the model takes pictures")}</option><option value="on">{l("总是发", "Always")}</option><option value="off">{l("不发，只发控件的名字", "Never; names of controls only")}</option></select></label>
+    <label><span>{l("怎么给它看窗口", "How it is shown the window")}</span><select value={sight?.by === "person" ? sight.how : ""} disabled={!model || model.image === false} onChange={(event) => save({ sight: (event.target.value || null) as Sight | null })}>
+      <option value="">{l("自动，按模型来", "Automatic, by the model")}</option><option value="names">{l("只发控件的名字", "Names of the controls only")}</option><option value="pixels">{l("发画面，坐标按像素", "The picture, places in pixels")}</option><option value="grid">{l("发画面，坐标按 0–1000 网格", "The picture, places on a 0–1000 grid")}</option></select></label>
+    <p>{sightWords(view, l)}{model && model.image !== false && <button type="button" className="xn-geo-link" disabled={trying} onClick={() => { setTrying(true); void retry().finally(() => setTrying(false)); }}>{trying ? l("正在试…", "Trying…") : sight?.by === "test" ? l("再试一次", "Try again") : l("现在就试", "Try it now")}</button>}</p>
     <label><span>{l("最多做几轮", "At most this many rounds")}</span><input type="number" min={3} max={100} defaultValue={settings.maxTurns} onBlur={(event) => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 3 && value <= 100) save({ maxTurns: value }); else event.target.value = String(settings.maxTurns); }} /></label>
     <p>{blind ? l("现在只读窗口里控件的名字。画布、游戏和图片里的内容它看不到。", "Only the names of the controls are read now. It cannot see canvases, games or what is in pictures.") : l("窗口的画面和控件的名字会发给这个模型。想用快一点的模型：反应越快，操作越顺。", "The picture of the window and the names of its controls go to this model. A faster model makes the work smoother.")}
       {onOpenModels && <button type="button" className="xn-geo-link" onClick={onOpenModels}>{l("管理模型", "Manage models")}</button>}</p>
   </div>;
 }
 
-export function GeodesicPage({ onOpenModels, onOpenPlugins }: GeodesicPageProps) {
+export function GeodesicPage({ onOpenModels, onOpenPlugins, liveVoice }: GeodesicPageProps) {
   const { l, english } = useTr(), { view, error, accept } = useView(english), [text, setText] = useState(draft), [mode, setMode] = useState<Mode>(chosenMode), [windows, setWindows] = useState<Win[]>([]), [window, setWindow] = useState(""), [options, setOptions] = useState(false), [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null), run = view?.run ?? null, busy = !!run && !run.outcome;
-  useEffect(() => { draft = text; }, [text]);
+  const dictating = useRef(false), sendNow = useRef<() => void>(() => undefined);
+  useEffect(() => { draft = text; if (!dictating.current || !text.trim()) return undefined; const timer = setTimeout(() => { if (dictating.current) sendNow.current(); }, STILL_MS); return () => clearTimeout(timer); }, [text]);
   useEffect(() => { chosenMode = mode; }, [mode]);
   useEffect(() => { box.current?.focus(); }, [view === null]);
   // Called from another window: whoever pressed the keys wants to write or speak right away.
@@ -58,7 +71,12 @@ export function GeodesicPage({ onOpenModels, onOpenPlugins }: GeodesicPageProps)
     setSending(true); setTrouble(null);
     api.run(request, mode, window || null).then((next) => { accept(next); setText(""); }, fail).finally(() => setSending(false));
   };
-  const save = (patch: Partial<Settings>): void => { api.settings(patch).then(accept, fail); };
+  sendNow.current = send;
+  /** Windows writes what it hears into the line; when nothing more comes, it goes out by itself. A key pressed means the person writes. */
+  const dictate = (): void => { box.current?.focus(); dictating.current = true; api.dictate().catch((cause: unknown) => { dictating.current = false; fail(cause); }); };
+  /** Said aloud: it goes out as it is, also while something is under way. What could not be sent is kept in the line. */
+  const spoken = (words: string): void => { setTrouble(null); api.run(words, mode, window || null).then(accept, (cause: unknown) => { setText((old) => [old.trim(), words].filter(Boolean).join(" ")); fail(cause); }); };
+  const save = (patch: Partial<Settings> & { sight?: Sight | null }): void => { api.settings(patch).then(accept, fail); };
   const examples: [string, Mode][] = [[l("在这个网页里找到联系方式，念给我听", "Find the contact details on this page and tell me"), "do"], [l("把这个窗口里的表格按日期排好", "Sort the table in this window by date"), "do"], [l("向下滚动", "Scroll down"), "do"], [l("怎么把这个文档另存为 PDF？", "How do I save this document as a PDF?"), "show"]];
   return <div className="xn-geo">
     <div className="xn-geo-main">
@@ -75,16 +93,16 @@ export function GeodesicPage({ onOpenModels, onOpenPlugins }: GeodesicPageProps)
     </div>
     <div className="xn-geo-foot">
       {run?.question && <Asked key={run.question.id} view={view} l={l} accept={accept} fail={fail} />}
-      {options && <Options view={view} l={l} save={save} {...(onOpenModels ? { onOpenModels } : {})} />}
+      {options && <Options view={view} l={l} save={save} retry={() => api.sight().then(accept, fail)} {...(onOpenModels ? { onOpenModels } : {})} />}
       <form className="xn-geo-bar" onSubmit={send} data-busy={busy || undefined}>
         <textarea ref={box} rows={1} value={text} maxLength={4000} disabled={!!view.problem} aria-label={busy ? l("补充一句", "Add a word") : l("要做什么", "What to do")} placeholder={busy ? l("补充一句，它会照着改", "Add a word; it takes it from there") : mode === "show" ? l("问一个操作上的问题", "Ask how something is done") : l("说要做什么", "Say what to do")}
-          onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) send(event); }} />
+          onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isTrusted && event.key !== "Process" && event.key !== "Unidentified") dictating.current = false; if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) send(event); }} />
         <div className="xn-geo-bar__row">
           <div className="xn-geo-choice" role="radiogroup" aria-label={l("怎么帮", "How to help")}>{([["do", l("替我做", "Do it")], ["show", l("教我", "Teach me")]] as const).map(([id, name]) => <button key={id} type="button" role="radio" aria-checked={mode === id} disabled={busy} onClick={() => setMode(id)}>{name}</button>)}</div>
           <select className="xn-geo-window" value={window} disabled={busy || !!view.problem} aria-label={l("在哪个窗口", "In which window")} onFocus={look} onChange={(event) => setWindow(event.target.value)}><option value="">{l("眼前的窗口", "The window in front")}</option>{windows.map((row) => <option key={row.id} value={row.id}>{row.title || row.app}</option>)}</select>
           <span className="xn-geo-bar__gap" />
           <button type="button" className="xn-geo-icon" aria-expanded={options} aria-controls="xn-geo-options" title={view.model ? l(`模型：${view.model.name}`, `Model: ${view.model.name}`) : l("设置", "Settings")} aria-label={l("设置", "Settings")} onClick={() => setOptions(!options)}><Settings2 size={16} aria-hidden="true" /></button>
-          {view.platform === "win32" && !view.problem && <button type="button" className="xn-geo-icon" title={l("用 Windows 的语音输入说出来", "Say it with Windows voice typing")} aria-label={l("语音输入", "Voice typing")} onClick={() => { box.current?.focus(); api.dictate().catch(fail); }}><Mic size={16} aria-hidden="true" /></button>}
+          {liveVoice ? !view.problem && liveVoice({ label: l("实时语音：打开以后直接说，不用再点", "Live voice: switch it on and just speak"), disabled: !ready, onText: spoken, ...(view.platform === "win32" ? { instead: { label: l("先用 Windows 听写", "Use Windows dictation"), run: dictate } } : {}), ...(busy ? { onSpeaking: (on: boolean) => { api.listen(on).then(accept, () => undefined); } } : {}) }) : view.platform === "win32" && !view.problem && <button type="button" className="xn-geo-icon" title={l("用 Windows 的语音输入说出来", "Say it with Windows voice typing")} aria-label={l("语音输入", "Voice typing")} onClick={dictate}><Mic size={16} aria-hidden="true" /></button>}
           {busy && <button type="button" className="xn-geo-btn xn-geo-btn--stop" onClick={() => { api.stop().then(accept, fail); }}><Square size={12} fill="currentColor" aria-hidden="true" />{l("停下", "Stop")}</button>}
           <button type="submit" className="xn-geo-send" disabled={!text.trim() || sending || !ready} aria-label={busy ? l("补充", "Add") : l("开始", "Start")}><ArrowUp size={17} aria-hidden="true" /></button>
         </div>

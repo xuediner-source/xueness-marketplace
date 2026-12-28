@@ -6,28 +6,60 @@ import { type Desktop, GeodesicError, type Look, type Node, type Picture, type S
 
 const DIALOG_ROLES = new Set(["window", "dialog", "sheet", "alert", "popover"]);
 const DIALOG_CHARS = 300;
+/** What a browser shows, as against the browser's own bars. */
+const PAGE_ROLES = new Set(["document", "axwebarea", "webarea"]);
 
-/** The tree as a flat list, each with what it stands in. `dialog`: the words of the dialog all of it belongs to. */
+const holds = (outer: Node["box"], inner: Node["box"]): boolean => !!outer && !!inner && inner.x >= outer.x - 2 && inner.y >= outer.y - 2 && inner.x + inner.w <= outer.x + outer.w + 2 && inner.y + inner.h <= outer.y + outer.h + 2;
+const area = (node: Node): number => node.box ? node.box.w * node.box.h : 0;
+/** Words and single controls hold nothing worth naming as a place. */
+const HOLDS_NOTHING = new Set(["text", "statictext", "axstatictext", "edit", "image", "axtextfield", "separator"]);
+/**
+ * What each element stands in, by its place in the list. Some readers give the tree with its depth; the Windows one gives a
+ * flat list without any. There the smallest frame around an element is what it stands in, so that a "Yes" is known to belong
+ * to its dialog and a page can be told from the browser around it.
+ */
+function parentsOf(nodes: readonly Node[]): { parents: (number | null)[]; flat: boolean } {
+  const flat = nodes.length > 1 && nodes.every((node) => node.depth === nodes[0]!.depth);
+  if (flat) return { flat, parents: nodes.map((node, at) => {
+    let best: number | null = null;
+    for (let i = 0; i < nodes.length; i += 1) {
+      const other = nodes[i]!;
+      if (i === at || HOLDS_NOTHING.has(other.role.toLowerCase()) || !holds(other.box, node.box)) continue;
+      // Of two equal frames the one that is listed first is outside.
+      if (area(other) < area(node) || area(other) === area(node) && i > at) continue;
+      if (best === null || area(other) < area(nodes[best]!) || area(other) === area(nodes[best]!) && i > best) best = i;
+    }
+    return best;
+  }) };
+  const above: number[] = [];
+  return { flat, parents: nodes.map((node, at) => { while (above.length && nodes[above.at(-1)!]!.depth >= node.depth) above.pop(); const parent = above.at(-1) ?? null; above.push(at); return parent; }) };
+}
+
+/** The controls as a list, each with what it stands in. `dialog`: the words of the dialog all of it belongs to. */
 export function elementsOf(look: Pick<Look, "nodes">, dialog = ""): Element[] {
-  const above: { depth: number; label: string; dialog: string }[] = [], out: Element[] = [], said = new Map<string, string[]>();
-  for (const node of look.nodes) {
-    while (above.length && above.at(-1)!.depth >= node.depth) above.pop();
-    const label = node.label?.trim() ?? "", parent = [...above].reverse().find((row) => row.label), inside = [...above].reverse().find((row) => row.dialog)?.dialog ?? dialog;
-    const el: Element = {
+  const { nodes } = look, { parents, flat } = parentsOf(nodes), said = new Map<string, string[]>();
+  const up = (at: number): Node[] => { const out: Node[] = [], met = new Set<number>(); for (let i = parents[at]; i !== null && i !== undefined && !met.has(i); i = parents[i]) { met.add(i); out.push(nodes[i]!); } return out; };
+  /** A window inside the window is a dialog of the page or the app. What it says is its title and its first lines. */
+  const own = (node: Node): string => parents[nodes.indexOf(node)] !== null && DIALOG_ROLES.has(node.role.toLowerCase()) ? node.label?.trim() || "dialog" : "";
+  const list = nodes.map((node, at): Element => {
+    const label = node.label?.trim() ?? "", above = up(at), parent = above.find((row) => row.label?.trim()), inside = above.map(own).find(Boolean) ?? dialog;
+    return {
       role: node.role, ...(label ? { title: label } : {}), ...(node.value && !node.password ? { value: node.value } : {}), ...(node.password ? { password: true } : {}),
       ...(node.enabled === false ? { enabled: false } : {}), ...(node.focused ? { focused: true } : {}), ...(node.selected ? { selected: true } : {}), ...(node.toggle ? { toggle: node.toggle } : {}),
       ...(node.expanded !== undefined ? { expanded: node.expanded } : {}), ...(node.rid ? { rid: node.rid } : {}), ...(node.point ? { point: node.point } : { offscreen: true }), ...(node.box ? { box: node.box } : {}),
-      ...(parent ? { ancestor: parent.label } : {}), ...(inside ? { dialog: inside } : {}),
+      ...(parent ? { ancestor: parent.label!.trim() } : {}), ...(inside ? { dialog: inside } : {}), ...(above.some((row) => PAGE_ROLES.has(row.role.toLowerCase())) ? { page: true } : {}),
     };
-    out.push(el);
-    // A window inside the window is a dialog of the page or the app. What it says is its title and its first lines.
-    const own = node.depth > 0 && DIALOG_ROLES.has(node.role.toLowerCase()) ? label || "dialog" : "";
-    if (inside && kindOf(el) === "text" && label) { const lines = said.get(inside) ?? []; lines.push(label); said.set(inside, lines); }
-    above.push({ depth: node.depth, label, dialog: own });
-  }
+  });
+  const out = flat ? inReadingOrder(list) : list;
+  for (const el of out) if (el.dialog && kindOf(el) === "text" && el.title) { const lines = said.get(el.dialog) ?? []; lines.push(el.title); said.set(el.dialog, lines); }
   for (const el of out) if (el.dialog) el.dialog = head([el.dialog, ...(said.get(el.dialog) ?? []).filter((line) => line !== el.dialog)].join(" · "), DIALOG_CHARS);
   out.forEach((el, i) => { el.n = i + 1; });
   return out;
+}
+/** From top to bottom and left to right; what has no place on the screen comes last. */
+function inReadingOrder(list: readonly Element[]): Element[] {
+  const row = (el: Element): number => el.point ? Math.round(el.point.y / 14) : Infinity;
+  return list.map((el, at) => ({ el, at })).sort((a, b) => row(a.el) - row(b.el) || (a.el.point?.x ?? 0) - (b.el.point?.x ?? 0) || a.at - b.at).map(({ el }) => el);
 }
 
 /** A window whose picture says nothing (minimised, protected, drawn by the graphics card) is still read. */
@@ -68,21 +100,33 @@ export async function readScreen(desktop: Desktop, { wanted = null, follow = fal
 
 /** Elements the model may name by number: what is on the screen and is not only words. */
 const listed = (el: Element): boolean => !!el.point && (kindOf(el) !== "text" || !!el.title);
+/** Frames without a name, lines between things and the dots of a list tell the model nothing; a word said by what is around it is said once. */
+const FRAMES = new Set(["pane", "group", "separator", "toolbar", "titlebar", "window", "document", "list", "tab", "custom", "tree", "table", "statusbar", "thumb", "scrollbar"]);
+const telling = (el: Element): boolean => {
+  const role = elementRole(el), name = elementName(el);
+  if (role === "separator" || role === "pane" && !el.focused) return false;
+  if (FRAMES.has(role) && !name) return false;
+  return kindOf(el) !== "text" || /[\p{L}\p{N}]/u.test(name) && !String(el.ancestor ?? "").includes(name);
+};
 export const tableOf = (screen: Screen): Elements => ({ table: screen, get: (n) => { const el = screen.elements[n - 1]; return el && listed(el) ? el : undefined; } });
 
-const LINES = 140, NAME = 80, VALUE = 60;
+const LINES = 140, AROUND = 40, NAME = 80, VALUE = 60;
 /** The list for the model. `place`: a point of the window as the model writes it. */
 export function describeElements(screen: Screen, place: (x: number, y: number) => string): { lines: string[]; more: boolean } {
   const lines: string[] = [];
   let more = screen.truncated;
-  for (const el of screen.elements) {
-    if (!listed(el)) continue;
+  // A browser has a hundred buttons of its own; the page comes first and the browser after it, or the page would not fit.
+  // The words beside a field are its name already, and typing into them goes nowhere.
+  const fields = new Set(screen.elements.filter((el) => listed(el) && kindOf(el) === "field").map(elementName)), all = screen.elements.filter((el) => listed(el) && telling(el) && !(kindOf(el) === "text" && fields.has(elementName(el)))), page = all.filter((el) => el.page), around = page.length ? all.filter((el) => !el.page) : [], shown = page.length ? [...page.slice(0, LINES - Math.min(AROUND, around.length)), ...around] : all;
+  if (shown.length < all.length) more = true;
+  for (const el of shown) {
     if (lines.length >= LINES) { more = true; break; }
+    if (page.length && el === around[0]) lines.push("The window around the page:");
     const name = elementName(el), notes = [
       isPassword(el) ? "password, the user types it" : "", el.enabled === false ? "disabled" : "", el.focused ? "has keyboard focus" : "", el.selected ? "selected" : "", el.toggle ? String(el.toggle).toLowerCase() : "",
       el.expanded === true ? "expanded" : el.expanded === false ? "collapsed" : "",
     ].filter(Boolean);
-    lines.push(`#${el.n} ${elementRole(el)}${name ? ` ${quote(head(name, NAME))}` : ""}${el.value ? ` = ${quote(head(String(el.value), VALUE))}` : ""}${notes.length ? ` (${notes.join(", ")})` : ""} @ ${place(el.point.x, el.point.y)}`);
+    lines.push(`#${el.n} ${elementRole(el)}${name ? ` ${quote(head(name, NAME))}` : ""}${el.value && String(el.value).trim() !== name ? ` = ${quote(head(String(el.value), VALUE))}` : ""}${notes.length ? ` (${notes.join(", ")})` : ""} @ ${place(el.point.x, el.point.y)}`);
   }
   return { lines, more };
 }
@@ -104,4 +148,6 @@ export const focusOf = (screen: Screen): Element | null => {
 };
 /** Did anything change between two looks? Words, states and places, not the picture. */
 export const fingerprint = (screen: Pick<Screen, "window" | "elements">): string => JSON.stringify([screen.window.id, screen.window.title, screen.elements.map((el) => [el.role, el.title, el.value, el.enabled, el.focused, el.selected, el.toggle, el.point])]);
+/** The same without where the keyboard is and how far it is scrolled: what one would call the same place. */
+export const whereabouts = (screen: Pick<Screen, "window" | "elements">): string => JSON.stringify([screen.window.id, screen.window.title, screen.elements.filter((el) => el.point).map((el) => [el.role, el.title, el.value, el.enabled, el.selected, el.toggle]).sort((a, c) => String(a) < String(c) ? -1 : 1)]);
 export type { Node };

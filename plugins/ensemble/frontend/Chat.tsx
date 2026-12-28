@@ -22,7 +22,7 @@ export function BotChatHeader({ sessionId, name, url, running, detailsOpen, onDe
 
 /** What this conversation waits for, above the line to write in. */
 export function BotAsked({ sessionId, children }: { sessionId: string; children?: ReactNode }) {
-  const { l, english } = useTr(), { view, refresh } = useView(english), [trouble, setTrouble] = useState<string | null>(null), rows = view?.waiting.filter((row) => row.talk === sessionId && row.kind === "approval") ?? [];
+  const { l, english } = useTr(), { view, refresh } = useView(english), [trouble, setTrouble] = useState<string | null>(null), rows = view?.waiting.filter((row) => row.talk === sessionId && row.kind !== "question") ?? [];
   // Until the plugin has heard of it, the workbench's own card stands in.
   if (!rows.length) return <>{children}</>;
   return <section className="xn-ens-waiting xn-ens-waiting--chat" aria-label={l("等你处理", "Waiting for you")}><ul>{rows.map((row) => <Asked key={row.callId} here row={row} bot={view!.bots.find((bot) => bot.id === row.botId)} l={l} open={() => undefined} fail={(error) => setTrouble(said(error, english))} done={() => { setTrouble(null); void refresh(); }} />)}</ul>{trouble && <p role="alert">{trouble}</p>}</section>;

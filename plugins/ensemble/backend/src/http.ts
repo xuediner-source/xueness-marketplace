@@ -20,7 +20,7 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   "POST /api/ensemble/bots/:id/talk": async (service, { id, body }) => ({ ...await service.talk(id, body.text) }),
   "GET /api/ensemble/bots/:id/memory": (service, { id }) => ({ memories: service.store.memory(service.store.bot(id).id) }),
   "POST /api/ensemble/bots/:id/memory": (service, { id, body }) => { service.editMemory(id, body); return { memories: service.store.memory(id) }; },
-  "DELETE /api/ensemble/bots/:id/memory/:sub": (service, { id, sub }) => { service.forgetFor(id, sub); return { memories: service.store.memory(id) }; },
+  "DELETE /api/ensemble/bots/:id/memory/:sub": (service, { id, sub }) => { service.dropMemory(id, sub); return { memories: service.store.memory(id) }; },
   "POST /api/ensemble/routines": (service, { body }) => ({ id: service.routines.save(body, "person").id }),
   "DELETE /api/ensemble/routines/:id": (service, { id }) => { service.routines.remove(id); return {}; },
   "POST /api/ensemble/routines/:id/run": (service, { id }) => {
@@ -30,7 +30,10 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   },
   "POST /api/ensemble/talks/:id/main": (service, { id }) => { service.choose(id); return {}; },
   "POST /api/ensemble/talks/:id/resume": (service, { id }) => { service.resume(id); return {}; },
-  "POST /api/ensemble/talks/:id/stop": async (service, { id }) => { await service.options.stop(id); service.changed(); return {}; },
+  "POST /api/ensemble/talks/:id/stop": async (service, { id }) => { await service.stop(id); return {}; },
+  "POST /api/ensemble/talks/:id/screen": (service, { id, body }) => { service.answerScreen(id, body.question, body.yes); return {}; },
+  "DELETE /api/ensemble/talks/:id": (service, { id }) => { service.dropTalk(id); return {}; },
+  "DELETE /api/ensemble/lost": (service) => { service.sawLost(); return {}; },
 };
 const TABLE = Object.entries(ROUTES).map(([route, handler]) => { const [method, path] = route.split(" ") as [string, string]; return { method, parts: path.slice(1).split("/"), handler }; });
 

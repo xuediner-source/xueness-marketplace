@@ -8,19 +8,23 @@ export type Rights = Record<Area, Right>;
 export interface Look { field: number; line: number }
 export interface Choice { providerId: string; model: string | null }
 export interface Skill { slug: string; title: string; summary: string; instructions: string }
-export interface Bot { id: string; name: string; summary: string; instructions: string; look: Look; model: Choice | null; folder: string | null; skills: Skill[]; rights: Rights; servers: string[] | null; main: string | null; last: { text: string; at: number } | null; paused: boolean; createdAt: number; updatedAt: number; memories: number }
+export interface Bot { id: string; name: string; summary: string; instructions: string; look: Look; model: Choice | null; folder: string | null; skills: Skill[]; rights: Rights; geodesic: boolean; servers: string[] | null; main: string | null; last: { text: string; at: number } | null; paused: boolean; createdAt: number; updatedAt: number; memories: number }
 export type RunState = "running" | "done" | "quiet" | "waiting" | "failed" | "stopped" | "skipped" | "missed";
 export interface RoutineRun { id: string; at: number; endedAt: number | null; talk: string | null; state: RunState; text: string; byHand: boolean }
 export interface Routine { id: string; botId: string; title: string; instruction: string; cron: string; timeZone: string; enabled: boolean; keep: "same" | "new"; quiet: boolean; talk: string | null; nextAt: number | null; failures: number; runs: RoutineRun[]; createdBy: "person" | "bot"; createdAt: number; running: boolean }
 export interface Talk { id: string; title: string; status: string; updatedAt: string; botId: string; routineId: string | null; from: string | null; running: boolean }
-export interface Waiting { talk: string; kind: "approval" | "question"; callId: string; tool: string; permission: string; subject: string; canRemember: boolean; live: boolean; botId: string; title: string }
+export interface Waiting { talk: string; kind: "approval" | "question" | "screen"; callId: string; tool: string; permission: string; subject: string; canRemember: boolean; live: boolean; botId: string; title: string }
 export interface Memory { id: string; text: string; kind: "job" | "person" | "state"; pinned: boolean; createdAt: number; updatedAt: number; talk: string | null; by: "bot" | "person" }
-export interface Happening { id: string; at: number; botId: string; kind: "made" | "answered" | "routine" | "routine-off" | "remembered" | "asked" | "changed"; text: string; talk: string | null; state?: RunState }
+export interface Happening { id: string; at: number; botId: string; kind: "made" | "answered" | "routine" | "routine-off" | "remembered" | "let-go" | "asked" | "screen" | "changed"; text: string; talk: string | null; state?: RunState }
 export interface Model extends Choice { name: string; source?: string }
-export interface View { revision: number; canRun: boolean; bots: Bot[]; routines: Routine[]; talks: Talk[]; waiting: Waiting[]; events: Happening[]; models: Model[]; servers: { id: string; name: string }[]; folders: string[]; timeZone: string }
+/** Something that could not be read when Xueness started, and where it is kept as it was. */
+export interface Lost { id: string; kind: "file" | "bots" | "routines" | "talks" | "memories"; count: number; file: string; saved: boolean; at: number }
+/** A conversation whose file is gone or damaged. */
+export interface Broken { id: string; why: "gone" | "damaged"; botId: string; at: number }
+export interface View { lost: Lost[]; broken: Broken[]; /** Geodesic is on, so a bot can be allowed to use it. */ geodesic: boolean; revision: number; canRun: boolean; bots: Bot[]; routines: Routine[]; talks: Talk[]; waiting: Waiting[]; events: Happening[]; models: Model[]; servers: { id: string; name: string }[]; folders: string[]; timeZone: string }
 export interface TemplateSkill extends Skill { titleEn: string; summaryEn: string }
 export interface Template { id: string; name: string; nameEn: string; summary: string; summaryEn: string; needs: string; needsEn: string; examples: string[]; examplesEn: string[]; instructions: string; skills: TemplateSkill[]; rights?: Partial<Rights>; look: Look }
-export type BotPatch = Partial<Pick<Bot, "name" | "summary" | "instructions" | "look" | "model" | "folder" | "skills" | "rights" | "servers" | "paused">>;
+export type BotPatch = Partial<Pick<Bot, "name" | "summary" | "instructions" | "look" | "model" | "folder" | "skills" | "rights" | "geodesic" | "servers" | "paused">>;
 export type RoutinePatch = Partial<Pick<Routine, "id" | "botId" | "title" | "instruction" | "cron" | "timeZone" | "enabled" | "keep" | "quiet">>;
 
 const BASE = "/api/ensemble/";
@@ -40,8 +44,11 @@ export const api = {
   runNow: (id: string) => post<object>(`${BASE}routines/${id}/run`, {}),
   choose: (talk: string) => post<object>(`${BASE}talks/${talk}/main`, {}),
   stop: (talk: string) => post<object>(`${BASE}talks/${talk}/stop`, {}),
+  dropTalk: (talk: string) => del<object>(`${BASE}talks/${talk}`),
+  sawLost: () => del<object>(`${BASE}lost`),
   /** The conversation's own approval; when nothing waits for it any more, the conversation is picked up again from there. */
   async answer(row: Waiting, yes: boolean, always = false): Promise<void> {
+    if (row.kind === "screen") { await post<object>(`${BASE}talks/${row.talk}/screen`, { question: Number(row.callId), yes }); return; }
     const reply = await post<{ resumed?: boolean }>(`/api/sessions/${row.talk}/approvals`, { tool_call_id: row.callId, kind: row.permission, decision: yes ? "approve" : "reject", ...(yes && always ? { scope: "project" } : {}) });
     if (!reply.resumed) await post<object>(`${BASE}talks/${row.talk}/resume`, {});
   },
