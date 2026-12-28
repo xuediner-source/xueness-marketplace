@@ -1,15 +1,13 @@
 /** LoRAs on Civitai. Its nsfw=false lets adult ones through, so every entry is checked here again. */
-import { badKey, baseName, changed, dicts, fileOf, flagsOf, gone, line, num, plain, sha, Site, str, strengthIn, strings, type Lent } from "./lora-page.ts";
+import { badKey, baseName, changed, dicts, fileOf, flagsOf, gone, line, num, plain, ratingOf, sha, Site, str, strengthIn, strings, tooBold, type Lent } from "./lora-page.ts";
 import type { LoraCard, LoraSort, LoraSource } from "./lora-types.ts";
 import { isDict, type Dict } from "./types.ts";
 import { publicAddress } from "./web.ts";
 
 const API = "https://civitai.com/api/v1/models";
 const SORT: Record<LoraSort, string> = { downloads: "Most Downloaded", likes: "Highest Rated", newest: "Newest" };
-/** Most of a page is for adults, so ask for many and look further when little is left. */
+/** Much of a page is for adults, so ask for many and look further when little is left. */
 const PAGE = 100, ENOUGH = 8, PAGES = 3;
-/** The rating is a bit mask: 1 and 2 are for everyone, all above is not. A missing one counts as unrated. */
-const forAll = (level: unknown): boolean => typeof level === "number" && level > 0 && (level & ~3) === 0;
 
 const weights = (version: Dict): Dict | undefined => {
   const files = dicts(version.files).filter((file) => file.type === "Model" && /\.safetensors$/iu.test(str(file.name)));
@@ -44,7 +42,7 @@ function toCard(model: Dict, version: Dict, lent: Lent): LoraCard {
   const file = weights(version), name = line(str(model.name)) || "LoRA", base = str(version.baseModel);
   const triggers = strings(version.trainedWords).map((word) => line(word, 300)).filter(Boolean).slice(0, 20), tags = strings(model.tags).map((tag) => line(tag, 60)).filter(Boolean).slice(0, 30);
   const about = [plain(str(model.description), 4000), plain(str(version.description), 4000)].filter(Boolean).join("\n");
-  const said = flagsOf([name, str(version.name), ...triggers, ...tags]), stats = isDict(model.stats) ? model.stats : {}, creator = isDict(model.creator) ? model.creator : {};
+  const words = [name, str(version.name), ...triggers, ...tags], said = flagsOf(words), rating = ratingOf(model.nsfwLevel, version.nsfwLevel), flags = { adult: said.adult || model.nsfw === true, person: said.person || model.poi === true, minor: said.minor || model.minor === true }, stats = isDict(model.stats) ? model.stats : {}, creator = isDict(model.creator) ? model.creator : {};
   return {
     key: `civitai:${num(model.id)}@${num(version.id)}`, source: "civitai", name, author: line(str(creator.username), 80),
     page: `https://civitai.com/models/${num(model.id)}?modelVersionId=${num(version.id)}`,
@@ -52,7 +50,7 @@ function toCard(model: Dict, version: Dict, lent: Lent): LoraCard {
     downloads: num(stats.downloadCount), likes: num(stats.thumbsUpCount), updatedAt: str(version.publishedAt) || str(version.createdAt),
     licence: licence(model), coverUrl: cover(version), files: [],
     file: file ? fileOf(baseName(str(file.name)), downloadUrl(file, version), Math.round(num(file.sizeKB) * 1024), sha(isDict(file.hashes) ? file.hashes.SHA256 : "")) : null,
-    flags: { adult: said.adult || model.nsfw === true || !forAll(model.nsfwLevel) || !forAll(version.nsfwLevel), person: said.person || model.poi === true, minor: said.minor || model.minor === true },
+    flags: { ...flags, adult: tooBold(rating, flags, words) }, ...(rating === "explicit" ? {} : { rating }),
     scan: scanOf(file), account: false, strength: strengthIn(about),
   };
 }

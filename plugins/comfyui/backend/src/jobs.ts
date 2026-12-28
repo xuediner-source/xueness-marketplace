@@ -4,6 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { ComfyClient, readOutputs } from "./client.ts";
+import { isLook } from "./compose.ts";
 import { LiveSocket } from "./live.ts";
 import type { Job, Store } from "./store.ts";
 import { readFailure } from "./troubles.ts";
@@ -23,6 +24,8 @@ export class JobTracker {
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
   private lastRunning: string | null = null;
+  /** The live connection was away and is there again. ComfyUI may have been restarted faster than anybody looked. */
+  onReturn: (client: ComfyClient) => void = () => undefined;
 
   constructor(store: Store, changed: () => void) { this.store = store; this.changed = changed; }
 
@@ -33,6 +36,7 @@ export class JobTracker {
     if (this.client?.port === client.port && this.socket) { this.client = client; return; }
     this.detach();
     this.client = client;
+    let opened = false;
     this.socket = new LiveSocket(client.port, this.clientId, {
       onEvent: (type, data) => { this.event(type, data); },
       onPreview: (preview) => {
@@ -41,7 +45,7 @@ export class JobTracker {
         track.preview = { mime: preview.mime, bytes: preview.bytes, at: Date.now() };
         this.changed();
       },
-      onOpen: () => { void this.recheck(); this.changed(); },
+      onOpen: () => { void this.recheck(); this.changed(); if (opened) this.onReturn(client); opened = true; },
       onClose: () => { this.changed(); },
     });
     this.socket.open();
@@ -70,6 +74,8 @@ export class JobTracker {
     this.changed();
   }
   progress(id: string): JobProgress | null { return this.tracks.get(id)?.progress ?? null; }
+  /** How many of its sampling stages are behind it. */
+  passed(job: Job): number { const done = this.tracks.get(job.id)?.done; return done ? (job.passes ?? []).filter((pass) => done.has(pass.node)).length : 0; }
   preview(id: string): { mime: string; bytes: Buffer; at: number } | null { return this.tracks.get(id)?.preview ?? null; }
 
   private track(job: Job): Track {
@@ -141,6 +147,7 @@ export class JobTracker {
       case "executed": {
         const nodeId = node(data.display_node) ?? node(data.node);
         if (nodeId) track.done.add(nodeId);
+        if (nodeId && isLook(job.graph, nodeId)) { const [look] = readOutputs(data.output); if (look) job.look = look; count(); break; }
         for (const file of readOutputs(data.output)) if (!job.outputs.some((known) => known.filename === file.filename && known.subfolder === file.subfolder)) job.outputs.push(file);
         count(); this.store.touch();
         break;
@@ -157,7 +164,8 @@ export class JobTracker {
   private async settle(job: Job): Promise<boolean> {
     const record = await this.client?.history(job.id).catch(() => null);
     if (!record) return false;
-    const files = readOutputs(record.outputs), status = isDict(record.status) ? record.status : {};
+    const all = isDict(record.outputs) ? record.outputs : {}, looks = Object.keys(all).filter((id) => isLook(job.graph, id)), [look] = looks.flatMap((id) => readOutputs(all[id])), files = readOutputs(Object.fromEntries(Object.entries(all).filter(([id]) => !looks.includes(id)))), status = isDict(record.status) ? record.status : {};
+    if (look) job.look = look;
     if (files.length) job.outputs = files;
     const messages = Array.isArray(status.messages) ? status.messages.filter((row): row is [string, Dict] => Array.isArray(row) && isDict(row[1])) : [];
     const last = (name: string): Dict | undefined => messages.find((row) => row[0] === name)?.[1];

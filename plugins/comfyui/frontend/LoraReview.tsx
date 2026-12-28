@@ -1,11 +1,14 @@
 /** Rules, then a text model, then the installation. Only a pass installs; where nobody judged, the user may sign for it. */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Download, PenLine, ScanSearch, Square } from "lucide-react";
-import type { Download as Item, Models, Recipe, Refusal, TextModel } from "./api";
-import { duration, useTr } from "./i18n";
+import { Download, PenLine, ScanSearch } from "lucide-react";
+import type { Download as Item, Models, Recipe, TextModel } from "./api";
+import { toForm } from "./bench";
+import { useTr } from "./i18n";
 import { loraApi, type Finding, type LoraRecord, type LoraReview, type LoraUse, type Target } from "./loraApi";
 import { modelKey } from "./modelKey";
 import { currentMemory, remember, useMemory, useStudio } from "./studio";
+import { ThoughtPanel } from "./ThoughtPanel";
+import { thoughtApi, useOutcome, useThinking } from "./thoughts";
 import { Button, Notice, useAction, useLoad } from "./ui";
 import { DownloadRow } from "./ModelsView";
 
@@ -23,17 +26,11 @@ export function switchOn(models: Models | null, file: string, strength: number, 
   const memory = currentMemory(), fits = (models?.recipes ?? []).filter((row) => row.takes.lora && row.kin.some((id) => homes.includes(id))), was = models?.recipes.find((row) => row.id === memory.recipe), pictures = fits.filter((row) => row.task === "t2i"), best = (rows: readonly Recipe[]): Recipe | undefined => rows.find((row) => row.id === models?.best[row.task]) ?? rows.find((row) => row.ready) ?? rows[0];
   // Drawing from words is what most people want to try it with.
   const recipe = fits.find((row) => row.id === memory.recipe) ?? best(pictures) ?? best(fits) ?? null;
-  remember({ view: "create", plan: null, ...(recipe ? { task: recipe.task, recipe: recipe.id } : {}), params: { ...memory.params, loras: withUse(recipe, !!was?.kin.some((id) => homes.includes(id)), memory.params.loras ?? [], { name: file, strength }) } });
+  toForm({ view: "create", ...(recipe ? { task: recipe.task, recipe: recipe.id } : {}), params: { ...memory.params, loras: withUse(recipe, !!was?.kin.some((id) => homes.includes(id)), memory.params.loras ?? [], { name: file, strength }) } });
 }
 const baseName = (path: string): string => path.split(/[\\/]/u).at(-1)!;
 /** The download this installation started, not an older one of the same name. */
 export const downloadOf = (rows: readonly Item[], file: string, before: ReadonlySet<string>): Item | null => rows.findLast((row) => /(?:^|[\\/])loras(?:$|[\\/])/u.test(row.folder) && baseName(row.name) === baseName(file) && !before.has(row.id)) ?? null;
-
-function Elapsed() {
-  const { l } = useTr(), [start] = useState(() => Date.now()), [now, setNow] = useState(start);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
-  return <span aria-hidden="true">{l(`已用 ${duration(now - start)}`, `${duration(now - start)} so far`)}</span>;
-}
 
 function Findings({ rows }: { rows: Finding[] }) {
   const { l, pick } = useTr(), words = { stop: l("不能装", "Stop"), care: l("要留意", "Take care"), fine: l("没问题", "Fine") }, order = ["stop", "care", "fine"];
@@ -56,8 +53,9 @@ const Step = ({ mark, title, now = false, done = false, children }: { mark: numb
 
 /** `ask.key` comes from the market; `ask.file` already lies in the folder and only gets its review. `onLocked`: the site wants an account after all. */
 export function ReviewSteps({ ask, target, record, strength, onReview, onChanged, onClose, onLocked }: { ask: { key: string } | { file: string }; target: Target; record: LoraRecord | null; strength: number | null; onReview(review: LoraReview): void; onChanged(): void; onClose(): void; onLocked(): void }) {
-  const { l, pick, locale } = useTr(), { status, models, openModels } = useStudio(), { loraReviewer } = useMemory(), look = useAction(), put = useAction(), local = "file" in ask;
-  const [review, setReview] = useState<LoraReview | null>(null), [refused, setRefused] = useState<string[]>([]), [signing, setSigning] = useState(false), [started, setStarted] = useState<{ file: string; before: Set<string>; there: boolean } | null>(null);
+  const { l, pick, locale } = useTr(), { status, models, openModels } = useStudio(), { loraReviewer } = useMemory(), put = useAction(), local = "file" in ask, name = local ? ask.file : ask.key;
+  // The review belongs to the service: closing this page stops nothing, and what came out is here when it is opened again.
+  const look = useThinking(status, `review:${target.id}:${name}`.slice(0, 300)), found = useOutcome<{ review: LoraReview }>(look.thought), review = look.busy ? null : found?.result.review ?? null, [refused, setRefused] = useState<string[]>([]), [signing, setSigning] = useState(false), [started, setStarted] = useState<{ file: string; before: Set<string>; there: boolean } | null>(null);
   const known = status.textModels, chosenModel = known.find((row) => modelKey(row) === loraReviewer) ?? known.find((row) => modelKey(row) === modelKey(status.settings.textModel)) ?? known[0] ?? null;
   // After a rejection only a text model that has not rejected it yet can be asked.
   const open = known.filter((row) => !refused.includes(modelKey(row))), asked = refused.length ? open.find((row) => row === chosenModel) ?? open[0] ?? null : loraReviewer === "" ? null : chosenModel;
@@ -68,25 +66,29 @@ export function ReviewSteps({ ask, target, record, strength, onReview, onChanged
   useEffect(() => { if (review) verdict.current?.scrollIntoView({ block: "nearest" }); }, [review]);
 
   const start = (): void => {
-    setSigning(false); setReview(null); setStarted(null); put.clear();
-    void look.run("review", async (signal) => {
-      const next = (await loraApi.review({ ...ask, target: target.id, textModel: asked && { providerId: asked.providerId, model: asked.model }, language: locale }, signal).catch((cause: unknown) => {
-        // Turned down in an earlier visit: those models are out here as well.
-        const by = ((cause as Refusal).payload as { refusedBy?: TextModel[] } | undefined)?.refusedBy;
-        if (by) setRefused((now) => [...new Set([...now, ...by.map((row) => modelKey(row))])]);
-        if ((cause as Refusal).code === "needs_account") onLocked();
-        throw cause;
-      })).review;
-      if (signal.aborted) return;
-      if (next.outcome === "reject" && asked) setRefused((now) => [...new Set([...now, modelKey(asked)])]);
-      setReview(next); onReview(next);
-      if (local) changed.current();
-    });
+    setSigning(false); setStarted(null); put.clear();
+    void look.start("review", record?.name || name.split(/[\\/:]/u).at(-1)!, { ...ask, target: target.id, textModel: asked && { providerId: asked.providerId, model: asked.model }, language: locale });
   };
+  const told = useRef({ onReview, onLocked });
+  told.current = { onReview, onLocked };
+  useEffect(() => {
+    if (!found) return;
+    const by = found.ask.textModel as TextModel | null;
+    if (found.result.review.outcome === "reject" && by) setRefused((now) => [...new Set([...now, modelKey(by)])]);
+    told.current.onReview(found.result.review);
+    if (local) changed.current();
+  }, [found?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- one answer counts once
+  const failed = look.thought?.state === "failed" ? look.thought : null;
+  useEffect(() => {
+    // Turned down in an earlier visit: those models are out here as well.
+    const by = (failed?.error as { refusedBy?: TextModel[] } | null | undefined)?.refusedBy;
+    if (by) setRefused((now) => [...new Set([...now, ...by.map((row) => modelKey(row))])]);
+    if (failed?.open && failed.error?.code === "needs_account") told.current.onLocked();
+  }, [failed?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- one failure counts once
   const install = (agreement?: { version: string; name: string; accepted: boolean }): void => {
     if (!review) return;
     const before = new Set(status.downloads.filter((row) => ["done", "failed", "cancelled"].includes(row.state)).map((row) => row.id));
-    void put.run("install", async () => { const next = await loraApi.install({ review: review.id, ...(agreement ? { agreement } : {}) }); setSigning(false); setStarted({ file: next.file, before, there: next.started === 0 && !["waiting", "running", "checking"].includes(downloadOf(status.downloads, next.file, before)?.state ?? "") }); changed.current(); });
+    void put.run("install", async () => { const next = await loraApi.install({ review: review.id, ...(agreement ? { agreement } : {}) }); setSigning(false); if (look.thought) void thoughtApi.settle(look.thought.id).catch(() => undefined); setStarted({ file: next.file, before, there: next.started === 0 && !["waiting", "running", "checking"].includes(downloadOf(status.downloads, next.file, before)?.state ?? "") }); changed.current(); });
   };
   const file = record?.file ?? started?.file ?? (local ? ask.file : ""), ready = review?.outcome !== "reject" && (done || local && step === "install" || (!!record && record.trust !== "unchecked"));
   const use = (): void => { switchOn(models, file, record?.strength ?? strength ?? 1, record?.families.length ? record.families : [target.id]); onClose(); };
@@ -100,14 +102,15 @@ export function ReviewSteps({ ask, target, record, strength, onReview, onChanged
     <Step mark={2} title={l("文本模型审查", "Review by a text model")} done={review?.outcome === "pass"} now={!!review && step !== "install"}>
       <p className="xn-cu-hint">{l("选一个文本模型，让它看这个 LoRA 的说明和文件信息，通过了才能装。", "Pick a text model to read this LoRA's description and file facts. It has to pass before it can be installed.")}</p>
       <div className="xn-cu-row">
-        <select ref={picker} aria-label={l("用哪个文本模型审查", "Text model for the review")} value={asked ? modelKey(asked) : ""} disabled={!!look.busy || (refused.length > 0 && !open.length)} onChange={(event) => remember({ loraReviewer: event.target.value })}>
+        <select ref={picker} aria-label={l("用哪个文本模型审查", "Text model for the review")} value={asked ? modelKey(asked) : ""} disabled={look.busy || (refused.length > 0 && !open.length)} onChange={(event) => remember({ loraReviewer: event.target.value })}>
           {known.map((row) => <option key={modelKey(row)} value={modelKey(row)} disabled={refused.includes(modelKey(row))}>{row.name}{refused.includes(modelKey(row)) ? l("（没让它通过）", " (rejected it)") : ""}</option>)}
           {!refused.length ? <option value="">{l("不用文本模型", "No text model")}</option> : !open.length && <option value="">{l("没有别的文本模型了", "No other text model")}</option>}
         </select>
-        {look.busy ? <><Elapsed /><Button icon={<Square size={12} aria-hidden="true" />} onClick={look.stop}>{l("停下", "Stop")}</Button></> : <Button kind={step === "install" || step === "blocked" ? "plain" : "main"} icon={<ScanSearch size={14} aria-hidden="true" />} disabled={step === "blocked" || !!put.busy || (!!started && !done && item?.state !== "failed" && item?.state !== "cancelled") || (refused.length > 0 && !asked)} onClick={start}>{refused.length ? l("换这个文本模型再审", "Ask this one instead") : review ? l("再审一次", "Review again") : l("开始审查", "Start the review")}</Button>}
+        {!look.busy && <Button kind={step === "install" || step === "blocked" ? "plain" : "main"} icon={<ScanSearch size={14} aria-hidden="true" />} disabled={step === "blocked" || !!put.busy || (!!started && !done && item?.state !== "failed" && item?.state !== "cancelled") || (refused.length > 0 && !asked)} onClick={start}>{refused.length ? l("换这个文本模型再审", "Ask this one instead") : review ? l("再审一次", "Review again") : l("开始审查", "Start the review")}</Button>}
       </div>
-      {look.busy && <p className="xn-cu-hint" role="status">{asked ? l(`${asked.name} 正在看，可能要一分钟…`, `${asked.name} is reading it; this can take a minute…`) : l("正在做规则检查…", "Checking the rules…")}</p>}
-      {look.error && <Notice tone="error" onClose={look.clear}>{look.error}</Notice>}
+      {look.busy && !look.thought?.turns && <p className="xn-cu-hint" role="status">{l("正在做规则检查…", "Checking the rules…")}</p>}
+      {look.thought && (look.busy ? look.thought.state === "running" : look.thought.turns > 0) && <ThoughtPanel key={look.busy ? "now" : look.thought.id} thought={look.thought} compact />}
+      {!look.busy && look.error && <Notice tone="error" onClose={look.clear}>{look.error}</Notice>}
       {(refused.length > 0 && !open.length || !known.length) && openModels && <Button kind="quiet" onClick={openModels}>{l("去添加文本模型", "Add a text model")}</Button>}
       <div ref={verdict} aria-live="polite">{review && <Notice tone={step === "install" ? "ok" : step === "sign" ? "warn" : "error"}>
         <strong>{step === "blocked" ? l("规则不允许装这个，签字也不行", "The rules do not allow this one; signing does not change that") : review.outcome === "pass" ? l("审查通过", "It passed") : review.outcome === "reject" ? l("没有通过，不能装", "It did not pass and can not be installed") : review.signable ? l("还没有人审过它", "Nobody has judged it yet") : l("这一个不能靠签字放行，要有文本模型审查通过", "A signature will not do for this one; a text model has to pass it")}{review.model ? ` · ${review.model}` : ""}</strong>

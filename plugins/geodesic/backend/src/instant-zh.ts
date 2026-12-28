@@ -1,6 +1,7 @@
 /** The same instant commands said in Chinese. Speech recognition writes full stops, particles and traditional characters as it likes; what remains has to be the whole sentence. */
 import { parseCombo } from "./keys.ts";
 import { instantLink } from "./links.ts";
+import { siteLink } from "./names.ts";
 import { length, strip } from "./pytext.ts";
 import { DEFAULT_NOTCHES, type Intent, MAX_NOTCHES, MAX_PAGES, NOTCH_PX, quoted, repeat, type Said, shortcut, type Shortcut, typed, zoom } from "./instant.ts";
 
@@ -13,12 +14,14 @@ export function chineseNumber(text: string): number | null {
   return m && text ? (m[2] ? (m[1] ? DIGITS[m[1]]! : 1) * 10 : 0) + (m[3] ? DIGITS[m[3]]! : 0) : null;
 }
 
-const POLITE = /^(?:(?:嘿|嗨|喂)?[,，\s]*(?:测地线|Xueness)[,，\s]*|请(?:你)?(?:帮我|帮忙)?|麻烦(?:你)?(?:帮我)?|帮我|帮忙|可以帮我|能不能帮我|给我|把?(?:这个)?(?:页面|网页|画面|屏幕)(?=[向往上下放缩]))+/iu, TAIL = /(?:谢谢(?:你)?|好吗|可以吗|行吗|吧|啊|呀|哦|了)+$/u;
+const POLITE = /^(?:(?:嘿|嗨|喂)?[,，\s]*(?:测地线|Xueness)[,，\s]*|请(?:你)?(?:再)?(?:帮我|帮忙)?|麻烦(?:你)?(?:再)?(?:帮我)?|(?:那)?(?:你)?(?:还|也|现在)?(?:能不能|可不可以|能否|可否|能|可以|会)(?:再|也|先)?(?:帮我|帮忙|给我|替我)?(?=打开|启动|开启|运行|开一下|切|换到|转到|滚|向|往|朝|翻|按|点|双击|右键|输入|键入|刷新|后退|返回|前进|放大|缩小|撤|再|继续|下一|上一|新建|帮|给|用|在|把)|(?:我想|我要|想要)(?:你|让你)?(?:帮我)?(?=打开|启动|开启|运行)|(?:你)?(?:再|先|顺便)?(?:帮我|帮忙|替我)|给我|把?(?:这个)?(?:页面|网页|画面|屏幕)(?=[向往上下放缩]))+/iu, TAIL = /(?:谢谢(?:你|您)?|好不好|行不行|可以不|好吗|可以吗|行吗|吗|嘛|呗|么|呢|吧|啊|呀|哦|了|[，,])+$/u;
 const DOWN = "(?:向|往|朝)?下", UP = "(?:向|往|朝)?上", MOVE = "(?:滚动|滚|滑动|滑|翻动|翻|拉|拖)";
 const SCROLL = new RegExp(`^(?:${MOVE})?(?:(${DOWN})|(${UP}))(?:${MOVE})?(?:(一点点|一点儿|一点|一些|一下|点)|(很多|多一点|到底部?))?$`, "u"), NOTCHES = new RegExp(`^(?:(${DOWN})|(${UP}))${MOVE}(${N})(?:格|行|下|次)$`, "u");
 const PAGES = new RegExp(`^(?:(${DOWN})|(${UP}))${MOVE}?(?:(半)|(${N}))?(?:整)?(?:页|屏|个屏幕)$`, "u"), NEXT_PAGE = /^(?:翻到?)?(?:(下一页|下一屏)|(上一页|上一屏))$/u;
 const SHORTCUTS: readonly [Shortcut, RegExp][] = [["find", /^(?:在?(?:本|这)?(?:页|页面|网页)(?:里|中|内)?(?:查找|搜索)|(?:打开)?查找(?:栏|框)?)$/u], ["back", /^(?:后退|返回(?:上一页)?|回到?上一页|退回去?)$/u], ["forward", /^前进(?:一页)?$/u], ["reload", /^(?:刷新|重新加载|重新载入)(?:一下)?(?:页面|网页|这一?页)?$/u], ["new_tab", /^(?:打开|新建|开)(?:一个)?(?:新的?)?(?:标签页?|分页)$/u], ["undo", /^(?:撤销|撤回|撤消|还原)(?:一下|上一步|刚才的)?$/u]];
 const OPEN = /^(?:打开|启动|开启|运行|开一下)(.+)$/u, CHANGE = /^(?:切换到|切到|换到|转到)(.+)$/u, TYPE = /^(?:输入|键入|打字|打上)[:：,，\s]*(.+)$/u, PRESS = /^按(?:一下|下)?[:：\s]*(.+?)(?:键|鍵)?$/u;
+/** 用浏览器打开 b站: the address opens in the browser anyway. */
+const IN_BROWSER = /^(?:用|在|到)(?:浏览器|网页|Edge|Chrome|谷歌浏览器|微软浏览器)(?:里面?|中|上)?(?=打开|启动|开启)/iu;
 /** A name with one of these in it is a task, not a name. */
 const TASKY = /[,，。;；:：!！?？]|然后|并且|并|再|之后|里的|里面|中的|上的|把|给|用|和|设置成|改成/u;
 const NOT_A_NAME = /^(?:它|这个|那个|这|那|下一个|上一个|另一个|窗口|标签页?|分页|网页|页面|文件|链接|新(?:的)?.*|.*(?:模式|语言|窗口|标签页?|账号|输入法))$/u;
@@ -35,10 +38,12 @@ function name(rest: string): string | null {
 
 export function instantCN(text: string, said: Said): Intent | null {
   if (!/\p{Script=Han}/u.test(text)) return null;
-  const s = strip(strip(Array.from(text, (char) => SIMPLE[char] ?? char).join("").replace(/[。.!！~～]+$/u, "")).replace(POLITE, "").replace(TAIL, ""));
+  const whole = strip(strip(Array.from(text, (char) => SIMPLE[char] ?? char).join("").replace(/(?<![。.!！?？~～\s])[。.!！?？~～\s]+$/u, "")).replace(POLITE, ""));
+  // What is to be typed keeps its last word: "输入好吗" types 好吗.
+  const s = strip(whole.replace(TAIL, ""));
   // The words to type and names are taken from what was really said, not from the simplified copy.
   const raw = (part: string): string => { const at = Array.from(text, (char) => SIMPLE[char] ?? char).join("").indexOf(part); return at < 0 ? part : text.slice(at, at + part.length); };
-  let m = TYPE.exec(s);
+  let m = TYPE.exec(whole);
   if (m) { const body = raw(m[1]!), exact = quoted(body); return exact !== null ? typed(exact) : /然后|并且|之后|到.+里/u.test(body) ? null : typed(strip(body)); }
   const hit = SHORTCUTS.find(([, pattern]) => pattern.test(s));
   if (hit) return shortcut(hit[0], said);
@@ -56,8 +61,8 @@ export function instantCN(text: string, said: Said): Intent | null {
     const keys = m[1]!.split(/[+＋加\s]+/u).filter(Boolean).map((key) => KEY_NAMES[key] ?? key), combo = keys.length <= 5 ? parseCombo(keys.join("+"), said.platform === "windows") : null;
     return combo ? { kind: "press", keys: combo } : null;
   }
-  if ((m = OPEN.exec(s) ?? CHANGE.exec(s))) {
-    const app = name(raw(m[1]!)), link = app ? instantLink(app) : null;
+  if ((m = OPEN.exec(s.replace(IN_BROWSER, "")) ?? CHANGE.exec(s))) {
+    const app = name(raw(m[1]!)), link = app ? instantLink(app) ?? siteLink(app) : null;
     return !app ? null : { kind: "open", text: link?.startsWith("https://") ? link : app, ...(CHANGE.test(s) ? { change: true } : {}) };
   }
   return null;

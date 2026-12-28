@@ -10,14 +10,14 @@ import { kinOf, needRecipe, recommend, RECIPES, type Surroundings } from "./cata
 import { applyOps, diffGraph, readOps, type Graph } from "./graph.ts";
 import { searchNodes, type NodeSpec, type NodeTable } from "./nodes.ts";
 import type { LoraRecord, LoraUse } from "./lora-types.ts";
-import { editMessages, foundNodes, LAST_WORD, nodesIn, planMessages, refusedEdits, waysFor, type Message } from "./prompts.ts";
+import { editMessages, foundNodes, LAST_WORD, nodesIn, planMessages, refusedEdits, waysFor, wordsMessages, type FlowWords, type Message, type StageWords } from "./prompts.ts";
 import { complete, defaults, plainWords, readLoras, resolveParts, withTriggers, type RecordOf, type Recipe } from "./recipes.ts";
 import { describeForModel } from "./troubles.ts";
-import { ComfyError, isDict, TASKS, type Dict, type ParamKey, type Params, type Problem, type Task } from "./types.ts";
+import { ComfyError, isDict, TASKS, text, type Dict, type ParamKey, type Params, type Problem, type Task, type Text } from "./types.ts";
 import { FIXABLE, validateGraph } from "./validate.ts";
 
-/** One question to the chosen text model; null when it gave no usable answer. */
-export type Ask = (messages: Message[], maxOutputTokens: number) => Promise<string | null>;
+/** One question to the chosen text model; null when it gave no usable answer. `about` says to the person looking on what it is for. */
+export type Ask = (messages: Message[], maxOutputTokens: number, about?: Text) => Promise<string | null>;
 
 /**
  * A model that thinks first spends most of the answer on that: one used all of 3000 tokens before its first word
@@ -46,15 +46,20 @@ export function readJsonAnswer(answer: string): Dict | null {
   return null;
 }
 
-async function askJson(ask: Ask, messages: Message[], tokens: number, whole: (value: Dict) => boolean = () => true): Promise<{ value: Dict; answer: string }> {
-  let answer = await ask(messages, tokens);
+/** A model that will not do it says so in a sentence, and asking for the form again changes nothing. */
+const DECLINES = /抱歉|对不起|很遗憾|(?:无法|不能|不可以|不便)(?:帮|协助|提供|生成|创作|满足|处理|完成|为你|写)|\b(?:sorry|I(?:'m| am) (?:unable|not able)|I (?:can(?:no|')t|won't|will not) (?:help|assist|create|write|provide|do|fulfil))\b/iu;
+const declined = (answer: string): boolean => DECLINES.test(answer.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/giu, "").replaceAll("’", "'").slice(0, 600));
+
+async function askJson(ask: Ask, messages: Message[], tokens: number, about: Text, whole: (value: Dict) => boolean = () => true): Promise<{ value: Dict; answer: string }> {
+  let answer = await ask(messages, tokens, about);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (answer === null) throw new ComfyError(502, "text_model_silent", "文本模型没有给出完整的回答，可能是想得太久了。再试一次，或换一个模型", "The text model gave no complete answer; it may have thought for too long. Try again or choose another model");
     const value = readJsonAnswer(answer);
     // Of an answer that was cut off only an inner object may be complete.
     if (value && whole(value)) return { value, answer };
-    if (attempt === 0) answer = await ask([...messages, { role: "assistant", content: answer.slice(0, 4000) }, { role: "user", content: "That was not a JSON object. Answer again with the JSON object only." }], tokens);
+    if (attempt === 0) answer = await ask([...messages, { role: "assistant", content: answer.slice(0, 4000) }, { role: "user", content: "That was not a JSON object. Answer again with the JSON object only." }], tokens, text("回答的格式不对，请它再写一次", "The answer had the wrong form; asked to write it again"));
   }
+  if (declined(answer ?? "")) throw new ComfyError(422, "text_model_declined", "是这个文本模型不肯写，不是画室拦的。换一个文本模型试试", "This text model declined to write it; the studio did not stop it. Try another text model");
   throw new ComfyError(502, "text_model_unclear", "文本模型的回答格式不对，请再试一次或换一个模型", "The text model's answer could not be read; try again or choose another model");
 }
 
@@ -80,8 +85,10 @@ export interface Plan {
   problems: Problem[];
   /** What the text model added beyond the recipe. */
   changes: { summary: string; diff: ReturnType<typeof diffGraph> } | null;
+  /** A workflow of several stages it chose from those on offer; the caller builds it. */
+  workflow: string | null;
 }
-export interface Studio extends Surroundings { table: NodeTable; ask: Ask; /** What is known of an installed LoRA. */ recordOf?: RecordOf; /** The names ComfyUI lists. */ loraFiles?: readonly string[] }
+export interface Studio extends Surroundings { table: NodeTable; ask: Ask; /** What is known of an installed LoRA. */ recordOf?: RecordOf; /** The names ComfyUI lists. */ loraFiles?: readonly string[]; /** Workflows of several stages that are ready. */ flows?: readonly FlowWords[] }
 
 /** Recipes that can serve this request, given what the user put in. */
 export function candidates(request: Pick<PlanRequest, "task" | "recipe" | "params">): Recipe[] {
@@ -100,11 +107,13 @@ export async function plan(request: PlanRequest, studio: Studio): Promise<Plan> 
   if (able.length === 0 || recipes.length === 0) throw new ComfyError(422, "no_recipe", "现有的工作流都做不了这个组合，换一个任务或少放几张图试试", "No workflow does this combination; try another task or fewer pictures");
   const { images, mask, video, lastImage, loras: _loras, lora: _lora, loraStrength: _strength, ...settings } = request.params, fixed = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined && value !== null && value !== ""));
   const offered = fitting(recipes, own, studio);
-  const messages = planMessages(request.request, { recipes, suggested: new Set([...new Set(recipes.map((recipe) => recipe.task))].flatMap((name) => recommend(name, studio)?.id ?? [])), around: studio, pictures: Array.isArray(images) ? images.length : 0, mask: Boolean(mask), video: Boolean(video), language: request.language, fixed, loras: own.map((use) => ({ ...use, ...loraWords(record(use.name)) })), offered: offered.map((row) => ({ name: row.file, strength: row.strength, ...loraWords(row) })) });
-  const { value } = await askJson(studio.ask, messages, PLAN_TOKENS, (answer) => typeof answer.recipe === "string" || typeof answer.prompt === "string");
+  const messages = planMessages(request.request, { recipes, suggested: new Set([...new Set(recipes.map((recipe) => recipe.task))].flatMap((name) => recommend(name, studio)?.id ?? [])), around: studio, pictures: Array.isArray(images) ? images.length : 0, mask: Boolean(mask), video: Boolean(video), language: request.language, fixed, loras: own.map((use) => ({ ...use, ...loraWords(record(use.name)) })), offered: offered.map((row) => ({ name: row.file, strength: row.strength, ...loraWords(row) })), ...(studio.flows && !own.length ? { flows: studio.flows } : {}) });
+  const { value } = await askJson(studio.ask, messages, PLAN_TOKENS, text("写提示词，挑工作流和设置", "Writing the prompt, choosing the workflow and settings"), (answer) => typeof answer.recipe === "string" || typeof answer.prompt === "string");
   const task = request.task ?? (TASKS as readonly string[]).find((name) => String(value.recipe).endsWith(`-${name}`)) as Task | undefined;
   // A name that is not in the list is a slip, not a reason to stop: take the recommended recipe for the task.
-  const recipe = able.find((item) => item.id === value.recipe) ?? recommendAmong(recipes, task ?? null, studio);
+  // A workflow of several stages begins with a recipe of its own.
+  const flow = own.length ? null : studio.flows?.find((row) => row.id === value.workflow) ?? null;
+  const recipe = able.find((item) => item.id === (flow?.recipe ?? value.recipe)) ?? recommendAmong(recipes, task ?? null, studio);
   const chosen = isDict(value.params) ? value.params : {};
   const prompt = line(value.prompt, 8000) || request.request.trim();
   const negative = line(value.negative, 3000) || defaults(recipe).negative;
@@ -114,10 +123,10 @@ export async function plan(request: PlanRequest, studio: Studio): Promise<Plan> 
   const built = recipe.build(params, resolveParts(recipe, params, studio.installed).file);
   const base: Plan = {
     recipe, params, title: line(value.title, 60) || request.request.trim().slice(0, 40), camera: line(value.camera, 300), motion: line(value.motion, 300), note: [sorry, line(value.note, 400)].filter(Boolean).join(" "),
-    graph: built, problems: validateGraph(built, studio.table), changes: null,
+    graph: built, problems: validateGraph(built, studio.table), changes: null, workflow: flow?.id ?? null,
   };
   const extra = line(value.extra, 800);
-  if (!extra) return base;
+  if (!extra || flow) return base;
   try {
     const edited = await edit(built, extra, request.language, studio);
     return { ...base, graph: edited.graph, problems: edited.problems, changes: { summary: edited.summary, diff: diffGraph(built, edited.graph) } };
@@ -156,6 +165,13 @@ function pick(values: Dict, recipe: Recipe): Dict {
   return Object.fromEntries(Object.entries(values).filter(([key]) => key in recipe.params && !refused.has(key as ParamKey)));
 }
 
+/** Words for a workflow that is settled already: one prompt, and another one for later stages that read differently. */
+export interface Words { title: string; prompt: string; second: string; negative: string; camera: string; motion: string; note: string }
+export async function writeWords(request: string, stages: readonly StageWords[], context: { language: "zh" | "en"; given: string; video: boolean }, ask: Ask): Promise<Words> {
+  const { value } = await askJson(ask, wordsMessages(request, stages, context), PLAN_TOKENS, text("按这个工作流的模型写提示词", "Writing the prompt for the models of this workflow"), (answer) => typeof answer.prompt === "string");
+  return { title: line(value.title, 60) || request.trim().slice(0, 40), prompt: line(value.prompt, 8000) || request.trim(), second: line(value.second, 8000), negative: line(value.negative, 3000), camera: line(value.camera, 300), motion: line(value.motion, 300), note: line(value.note, 400) };
+}
+
 export interface Edited { graph: Graph; summary: string; problems: Problem[]; rounds: number }
 
 /**
@@ -168,7 +184,7 @@ export async function edit(graph: Graph, instruction: string, language: "zh" | "
   const messages = editMessages(graph, instruction, language, known, ways.notes);
   let last: Problem[] = [], searches = 0;
   for (let round = 1; round <= MAX_ROUNDS; round += 1) {
-    const { value, answer } = await askJson(studio.ask, messages, EDIT_TOKENS);
+    const { value, answer } = await askJson(studio.ask, messages, EDIT_TOKENS, round === 1 ? text("看懂工作流，想怎么改", "Reading the workflow and working out the change") : last.length ? text("按检查结果再改", "Changing it again after the check") : searches ? text("查到节点了，接着改", "Nodes found; going on with the change") : text("再改一次", "Trying again"));
     messages.push({ role: "assistant", content: answer.slice(0, 8000) });
     if (Array.isArray(value.find) && !Array.isArray(value.edits)) {
       searches += 1;

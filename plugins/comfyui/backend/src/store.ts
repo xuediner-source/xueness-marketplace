@@ -44,6 +44,10 @@ export interface Job {
   source: "panel" | "chat";
   favourite: boolean;
   engine: string | null;
+  /** Its sampling stages with their part of the whole wait, where there are several. */
+  passes?: { node: string; share: number; name: string | null }[];
+  /** What the first of them left behind, to be looked at beside the result. */
+  look?: OutputFile;
   /** The collection a LoRA is trained from: no piece of work, so it is not shown among them. */
   training?: string;
 }

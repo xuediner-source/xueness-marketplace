@@ -32,13 +32,18 @@ export function refusal(bot: Bot, tool: ToolRow): "never" | "server" | null {
 }
 /** Work that goes on when nobody looks, or in another bot's name, is agreed to every time, whatever the bot may do besides. */
 const EVERY_TIME: readonly string[] = ["bot_routine", "bot_ask"];
-/** The rules for one run: tools that need no question, tools that always do, and tools that are not there at all. */
-export function rulesFor(bot: Bot, tools: readonly ToolRow[]): { allow: string[]; ask: string[]; disallow: string[] } {
+/** Works the person's own screen: only where they switched it on. */
+export const SCREEN_TOOL = "bot_geodesic";
+/**
+ * The rules for one run: tools that need no question, tools that always do, and tools that are not there at all.
+ * `alone`: nobody is talking with it, a routine or another bot started this. Then it asks before it takes the mouse.
+ */
+export function rulesFor(bot: Bot, tools: readonly ToolRow[], alone = false): { allow: string[]; ask: string[]; disallow: string[] } {
   const allow: string[] = [], disallow: string[] = [];
   for (const tool of tools) {
-    if (refusal(bot, tool)) { disallow.push(tool.name); continue; }
+    if (refusal(bot, tool) || tool.name === SCREEN_TOOL && !bot.geodesic) { disallow.push(tool.name); continue; }
     const area = areaOf(tool);
     if ((area === "files" || area === "web") && bot.rights[area] === "free" && tool.gate !== "exec") allow.push(tool.name);
   }
-  return { allow, ask: [...EVERY_TIME], disallow };
+  return { allow, ask: [...EVERY_TIME, ...(alone && bot.geodesic ? [SCREEN_TOOL] : [])], disallow };
 }

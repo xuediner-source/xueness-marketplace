@@ -2,7 +2,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Ban, Check, CircleHelp, CornerDownRight, LoaderCircle, Minus, TriangleAlert, X } from "lucide-react";
 import type { LineState, LogRow, Past, Run } from "./api";
-import { endWords, lineWords, stateWords, type L } from "./words";
+import { endWords, lineWords, stateWords, stuckWords, type L } from "./words";
 
 const GLYPH: Record<LineState, ReactNode> = {
   running: <LoaderCircle size={14} className="xn-geo-spin" />, done: <Check size={14} />, failed: <TriangleAlert size={14} />, asking: <CircleHelp size={14} />, refused: <Ban size={14} />, declined: <X size={14} />, skipped: <Minus size={14} />,
@@ -39,12 +39,12 @@ export function Course({ run, past, l, mac, onAgain }: { run: Run | null; past: 
   const earlier = run?.outcome ? past.slice(1) : past;
   return <section className="xn-geo-course" aria-label={l("经过", "What happened")}>
     {run && <>
-      <h3>{run.request}</h3>
+      <h3>{run.by && <small>{l(`${run.by} 让它做`, `For ${run.by}`)}</small>}{run.request}</h3>
       <ol>{run.log.map((row) => <Row key={row.id} row={row} l={l} mac={mac} />)}</ol>
-      {run.outcome ? <p className="xn-geo-end" data-ending={run.outcome.ending} role="status">{endWords(run.outcome.ending, l)}</p>
+      {run.outcome ? <p className="xn-geo-end" data-ending={run.outcome.ending} role="status">{run.outcome.ending === "stuck" && stuckWords(run.outcome, l, mac) || endWords(run.outcome.ending, l, run.outcome.text)}</p>
         : <p className="xn-geo-timing">{l(`第 ${Math.max(1, run.turn)} 轮`, `Round ${Math.max(1, run.turn)}`)}{run.timing.look > 0 && l(` · 看窗口 ${seconds(run.timing.look, l)}`, ` · looked in ${seconds(run.timing.look, l)}`)}{run.timing.firstLine !== null && l(` · 第一步 ${seconds(run.timing.firstLine, l)}`, ` · first step after ${seconds(run.timing.firstLine, l)}`)}</p>}
       <div ref={end} />
     </>}
-    {earlier.length > 0 && <details className="xn-geo-past" open={!run}><summary>{l("以前做过的", "Earlier")}</summary><ul>{earlier.slice(0, 12).map((row) => <li key={row.id}><button type="button" onClick={() => onAgain(row.request)} title={row.text || row.request}><span>{row.request}</span><small>{endWords(row.ending, l).split(/[，,]/)[0]}</small></button></li>)}</ul></details>}
+    {earlier.length > 0 && <details className="xn-geo-past" open={!run}><summary>{l("以前做过的", "Earlier")}</summary><ul>{earlier.slice(0, 12).map((row) => <li key={row.id}><button type="button" onClick={() => onAgain(row.request)} title={row.text || row.request}><span>{row.request}</span><small>{endWords(row.ending, l, row.text).split(/[，,]/)[0]}</small></button></li>)}</ul></details>}
   </section>;
 }

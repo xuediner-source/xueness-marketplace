@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { del, get, post } from "@xueness/host";
 
 export type LineState = "running" | "done" | "failed" | "asking" | "refused" | "declined" | "skipped";
-export type Phase = "reading" | "thinking" | "acting" | "waiting" | "over";
+export type Phase = "trying" | "reading" | "thinking" | "acting" | "waiting" | "over";
 export type Ending = "done" | "answered" | "asks" | "stopped" | "stuck" | "limit" | "failed";
 export type Mode = "do" | "show";
 export interface LogRow { id: number; at: number; kind: "line" | "say" | "answer" | "you" | "problem"; text: string; what?: string; state?: LineState; why?: string; detail?: string; turn: number }
@@ -12,13 +12,14 @@ export interface Box { x: number; y: number; w: number; h: number }
 export interface Mark { verb: string; args: Record<string, unknown> & { onto?: Box } }
 export interface Shot { window: { id: string; title: string; app: string }; dialog: boolean; width: number; height: number; elements: number; picture: boolean; at: number }
 export interface Run {
-  request: string; mode: Mode; phase: Phase; turn: number; maxTurns: number; startedAt: number; log: LogRow[]; question: Question | null; outcome: { ending: Ending; text: string } | null;
+  request: string; mode: Mode; phase: Phase; turn: number; maxTurns: number; startedAt: number; log: LogRow[]; question: Question | null; outcome: { ending: Ending; text: string; line?: string; times?: number; refused?: boolean; missing?: boolean; circling?: boolean } | null; by: string | null; listening: boolean;
   marks: Mark[]; timing: { look: number; firstLine: number | null; reply: number | null }; screen: Shot | null;
 }
 export interface Model { providerId: string; model: string | null; name: string; source?: string; image: boolean | null }
+export type Sight = "names" | "pixels" | "grid";
 export interface Settings { model: { providerId: string; model: string | null } | null; pictures: "auto" | "on" | "off"; maxTurns: number; welcomed: boolean }
-export interface Past { id: string; at: number; request: string; mode: Mode; ending: Ending; text: string; turns: number; seconds: number }
-export interface View { revision: number; settings: Settings; problem: { code: string; message: string } | null; platform: string; shortcut: string | null; canAsk: boolean; models: Model[]; model: Model | null; run: Run | null; past: Past[] }
+export interface Past { id: string; at: number; request: string; mode: Mode; ending: Ending; text: string; turns: number; seconds: number; by?: string }
+export interface View { sight: { how: Sight; by: "person" | "test" | "known" | "blind" } | null; tested: { how: Sight; hits: number; at: number } | null; revision: number; settings: Settings; problem: { code: string; message: string } | null; platform: string; shortcut: string | null; canAsk: boolean; models: Model[]; model: Model | null; run: Run | null; past: Past[] }
 export interface Win { id: string; title: string; app: string; focused: boolean }
 
 const BASE = "/api/geodesic/";
@@ -29,7 +30,10 @@ export const api = {
   run: (text: string, mode: Mode, window: string | null) => post<View>(`${BASE}run`, { text, mode, ...(window ? { window } : {}) }),
   stop: () => post<View>(`${BASE}stop`, {}),
   answer: (id: number, yes: boolean) => post<View>(`${BASE}answer`, { id, yes }),
-  settings: (patch: Partial<Settings>) => post<View>(`${BASE}settings`, patch),
+  listen: (on: boolean) => post<View>(`${BASE}listen`, { on }),
+  /** Has the model in use point at five squares again. */
+  sight: () => post<View>(`${BASE}sight`, {}),
+  settings: (patch: Partial<Settings> & { sight?: Sight | null }) => post<View>(`${BASE}settings`, patch),
   dictate: () => post<View>(`${BASE}dictate`, {}),
   forget: () => del<View>(`${BASE}past`),
   picture: (shot: Shot) => `${BASE}picture?at=${shot.at}`,

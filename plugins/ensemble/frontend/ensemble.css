@@ -181,3 +181,18 @@
 }
 @media (prefers-reduced-motion: reduce) { .xn-ens-switch span, .xn-ens-switch span::after { transition: none; } }
 }
+.xn-ens-allow { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); cursor: pointer; }
+.xn-ens-allow > span { display: grid; gap: 3px; min-width: 0; }
+.xn-ens-allow small { color: var(--fg-muted); font-size: 12.5px; line-height: 1.6; }
+.xn-ens-allow em { display: block; color: var(--warn-fg, inherit); font-style: normal; }
+.xn-ens-allow > input { appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 2px 0 0; border-radius: 10px; background: var(--border-strong); cursor: pointer; transition: background .15s; }
+.xn-ens-allow > input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg-card); transition: transform .15s; }
+.xn-ens-allow > input:checked { background: var(--primary); }
+.xn-ens-allow > input:checked::after { transform: translateX(16px); }
+.xn-ens-allow > input:focus-visible { outline: 2px solid var(--focus-ring, var(--primary)); outline-offset: 2px; }
+.xn-ens-allow > input:disabled { opacity: .5; cursor: default; }
+.xn-ens-talks li[data-broken] { gap: 10px; padding: 5px 9px; }
+.xn-ens-talks li[data-broken] > p { display: grid; white-space: normal; }
+.xn-ens-notice code { overflow-wrap: anywhere; font-size: 12px; }
+.xn-ens-card h4 code { margin-left: 8px; color: var(--fg-muted); font-size: 12px; font-weight: 400; }
+@media (prefers-reduced-motion: reduce) { .xn-ens-allow > input, .xn-ens-allow > input::after { transition: none; } }

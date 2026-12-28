@@ -63,15 +63,28 @@ export function askedThing(question: Question, l: L): string {
 }
 
 const REFUSED: Record<string, [string, string]> = {
-  password: ["密码由你自己输", "Passwords are yours to type"], shell: ["这是危险命令，不打", "A dangerous command; not typed"], "power-unasked": ["你没说要锁屏或关机，不做", "You did not ask to lock or shut down"], teaching: ["教的时候不动手", "Not done while teaching"], changed: ["画面变了，没按", "The screen changed; not pressed"],
+  password: ["密码由你自己输", "Passwords are yours to type"], shell: ["这是危险命令，不打", "A dangerous command; not typed"], "power-unasked": ["你没说要锁屏或关机，不做", "You did not ask to lock or shut down"], teaching: ["教的时候不动手", "Not done while teaching"], "start-menu": ["不开开始菜单，它会挡住窗口", "The Start menu stays shut; it would cover the window"], changed: ["画面变了，没按", "The screen changed; not pressed"],
 };
+/** How a line ended when nothing went wrong and still something has to be said. */
+function besides(row: LogRow, l: L): string | null {
+  const { detail = "" } = row;
+  if (detail.startsWith("as:")) { const name = detail.slice(3); return l(`其实是 ${name}`, `it is ${name}`); }
+  if (detail === "unchanged") return l("做了，画面没变", "done, and nothing changed");
+  if (detail === "same") return l("和刚才同一条命令，画面没变，没再做", "the same command as before and nothing had changed, so not again");
+  if (detail === "missing") return row.state === "skipped" ? l("刚才就打不开，没再试", "it did not open before, so not again") : l("这台电脑上没有叫这个名字的", "nothing on this computer has that name");
+  return detail === "said" ? l("你说了别的话，没做", "you said something else, so not done") : null;
+}
 export function stateWords(row: LogRow, l: L): string {
+  const more = besides(row, l);
+  if (more) return more;
   const words: Record<LineState, string> = { running: l("正在做", "Doing it"), done: "", failed: l("没做成", "Did not work"), asking: l("等你回答", "Waiting for you"), refused: l("没做", "Not done"), declined: l("你说不要", "You said no"), skipped: l("跳过了", "Skipped") };
   const reason = REFUSED[row.why ?? ""] ?? REFUSED[row.detail ?? ""];
   return row.state === "refused" || row.state === "failed" ? reason ? l(...reason) : words[row.state] : row.state ? words[row.state] : "";
 }
-export const phaseWords = (phase: Phase, l: L): string => ({ reading: l("在看窗口", "Looking at the window"), thinking: l("模型在写下一步", "The model writes the next step"), acting: l("在操作", "Working"), waiting: l("等你回答", "Waiting for you"), over: "" })[phase];
-export const endWords = (ending: Ending, l: L): string => ({
+export const phaseWords = (phase: Phase, l: L): string => ({ trying: l("第一次用这个模型，先看它指得准不准", "First time with this model: seeing how well it points"), reading: l("在看窗口", "Looking at the window"), thinking: l("模型在写下一步", "The model writes the next step"), acting: l("在操作", "Working"), waiting: l("等你回答", "Waiting for you"), over: "" })[phase];
+/** Why it stopped by itself: the command, and that it changed nothing. */
+export const stuckWords = (outcome: { line?: string; times?: number; refused?: boolean; missing?: boolean; circling?: boolean }, l: L, mac = false): string | null => outcome.circling ? l(`试了 ${outcome.times ?? 6} 次不同的做法，画面还是回到老样子，先停下了。换个说法，或者说得具体一点。`, `It tried ${outcome.times ?? 6} different ways and the window came back to the same state each time, so it stopped. Say it another way, or more exactly.`) : outcome.line && outcome.missing ? l(`${lineWords({ text: outcome.line, what: outcome.line }, l, mac)}：这台电脑上没有叫这个名字的，先停下了。说一下它的准确名字，或者给网址。`, `${lineWords({ text: outcome.line, what: outcome.line }, l, mac)}: nothing on this computer has that name, so it stopped. Give its exact name, or an address.`) : outcome.line && outcome.refused ? l(`「${lineWords({ text: outcome.line, what: outcome.line }, l, mac)}」不能做，它还是写了 ${outcome.times ?? 3} 次，先停下了。`, `“${lineWords({ text: outcome.line, what: outcome.line }, l, mac)}” is not allowed, and it came ${outcome.times ?? 3} times all the same, so it stopped.`) : outcome.line ? l(`「${lineWords({ text: outcome.line, what: outcome.line }, l, mac)}」写了 ${outcome.times ?? 2} 次，画面都没变，先停下了。换个说法，或者说得具体一点。`, `“${lineWords({ text: outcome.line, what: outcome.line }, l, mac)}” came ${outcome.times ?? 2} times and nothing on the screen changed, so it stopped. Say it another way, or more exactly.`) : null;
+export const endWords = (ending: Ending, l: L, text = "?"): string => ending === "asks" && !/[?？]/.test(text) ? l("它停下来，跟你说一声", "It stopped to tell you this") : ({
   done: l("做完了", "Done"), answered: l("讲完了", "Explained"), asks: l("它有话问你", "It has a question for you"), stopped: l("已停下", "Stopped"), stuck: l("同一步重复了几次都没有变化，先停下了", "The same step changed nothing several times, so it stopped"),
   limit: l("步数用完了，先停下了", "The number of rounds ran out, so it stopped"), failed: l("没做成", "Did not work"),
 })[ending];

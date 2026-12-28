@@ -14,6 +14,8 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   "GET /api/geodesic/picture": (geodesic) => { const png = geodesic.picture(); return png ? [200, png, "image/png", { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }] : [404, { error: "no picture yet" }]; },
   "POST /api/geodesic/settings": (geodesic, { body }) => { geodesic.updateSettings(body); return geodesic.view(); },
   "POST /api/geodesic/run": async (geodesic, { body }) => { await geodesic.start(body); return geodesic.view(); },
+  "POST /api/geodesic/listen": (geodesic, { body }) => { geodesic.listen(body.on); return geodesic.view(); },
+  "POST /api/geodesic/sight": async (geodesic) => { await geodesic.retest(); return geodesic.view(); },
   "POST /api/geodesic/stop": (geodesic) => { geodesic.stop(); return geodesic.view(); },
   "POST /api/geodesic/dictate": async (geodesic) => { await geodesic.dictate(); return geodesic.view(); },
   "POST /api/geodesic/answer": (geodesic, { body }) => { geodesic.reply(body.id, body.yes); return geodesic.view(); },

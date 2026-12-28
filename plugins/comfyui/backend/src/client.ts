@@ -88,6 +88,8 @@ export class ComfyClient {
     return this.loading;
   }
   get cachedTable(): NodeTable | null { return this.nodes?.table ?? null; }
+  /** When they were read; whoever showed something made of them looks again when this changes. */
+  get readAt(): number | null { return this.nodes?.at ?? null; }
 
   /** Folders ComfyUI reads models from, with their real places on disk; empty when this version does not say. */
   async modelFolders(): Promise<Map<string, string[]>> {

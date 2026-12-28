@@ -263,11 +263,6 @@ export function gridToFrame(command: Command, width: number, height: number): Pa
   out.raw = formatCommand(out);
   return out;
 }
-/** Which of the two a model writes, by its name. */
-export function modelSpace(model: string): Space {
-  const low = model.toLowerCase(), name = low.slice(low.lastIndexOf("/") + 1);
-  return /^(?:qwen3-vl|qwen3\.5|holo-?3(?:\.\d+)?)(?:$|[:-])/.test(name) || low.includes("gemini") ? "norm1000" : "pixels";
-}
 
 const OPEN = "<think>", CLOSE = "</think>";
 export const THINK_UNCLOSED = `the reply ended inside this thinking block, so nothing after it ran. Keep the thinking short, close it with ${CLOSE}, then write the command lines`;
@@ -299,6 +294,21 @@ export class LineParser {
     return out;
   }
 
+  /**
+   * Curly quotes between straight ones stand for themselves; the parser would take them for straight ones. Straight ones inside
+   * words that are only said or shown are meant too, once the line cannot be read otherwise.
+   */
+  #unquoted(line: string, refused: boolean): Command | null {
+    const words = /^\s*(say|answer|note|done|type(?:\s+#?\d+)?)\s+"([\s\S]*)"\s*$/.exec(line);
+    if (!words) return null;
+    const plain = !words[1]!.startsWith("type"), inner = words[2]!.replaceAll("“", "❝").replaceAll("”", "❞");
+    if (inner === words[2] && !(refused && plain && /(?<!\\)"/.test(inner))) return null;
+    const again = parseLine(`${words[1]} "${plain ? inner.replace(/(?<!\\)"/g, '\\"') : inner}"`, { ...this.#context, index: this.count });
+    if (!again || isRejected(again)) return null;
+    const back = (text: string): string => text.replaceAll("❝", "“").replaceAll("❞", "”");
+    return { ...again, raw: back(again.raw), args: { ...again.args, text: back(String(again.args.text ?? "")) } };
+  }
+
   #line(given: string): Parsed[] {
     let line = given;
     while (this.#thinking || lstrip(line).startsWith(OPEN)) {
@@ -316,7 +326,8 @@ export class LineParser {
       line = rest;
     }
     const { width, height } = this.#context, grid = this.#space === "norm1000";
-    let parsed = parseLine(line, { ...this.#context, index: this.count, ...(grid ? { width: GRID + 1, height: GRID + 1 } : {}) });
+    let parsed: Parsed | null = this.#unquoted(line, false) ?? parseLine(line, { ...this.#context, index: this.count, ...(grid ? { width: GRID + 1, height: GRID + 1 } : {}) });
+    if (parsed && isRejected(parsed)) parsed = this.#unquoted(line, true) ?? parsed;
     if (parsed && grid && !isRejected(parsed)) parsed = gridToFrame(parsed, width!, height!);
     if (!parsed) { if (stripped) this.prose.push(stripped); return []; }
     this.count += 1;

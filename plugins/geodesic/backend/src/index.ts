@@ -14,11 +14,13 @@ export function createGeodesic(options: GeodesicOptions) {
   return {
     http: createHttp(geodesic),
     /** For the notice on the screen: what is under way and what the person is asked. */
-    working: (): { title: string; question: { id: number; why?: string; what: string } | null } | null => {
+    working: (): { title: string; by?: string; question: { id: number; why?: string; what: string } | null } | null => {
       if (!geodesic.busy) return null;
       const asking = geodesic.asking;
-      return { title: geodesic.title, question: asking ? { id: asking.id, ...(asking.why ? { why: asking.why } : {}), what: asking.what || asking.line } : null };
+      return { title: geodesic.title, ...(geodesic.by ? { by: geodesic.by } : {}), question: asking ? { id: asking.id, ...(asking.why ? { why: asking.why } : {}), what: asking.what || asking.line } : null };
     },
+    /** For a bot that may use it: does this and says how it ended. */
+    async work(text: string, by: string, signal: AbortSignal): Promise<{ ending: string; text: string }> { const { ending, text: end, line } = await geodesic.work(text, by, signal); return { ending, text: end || geodesic.words || (line ?? "") }; },
     answer: (id: number, yes: boolean): void => geodesic.reply(id, yes),
     stop: (): void => geodesic.stop(),
     close: (): Promise<void> => geodesic.close(),
