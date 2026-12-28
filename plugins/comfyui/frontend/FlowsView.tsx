@@ -11,6 +11,7 @@ import { NoiseCurve } from "./NoiseCurve";
 import { remember, useMemory, useStudio } from "./studio";
 import { SuggestionCard, useSettled, useSuggestions, useUse } from "./Suggestions";
 import { Button, Choice, Dialog, IconButton, Notice, useAction, useLoad } from "./ui";
+import { MossKreaCard } from "./MossKreaCard";
 import { TASK_WORDS } from "./words";
 import "./flows.css";
 
@@ -78,7 +79,7 @@ function Shared() {
 export function FlowsView() {
   const { l } = useTr(), { status, browseTemplates } = useStudio(), on = status.engine.state === "running";
   return <div className="xn-cu-flows">
-    <Worth /><Own />
+    <MossKreaCard /><Worth /><Own />
     <section aria-label={l("官方模板", "Official templates")}><header className="xn-cu-flows__head"><div><h3>{l("官方模板", "Official templates")}</h3><p className="xn-cu-hint">{l("ComfyUI 自己的模板库，联网读取。ControlNet、姿势、抠图、换背景这些都在里面，打开后一样可以按步骤看和改。", "ComfyUI's own library, read live: ControlNet, poses, cut-outs, backgrounds and more. Once opened they are shown and changed in stages like any other.")}</p></div>
       <Button icon={<LayoutTemplate size={14} aria-hidden="true" />} disabled={!on} title={on ? undefined : l("先让 ComfyUI 运行起来", "Get ComfyUI running first")} onClick={browseTemplates}>{l("打开模板库", "Open the library")}</Button></header></section>
     <Shared />

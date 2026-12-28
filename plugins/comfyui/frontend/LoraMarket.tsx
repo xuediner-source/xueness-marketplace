@@ -51,14 +51,14 @@ function Card({ card, here, onOpen }: { card: LoraCard; here: boolean; onOpen():
 
 function Have({ record, onOpen, onRemoved }: { record: LoraRecord; onOpen(): void; onRemoved(): void }) {
   const { l } = useTr(), { models } = useStudio(), act = useAction(), [sure, setSure] = useState(false), nameOf = (id: string): string => models?.families.find((row) => row.id === id)?.name ?? id;
-  const trust = record.trust === "reviewed" ? l("审查通过", "Passed the review") : record.trust === "signed" ? l("你签字安装", "You signed for it") : record.trust === "own" ? l("你自己练的", "Your own") : l("没审查过", "Not reviewed"), made = record.families.length ? record.families.map(nameOf).join(l("、", ", ")) : record.base;
+  const trust = record.trust === "reviewed" ? l("安全检查通过", "Passed safety check") : record.trust === "signed" ? l("自己承担风险安装", "Self-installed") : record.trust === "own" ? l("你自己练的", "Your own") : l("未做安全检查", "Not checked"), made = record.families.length ? record.families.map(nameOf).join(l("、", ", ")) : record.base;
   return <li>
     <div><strong>{record.name || record.file}</strong><small>{[made && l(`给 ${made}`, `For ${made}`), l(`强度 ${record.strength}`, `Strength ${record.strength}`), record.bytes > 0 && gigabytes(record.bytes), record.triggers.length > 0 && l(`触发词：${record.triggers.join("、")}`, `Trigger words: ${record.triggers.join(", ")}`)].filter(Boolean).join(" · ")}</small>
       <span className="xn-cu-marks"><i data-tone={record.trust === "reviewed" || record.trust === "own" ? undefined : "warn"} title={record.review ? `${record.review.model}: ${record.review.summary}` : record.signed ? record.signed.name : undefined}>{trust}</i></span>
       {act.error && <small role="alert">{act.error}</small>}</div>
     <div className="xn-cu-row">
       {sure ? <><span>{l("文件会被删掉，要移除吗？", "The file is deleted. Remove it?")}</span><Button kind="danger" busy={act.busy === "remove"} onClick={() => { void act.run("remove", async () => { await loraApi.remove(record.file); onRemoved(); }); }}>{l("移除", "Remove")}</Button><Button autoFocus onClick={() => setSure(false)}>{l("留着", "Keep it")}</Button></>
-        : <><Button onClick={onOpen}>{record.trust === "unchecked" ? l("补一次审查", "Review it now") : l("查看", "Details")}</Button>{record.source !== "local" && <IconButton label={l(`移除 ${record.name || record.file}`, `Remove ${record.name || record.file}`)} onClick={() => setSure(true)}><Trash2 size={14} aria-hidden="true" /></IconButton>}</>}
+        : <><Button onClick={onOpen}>{record.trust === "unchecked" ? l("检查安全性", "Check safety") : l("查看", "Details")}</Button>{record.source !== "local" && <IconButton label={l(`移除 ${record.name || record.file}`, `Remove ${record.name || record.file}`)} onClick={() => setSure(true)}><Trash2 size={14} aria-hidden="true" /></IconButton>}</>}
     </div>
   </li>;
 }
@@ -75,7 +75,7 @@ export function LoraMarket() {
   // A file is checked against the model it is for; one nobody knows against the model chosen above.
   const wanted = record && !opened?.card ? targets.find((row) => record.families.includes(row.id) && row.id === target.id) ?? targets.find((row) => record.families.includes(row.id)) ?? target : target;
   return <div className="xn-cu-loras">
-    <p className="xn-cu-hint">{l("LoRA 是给画图模型加的小文件，让它学会一种画风、一个角色或一样东西。这里实时连着社区，安装前会先审查。", "A LoRA is a small file that teaches a picture model a style, a character or a thing. This page asks the community live, and each one is reviewed before it is installed.")}</p>
+    <p className="xn-cu-hint">{l("LoRA 是给画图模型加的小文件，让它学会一种画风、一个角色或一样东西。这里实时连着社区，不限题材，安装前只做病毒与代码注入检查。", "A LoRA is a small file that teaches a picture model a style, a character or a thing. Live from the community with no topic limits; installation only runs virus and injection checks.")}</p>
     <div className="xn-cu-loras__bar">
       <div><span>{l("给哪个模型找", "For which model")}</span><TargetPicker targets={targets} value={target} news={found.data.news} loading={found.loading} onChange={(id) => remember({ loraTarget: id })} onRefresh={found.refresh} /></div>
       {source && target.sources.length > 1 && <Choice label={l("来源", "Source")} value={source} options={target.sources.map((id) => ({ id, label: SOURCE_NAMES[id] }))} onChange={(id) => remember({ loraSource: id })} />}

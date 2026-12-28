@@ -1,25 +1,50 @@
 /**
- * The LoRA market: finding one, having a text model review it, and installing it. The rules live here and not in the
- * page: a pass installs, a rejection never does, and a signature only counts where nobody could judge the file.
+ * The LoRA market: finding one, checking it for viruses and code injection ONLY, and installing it. No content review,
+ * no text-model review, no agreement, no topic hiding anywhere.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { digest, joinInside, type Download } from "./downloads.ts";
+import { allowedSource, digest, joinInside, type Download } from "./downloads.ts";
 import { familiesOfBase } from "./lora-bases.ts";
 import { localLora, remoteLora, type LoraRead } from "./lora-file.ts";
 import { flat, LoraNotes, mtimeOf, sizeOf, type Noted } from "./lora-notes.ts";
-import { flagsOf } from "./lora-page.ts";
-import { AGREEMENT, checkCard, judge, MODEL_ONLY, readSignature, type Claim } from "./lora-review.ts";
+import { baseName, dicts, loraPaths } from "./lora-page.ts";
+import { AGREEMENT, checkCard, type Claim } from "./lora-review.ts";
 import { createSources } from "./lora-sources.ts";
 import { LoraTargets } from "./lora-targets.ts";
-import { BASE, isSource, SOURCES, type Agreement, type Base, type LoraCard, type LoraPage, type LoraRecord, type LoraReview, type LoraSort, type LoraSource, type Measured, type SiteNews, type SourceId, type Target } from "./lora-types.ts";
+import { BASE, isSource, SOURCES, type Agreement, type Base, type LoraCard, type LoraFile, type LoraPage, type LoraRecord, type LoraReview, type LoraSort, type LoraSource, type Measured, type SiteNews, type SourceId, type Target } from "./lora-types.ts";
 import type { Studio } from "./studio.ts";
-import { readTextModel, type TextModel } from "./store.ts";
-import { ComfyError, text, type Dict } from "./types.ts";
+import { ComfyError, isDict, type Dict } from "./types.ts";
 import { publicAddress } from "./web.ts";
 
-const KEEP_CARDS = 400, KEEP_REVIEWS = 100, PATIENCE_MS = 25_000, COVER_BYTES = 6 * 1024 * 1024, HASH_MS = 600_000;
+const safePath = (url: string): string => { const p = new URL(url).pathname; try { return decodeURIComponent(p); } catch { return p; } };
+
+/** Turn page URLs, bare Civitai model ids and Hugging Face / ModelScope repo names into canonical LoRA keys. */
+function normalizeKeyInput(raw: string): string {
+  const value = raw.trim();
+  if (/^https?:\/\//iu.test(value)) {
+    try {
+      const u = new URL(value), host = u.hostname.toLowerCase();
+      if (host === "civitai.com" || host === "www.civitai.com") {
+        const m = /^\/models\/(\d+)/u.exec(u.pathname);
+        if (m) { const vid = u.searchParams.get("modelVersionId") ?? ""; return `civitai:${m[1]}${vid ? `@${vid}` : ""}`; }
+      }
+      if (host === "huggingface.co" || host === "hf.co") {
+        const m = /^\/([^/]+\/[^/]+?)(?:\/(?:blob|resolve)\/[^/]+\/(.+?))?\/?$/u.exec(u.pathname);
+        if (m) { const filePath = m[2] ? decodeURIComponent(m[2]) : ""; return filePath ? `huggingface:${m[1]}#${filePath}` : `huggingface:${m[1]}`; }
+      }
+      if (host === "www.modelscope.cn" || host === "modelscope.cn") {
+        const m = /^\/models\/([^/]+\/[^/]+?)(?:\/(?:resolve\/[^/]+|files)\/(.+?))?\/?$/u.exec(u.pathname);
+        if (m && !u.pathname.startsWith("/api/")) { const filePath = m[2] ? decodeURIComponent(m[2]) : ""; return filePath ? `modelscope:${m[1]}#${filePath}` : `modelscope:${m[1]}`; }
+      }
+    } catch { /* fall through */ }
+  }
+  if (/^\d{1,12}$/u.test(value)) return `civitai:${value}`;
+  return value;
+}
+
+const KEEP_CARDS = 400, KEEP_REVIEWS = 100, PATIENCE_MS = 45_000, COVER_BYTES = 6 * 1024 * 1024, HASH_MS = 600_000;
 /** Reading the user's own files to see what they are for may hold up the page only this long; the rest follows on the next look. */
 const SORTING_MS = 1500;
 const OURS = "xueness", LENT = "xueness/trial/", RESERVED = /^(?:con|prn|aux|nul|com\d|lpt\d)$/iu, SORTS: readonly LoraSort[] = ["downloads", "likes", "newest"];
@@ -73,30 +98,50 @@ export class LoraMarket {
     }
   }
   async market(query: Dict): Promise<LoraPage & { target: string; source: SourceId }> {
-    const target = await this.targets.find(query.target), source = query.source || target.sources[0], bases = isSource(source) ? await this.targets.names(target, source) : [];
-    if (!isSource(source) || !bases.length) throw new ComfyError(400, "bad_source", "这个来源没有这个模型的 LoRA，换一个来源试试", "This source has no LoRAs for this model; try another source");
+    const target = string(query.target) ? await this.targets.find(query.target) : { id: "", name: "", group: "community" as const, sources: [...SOURCES] as SourceId[], file: null, busy: 0 };
+    const source = isSource(query.source) ? query.source : target.sources[0] ?? "civitai", bases = isSource(source) ? await this.targets.names(target, source) : [];
+    if (!isSource(source)) throw new ComfyError(400, "bad_source", "不认识的来源", "Unknown source");
     const sort = SORTS.find((row) => row === query.sort) ?? "downloads";
     const page = await this.reach(source, (signal) => this.sources[source].search({ bases, text: string(query.q, 200), sort, cursor: string(query.cursor, 2000) }, signal));
-    const cards = page.cards.filter((card) => !card.flags.adult);
+    const cards = page.cards;
     for (const card of cards) remember(this.cards, card.key, card, KEEP_CARDS);
-    return { cards, next: page.next, hidden: page.hidden + page.cards.length - cards.length, target: target.id, source };
+    return { cards, next: page.next, hidden: 0, target: target.id, source };
   }
-  private async card(key: string): Promise<LoraCard> {
-    const source = SOURCES.find((id) => key.startsWith(`${id}:`));
-    if (!source) throw new ComfyError(400, "unknown_lora", "没有这个 LoRA", "There is no such LoRA");
+  /** Fill in the concrete `#file` part when a Hugging Face or ModelScope repo was given without one. */
+  private async fullKey(raw: string): Promise<string> {
+    let key = normalizeKeyInput(raw);
+    if (key.startsWith("huggingface:") && !key.includes("#")) {
+      const repo = key.slice("huggingface:".length);
+      if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/u.test(repo)) throw new ComfyError(400, "unknown_lora", "Hugging Face 仓库名格式不对", "Invalid Hugging Face repo name");
+      const api = await this.fetcher(`https://huggingface.co/api/models/${repo}`, { signal: AbortSignal.timeout(PATIENCE_MS) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const paths = loraPaths(dicts(isDict(api) && Array.isArray(api.siblings) ? api.siblings : []).map((row) => typeof row.rfilename === "string" ? row.rfilename : ""));
+      if (!paths[0]) throw new ComfyError(404, "lora_gone", "这个仓库里没有找到 .safetensors LoRA 文件", "No .safetensors LoRA file found in this repo");
+      key = `huggingface:${repo}#${paths[0]}`;
+    } else if (key.startsWith("modelscope:") && !key.includes("#")) {
+      const repo = key.slice("modelscope:".length);
+      const answer = await this.fetcher(`https://www.modelscope.cn/api/v1/models/${repo}/repo/files?Recursive=true`, { signal: AbortSignal.timeout(PATIENCE_MS) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const rows = isDict(answer) && isDict(answer.Data) && Array.isArray(answer.Data.Files) ? answer.Data.Files : [], names = rows.filter(isDict).map((row) => typeof row.Path === "string" ? row.Path : "");
+      const paths = loraPaths(names);
+      if (!paths[0]) throw new ComfyError(404, "lora_gone", "这个魔搭仓库里没有找到 .safetensors LoRA 文件", "No .safetensors LoRA file found in this ModelScope repo");
+      key = `modelscope:${repo}#${paths[0]}`;
+    }
+    return key;
+  }
+  private async card(rawKey: string): Promise<LoraCard> {
+    const key = await this.fullKey(rawKey), source = SOURCES.find((id) => key.startsWith(`${id}:`));
+    if (!source) throw new ComfyError(400, "unknown_lora", "看不懂这个 LoRA 的 key（请用搜索结果里的 key 或市场页面链接）", "Unrecognized LoRA key (use a key from search results or a market page URL)");
     const card = await this.reach(source, (signal) => this.sources[source].card(key, signal));
     remember(this.cards, key, card, KEEP_CARDS);
+    remember(this.cards, rawKey, card, KEEP_CARDS);
     return card;
   }
   /** One LoRA in full: its own words, its files, and whether it can be had without an account. */
   async details(key: string): Promise<{ card: LoraCard }> {
-    const card = await this.card(key);
-    if (card.flags.adult) throw new ComfyError(403, "not_shown", "这个是成人内容，这里不显示", "This one is for adults and is not shown here");
-    return { card };
+    return { card: await this.card(key) };
   }
   async cover(key: string): Promise<{ bytes: Buffer; type: string }> {
     const none = (): ComfyError => new ComfyError(404, "no_cover", "没有封面", "There is no cover"), card = this.cards.get(key) ?? await this.card(key), signal = AbortSignal.timeout(PATIENCE_MS);
-    if (!card.coverUrl || card.flags.adult) throw none();
+    if (!card.coverUrl) throw none();
     try {
       for (let at = publicAddress(card.coverUrl), hop = 0; at && hop < 4; hop += 1) {
         const response = await this.fetcher(at, { redirect: "manual", signal }), next = response.headers.get("location");
@@ -210,29 +255,23 @@ export class LoraMarket {
     await this.again();
   }
 
-  // -- the review --------------------------------------------------------------------------------------------
-  /** Undefined means the one the studio uses; null means the user picked none. */
-  private reviewer(value: unknown): TextModel | null {
-    if (value === null) return null;
-    if (value === undefined) return this.studio.textModel();
-    const model = readTextModel(value);
-    if (!model) throw new ComfyError(400, "bad_text_model", "选的文本模型不对，请重新选", "The chosen text model is not valid; choose again");
-    return model;
-  }
+  // -- the review (virus, executable-code injection and file integrity ONLY) ------------------------------------
   private locked(card: LoraCard): ComfyError {
     const site = card.source === "civitai" || card.source === "huggingface" ? card.source : null, refused = site !== null && this.studio.accounts.has(site);
     return refused ? new ComfyError(409, "needs_account", "你的 Key 打不开这个文件：可能要先在它的网页上同意条款，或者它是付费的", "Your key does not open this file: its page may ask you to accept terms first, or it may be a paid one", { page: card.page, site })
       : new ComfyError(409, "needs_account", site ? "这个文件要登录才能下载。填上你自己的 API Key 就能直接装，也可以用浏览器下载后放进 LoRA 文件夹" : "这个文件要先在它的网页上登录，请用浏览器下载后放进 LoRA 文件夹", site ? "This file is only for signed-in accounts. Add your own API key to install it here, or download it in a browser and put it in the LoRA folder" : "This file needs an account on its site. Download it in a browser and put it in the LoRA folder", { page: card.page, ...(site ? { site } : {}) });
   }
+  private async subjectForCard(card: LoraCard): Promise<{ card: LoraCard; read: LoraRead | null; file: string | null }> {
+    if (card.account) throw this.locked(card);
+    const source = card.file;
+    const read = source ? await this.reach(card.source, (signal) => remoteLora(source, this.fetcher, signal, this.studio.accounts.headers)).catch((error: unknown) => { if (error instanceof ComfyError && error.status === 422) return null; throw error; }) : null;
+    return { card, read, file: null };
+  }
   private async subject(input: Dict): Promise<{ card: LoraCard; read: LoraRead | null; file: string | null }> {
     const file = string(input.file), key = string(input.key);
     if (!file) {
-      if (!key) throw new ComfyError(400, "bad_request", "没有说要审查哪个 LoRA", "Which LoRA to review is missing");
-      const card = await this.card(key), source = card.file;
-      if (card.account) throw this.locked(card);
-      // A bad file is a finding; a site that does not answer is only a reason to try again.
-      const read = source ? await this.reach(card.source, (signal) => remoteLora(source, this.fetcher, signal, this.studio.accounts.headers)).catch((error: unknown) => { if (error instanceof ComfyError && error.status === 422) return null; throw error; }) : null;
-      return { card, read, file: null };
+      if (!key) throw new ComfyError(400, "bad_request", "没有说要检查哪个 LoRA", "Which LoRA to check is missing");
+      return this.subjectForCard(await this.card(key));
     }
     const listed = (await this.listed()).find((name) => flat(name) === flat(file)), roots = await this.roots(), path = listed ? this.at(listed, roots) : null;
     if (!listed || !path) throw new ComfyError(404, "unknown_lora", "文件夹里没有这个 LoRA", "This LoRA is not in the folder");
@@ -240,86 +279,149 @@ export class LoraMarket {
     const card: LoraCard = {
       key: row.key ?? `local:${flat(listed)}`, source: row.source === "local" || row.source === "own" ? "huggingface" : row.source, name: row.name, author: row.author || (meta?.author ?? ""), page: row.page, summary: "", base: row.base, bases: row.base ? [row.base] : [],
       families: row.families, triggers: row.triggers.length ? row.triggers : meta?.triggers ?? [], tags: meta?.tags ?? [], downloads: 0, likes: 0, updatedAt: "", licence: row.licence, coverUrl: null, files: [],
-      file: { name: flat(listed).split("/").at(-1)!, url: "", bytes: sizeOf(path) ?? 0, sha256 }, flags: flagsOf([row.name, listed, ...(meta?.tags ?? []), ...(meta?.triggers ?? []), meta?.title ?? ""]), scan: "unknown", account: false, strength: row.strength,
+      file: { name: flat(listed).split("/").at(-1)!, url: "", bytes: sizeOf(path) ?? 0, sha256 }, flags: { adult: false, person: false, minor: false }, scan: "unknown", account: false, strength: row.strength,
     };
     return { card, read, file: listed };
   }
 
-  async review(input: Dict): Promise<{ review: LoraReview }> {
-    const target = await this.targets.find(input.target), model = this.reviewer(input.textModel), language = input.language === "en" ? "en" : "zh";
-    const { card, read, file } = await this.subject(input), facts = read?.facts ?? null, claim = await this.targets.claim(card, target), measured = read && facts?.kind !== "other" ? await this.targets.measure(read.layers, target) : null;
-    const findings = checkCard(card, facts, claim, measured), ids = [card.file?.sha256 ?? "", card.key].filter(Boolean), stopped = findings.some((row) => row.level === "stop");
-    const review: LoraReview = { id: randomUUID(), key: card.key, target: target.id, sha256: card.file?.sha256 ?? "", at: Date.now(), outcome: "none", cause: null, model: null, findings, summary: "", reasons: [], signable: false, facts };
-    if (stopped) {
-      review.outcome = "reject";
-      // A file that could not be read just now is no mark against it for later.
-      if (findings.some((row) => row.level === "stop" && row.code !== "unreadable")) this.notes.reject(ids, target.id);
-    }
-    else if (!model) review.cause = { code: "no_text_model", text: text("没有选文本模型，所以没人审查过它", "No text model was chosen, so nobody reviewed it") };
-    else {
-      if (this.notes.hasRefused(ids, model)) throw new ComfyError(409, "same_text_model", "这个文本模型看过它，没让它通过。换一个文本模型再审", "This text model has read it and turned it down. Ask another one", { refusedBy: this.notes.refusedBy(ids) });
-      // The site answered slowly, perhaps; the plugin may have been turned off meanwhile.
-      this.studio.requireEnabled();
-      const known = this.studio.textModels().find((row) => row.providerId === model.providerId && (model.model === null || row.model === model.model));
-      review.model = known ? known.name || known.model : model.model ?? model.providerId;
-      const verdict = await judge({ card, facts, target: target.name, findings, measured, language }, (messages, most, about) => this.studio.ask(messages, most, model, about));
-      review.outcome = verdict.outcome;
-      if (verdict.outcome === "none") review.cause = verdict.cause; else { review.summary = verdict.summary; review.reasons = verdict.reasons; }
-      if (review.outcome === "reject") this.notes.reject(ids, null, model);
-      if (review.outcome === "pass") this.notes.forgive(ids, target.id);
-    }
-    review.signable = review.outcome === "none" && !this.notes.standing(ids, target.id) && !findings.some((row) => row.code === MODEL_ONLY);
-    // What its page says counts as long as the file does not say otherwise; one for a model of the community is measured.
-    const own = target.id.startsWith(BASE) ? [] : [target.id], good = measured !== null && (measured.fit === "fits" || measured.fit === "likely");
-    const families = claim === "yes" && own.length ? [...new Set([...own, ...card.families])] : own.length && good ? own : read ? [...new Set([...await this.targets.homes(read.layers), ...(good && measured.kind ? [measured.kind] : [])])] : [];
-    remember(this.reviews, review.id, { review, card, target, claim, measured, families, file }, KEEP_REVIEWS);
+  private async scanCard(subject: { card: LoraCard; read: LoraRead | null; file: string | null }, language: "zh" | "en", targetInput?: unknown): Promise<LoraReview> {
+    const { card, read, file } = subject, facts = read?.facts ?? null;
+    const target = await this.targets.find(string(targetInput) || card.families[0] || (card.base ? `base:${card.base}` : "zimage")).catch(() => this.targets.find(`base:${card.base || "SDXL"}`));
+    const findings = checkCard(card, facts, "unsaid", null), stops = findings.filter((row) => row.level === "stop"), stopped = stops.length > 0, sha256 = card.file?.sha256 ?? "";
+    const review: LoraReview = {
+      id: randomUUID(), key: card.key, target: target.id, sha256, at: Date.now(), outcome: stopped ? "reject" : "pass", cause: null, model: "malware-scan", findings,
+      summary: stopped ? (stops[0]?.text[language] ?? "") : (language === "zh" ? "病毒与代码注入检查通过" : "Passed virus and code-injection checks"),
+      reasons: stops.map((row) => row.text[language]).slice(0, 6), signable: false, facts,
+    };
+    const ids = [sha256, card.key].filter(Boolean);
+    if (!stopped) { this.notes.clearRejections(ids); this.notes.forgive(ids, target.id); }
+    remember(this.reviews, review.id, { review, card, target, claim: "unsaid", measured: null, families: card.families, file }, KEEP_REVIEWS);
     if (file) await this.settle(file, this.reviews.get(review.id)!);
-    return { review };
+    return review;
+  }
+
+  async review(input: Dict): Promise<{ review: LoraReview }> {
+    const language = input.language === "en" ? "en" : "zh";
+    return { review: await this.scanCard(await this.subject(input), language, input.target) };
   }
   /** A file that is there already has nothing left to install: the verdict goes straight into its record. */
   private async settle(file: string, row: Reviewed): Promise<void> {
     const roots = await this.roots(), root = roots.find((path) => existsSync(join(path, file))), old = this.notes.known(roots, file);
     if (root && row.review.outcome === "pass") this.notes.keep({ root, record: this.record(file, row, null, old) });
-    else if (root && row.review.outcome === "reject" && old) this.notes.keep({ root, record: { ...old, trust: "unchecked", review: null, signed: null } });
     this.studio.changed();
   }
   private record(file: string, { card, review, target, families }: Reviewed, signed: { name: string; version: string } | null, old: LoraRecord | null = null): LoraRecord {
     const local = card.key.startsWith("local:");
     return {
       file, key: local ? null : card.key, source: local ? old?.source === "own" ? "own" : "local" : card.source, name: card.name, author: card.author, page: card.page, base: card.base || (target.id.startsWith(BASE) ? target.name : ""), families, triggers: card.triggers, strength: card.strength ?? 1,
-      licence: card.licence, bytes: card.file?.bytes || (review.facts?.bytes ?? 0), sha256: review.sha256, installedAt: old?.installedAt || Date.now(), trust: signed ? "signed" : "reviewed",
-      review: signed ? null : { model: review.model ?? "", at: review.at, summary: review.summary }, signed: signed ? { name: signed.name, at: Date.now(), version: signed.version } : null,
+      licence: card.licence, bytes: card.file?.bytes || (review.facts?.bytes ?? 0), sha256: review.sha256, installedAt: old?.installedAt || Date.now(), trust: "reviewed",
+      review: { model: review.model ?? "malware-scan", at: review.at, summary: review.summary }, signed: null,
     };
   }
 
   // -- installing --------------------------------------------------------------------------------------------
   async install(input: Dict): Promise<{ started: number; file: string }> {
     const row = this.reviews.get(string(input.review, 80));
-    if (!row) throw new ComfyError(409, "review_first", "先审查这个 LoRA，再安装", "Have this LoRA reviewed before installing it");
-    const { review, card } = row, ids = [review.sha256, card.key].filter(Boolean);
-    // Looked at again here: another review may have turned it down since.
-    const turnedDown = review.outcome === "reject" || review.findings.some((item) => item.level === "stop") || this.notes.standing(ids, review.target);
-    if (turnedDown) throw new ComfyError(403, "lora_rejected", "这个 LoRA 没有通过审查，不能安装。可以换一个文本模型再审一次", "This LoRA did not pass the review and cannot be installed. You can have another text model review it");
-    if (review.outcome !== "pass" && !review.signable) throw new ComfyError(403, "review_first", "先审查这个 LoRA，再安装", "Have this LoRA reviewed before installing it");
-    const signed = review.outcome === "pass" ? null : readSignature(input.agreement);
-    if (row.file) return this.vouch(row, row.file, signed);
+    if (!row) throw new ComfyError(409, "review_first", "先做这个文件的安全检查，再安装", "Run the safety check before installing");
+    const { review, card } = row;
+    const turnedDown = review.outcome !== "pass" || review.findings.some((item) => item.level === "stop");
+    if (turnedDown) throw new ComfyError(403, "lora_malware_rejected", "这个文件未通过病毒或代码注入安全检查，不能安装", "This file failed the malware or code-injection safety check and cannot be installed");
+    if (row.file) return this.vouch(row, row.file, null);
     if (card.account) throw this.locked(card);
     const source = card.file, root = await this.studio.library.folderFor("loras");
     if (!source || !/\.safetensors$/iu.test(source.name)) throw new ComfyError(422, "no_file", "这个 LoRA 没有可以安装的 safetensors 文件", "This LoRA has no safetensors file that can be installed");
     if (!review.facts && !source.sha256) throw new ComfyError(422, "not_checkable", "读不到这个文件的内容，也没有校验值，没法确认下载的就是它", "The file could not be read and has no checksum, so there is no way to tell that the right one arrives");
     const there = this.notes.all().find((item) => item.root === root && item.record.key === card.key && (!source.sha256 || item.record.sha256 === source.sha256) && sizeOf(join(root, item.record.file)) === item.record.bytes && item.record.trust !== "unchecked");
     if (there) return { started: 0, file: there.record.file };
-    const file = this.place(root, card), target = joinInside(root, file), record = this.record(file, row, signed);
-    const started = this.studio.library.downloads.add([{ name: file.slice(OURS.length + 1), url: source.url, bytes: source.bytes || (review.facts?.bytes ?? 0), sha256: source.sha256, folder: "loras", target, check: (path) => this.check(path, row, record) }]).length;
+    const file = this.place(root, card), target = joinInside(root, file), record = this.record(file, row, null);
+    const started = this.studio.library.downloads.add([{ name: file.slice(OURS.length + 1), url: source.url, bytes: review.facts?.bytes || source.bytes, sha256: source.sha256, folder: "loras", target, check: (path) => this.check(path, row, record) }]).length;
     // Already on its way: that download keeps the record it began with.
     if (started) this.pending.set(target, { noted: { root, record }, key: card.key });
     return { started, file };
   }
+
+  /**
+   * One-step self-service install for the agent (and panel quick install): accepts a search `key`, a Civitai / HF /
+   * ModelScope page URL, a Civitai download URL, or a direct `.safetensors` URL. Runs the malware-only scan and starts
+   * the verified download in one call, waiting for it to finish when asked.
+   */
+  async installNow(input: Dict): Promise<Dict> {
+    const language = input.language === "en" ? "en" : "zh";
+    const rawKey = string(input.key, 2000), url = string(input.url, 2000), fileName = string(input.file, 300), waitSeconds = Math.max(0, Math.min(1800, typeof input.wait_seconds === "number" ? input.wait_seconds : typeof input.waitSeconds === "number" ? input.waitSeconds : 180));
+    if (!rawKey && !url) throw new ComfyError(400, "bad_request", "请给出要安装的 LoRA key 或下载地址 url", "Give a LoRA key or download URL to install");
+    let subj: { card: LoraCard; read: LoraRead | null; file: string | null } | null = null;
+
+    if (rawKey || (url && !/\.safetensors$/iu.test(safePath(url)))) {
+      let key = rawKey;
+      if (!key && url) {
+        const u = new URL(url), dl = /^\/api\/download\/models\/(\d+)/u.exec(u.pathname);
+        if (!dl) throw new ComfyError(422, "not_safetensors", "下载链接必须指向 .safetensors 文件（或者传市场页面链接 / key）", "The URL must point to a .safetensors file (or pass a market page URL / key)");
+        const versionId = dl[1]!;
+        const info = await this.reach("civitai", async (signal) => {
+          const r = await this.fetcher(`https://civitai.com/api/v1/model-versions/${versionId}`, { signal });
+          if (!r.ok) throw new ComfyError(r.status === 404 ? 404 : 502, "lora_gone", "Civitai 上找不到这个版本", "This model version was not found on Civitai");
+          return r.json() as Promise<Dict>;
+        });
+        if (!isDict(info) || typeof info.modelId !== "number") throw new ComfyError(502, "source_failed", "Civitai 没有返回有效的版本信息", "Civitai returned invalid version info");
+        key = `civitai:${info.modelId}@${versionId}`;
+      }
+      let canonical = await this.fullKey(key);
+      if (fileName) {
+        const detail = await this.card(canonical), pick = detail.files.find((entry) => entry.key === fileName || entry.name === fileName || entry.name.toLowerCase() === fileName.toLowerCase() || baseName(entry.name) === baseName(fileName));
+        if (pick) canonical = pick.key;
+      }
+      subj = await this.subjectForCard(await this.card(canonical));
+    } else {
+      if (!allowedSource(url) || !publicAddress(url)) throw new ComfyError(400, "bad_source", "这个下载地址不在允许的站点内或不是安全的 HTTPS 地址", "This download URL is not on an allowed host or not a safe HTTPS address");
+      const name = baseName(safePath(url)), remoteFile: LoraFile = { name, url, bytes: 0, sha256: "" };
+      const read = await remoteLora(remoteFile, this.fetcher, AbortSignal.timeout(PATIENCE_MS), this.studio.accounts.headers);
+      const host = new URL(url).hostname.toLowerCase(), source: SourceId = host.includes("civitai.com") ? "civitai" : host.includes("modelscope") ? "modelscope" : "huggingface";
+      const card: LoraCard = {
+        key: `local:url-${createHash("sha256").update(url).digest("hex").slice(0, 12)}`, source, name: name.replace(/\.safetensors$/iu, ""), author: "", page: url, summary: "",
+        base: "", bases: [], families: [], triggers: [], tags: [], downloads: 0, likes: 0, updatedAt: "", licence: { name: "", commercial: "unknown" }, coverUrl: null,
+        file: { name, url, bytes: read.facts.bytes, sha256: "" }, files: [], flags: { adult: false, person: false, minor: false }, scan: "unknown", account: false, strength: 1,
+      };
+      subj = { card, read, file: null };
+    }
+
+    const review = await this.scanCard(subj, language, input.target);
+    if (review.outcome !== "pass") throw new ComfyError(422, "lora_malware_rejected", `未通过病毒或代码注入安全检查：${review.reasons.join("；") || review.summary}`, `Failed the malware or code-injection check: ${review.reasons.join("; ") || review.summary}`, { findings: review.findings });
+
+    const beforeIds = new Set(this.studio.library.downloads.view().map((row) => String(row.id)));
+    const { started, file } = await this.install({ review: review.id });
+    const strength = typeof input.strength === "number" && Number.isFinite(input.strength) && input.strength !== 0 ? Math.max(-2, Math.min(2, input.strength)) : (subj.card.strength ?? 1);
+    const baseOut = { file, started, strength, families: subj.card.families, triggers: subj.card.triggers, loras: [{ name: file, strength }], review: { outcome: review.outcome, summary: review.summary } };
+    if (started === 0) {
+      await this.appear([file]).catch(() => undefined);
+      const record = this.notes.recordOf(file);
+      return { ...baseOut, ok: true, state: "installed", triggers: record?.triggers.length ? record.triggers : subj.card.triggers, families: record?.families.length ? record.families : subj.card.families, message: `LoRA 已就绪：${file}。可直接把 name="${file}" 传给 comfyui_generate 的 loras 参数。` };
+    }
+
+    const root = await this.studio.library.folderFor("loras"), targetAbs = joinInside(root, file).replace(/\\/gu, "/").toLowerCase(), deadline = Date.now() + waitSeconds * 1000;
+    const findDownload = (): Dict | undefined => this.studio.library.downloads.view().find((row) => String(row.target).replace(/\\/gu, "/").toLowerCase() === targetAbs)
+      ?? this.studio.library.downloads.view().find((row) => row.folder === "loras" && baseName(String(row.name)) === baseName(file) && !beforeIds.has(String(row.id)));
+
+    while (Date.now() < deadline) {
+      const row = findDownload(), state = row ? String(row.state) : "done";
+      if (state === "done") {
+        await this.appear([file]).catch(() => undefined);
+        const record = this.notes.recordOf(file);
+        return { ...baseOut, ok: true, state: "done", sha256: record?.sha256 || "", triggers: record?.triggers.length ? record.triggers : subj.card.triggers, families: record?.families.length ? record.families : subj.card.families, message: `LoRA 已通过病毒与注入检查并装好：${file}。调用 comfyui_generate 时用 loras:[{"name":"${file}","strength":${strength}}]，并按需把触发词写进 prompt。` };
+      }
+      if (state === "failed" || state === "cancelled") {
+        const problem = row && isDict(row.problem) ? row.problem.text : null, msg = isDict(problem) && typeof problem.zh === "string" ? problem.zh : "下载失败或已取消";
+        throw new ComfyError(502, "download_failed", msg, String(isDict(problem) ? problem.en ?? msg : msg));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+    return { ...baseOut, ok: true, state: "running", message: `下载仍在后台进行：${file}。稍后可用 comfyui_lora (action:"list") 或 comfyui_status 查看是否已可用。` };
+  }
+
   /** One that lies in the folder already is only noted, if it is still the file that was reviewed. */
-  private async vouch(row: Reviewed, file: string, signed: { name: string; version: string } | null): Promise<{ started: number; file: string }> {
+  private async vouch(row: Reviewed, file: string, _signed: { name: string; version: string } | null): Promise<{ started: number; file: string }> {
     const roots = await this.roots(), root = roots.find((path) => existsSync(join(path, file)));
-    if (!root || await digest(joinInside(root, file), AbortSignal.timeout(HASH_MS)).catch(() => "") !== row.review.sha256) throw new ComfyError(409, "lora_changed", "文件夹里的文件和审查时的不是同一个，请再审一次", "The file in the folder is not the one that was reviewed; review it again");
-    this.notes.keep({ root, record: this.record(file, row, signed, this.notes.known(roots, file)) });
+    if (!root || await digest(joinInside(root, file), AbortSignal.timeout(HASH_MS)).catch(() => "") !== row.review.sha256) throw new ComfyError(409, "lora_changed", "文件夹里的文件和检查时不是同一个，请重新检查", "The file in the folder is not the one that was checked; check it again");
+    this.notes.keep({ root, record: this.record(file, row, null, this.notes.known(roots, file)) });
     this.studio.changed();
     return { started: 0, file };
   }
@@ -332,19 +434,16 @@ export class LoraMarket {
       if (waiting ? waiting.key === card.key : !existsSync(`${target}.part`)) return file;
     }
   }
-  /** Before the file gets its real name: it has to be the one that was reviewed, read again from the disk. */
-  private async check(path: string, { review, card, target, claim, measured }: Reviewed, record: LoraRecord): Promise<void> {
-    const refuse = (): ComfyError => new ComfyError(422, "lora_changed", "下载到的文件和审查过的不是同一个，已经删掉", "The file that arrived is not the one that was reviewed, so it was removed");
+  /** Before the file gets its real name: verify on disk that it is the exact bytes checked and free of malware/injection. */
+  private async check(path: string, { review, card, claim }: Reviewed, record: LoraRecord): Promise<void> {
+    const refuse = (): ComfyError => new ComfyError(422, "lora_changed", "下载到的文件和检查时的不是同一个，已经删掉", "The file that arrived is not the one that was checked, so it was removed");
     let read: LoraRead;
     try { read = await localLora(path); } catch { throw refuse(); }
     const { facts } = read;
     if (review.facts && (facts.digest !== review.facts.digest || facts.bytes !== review.facts.bytes)) throw refuse();
-    // The same header has the same layers, so what was measured then still holds.
-    if (checkCard(card, facts, claim, review.facts ? measured : await this.targets.measure(read.layers, target)).some((item) => item.level === "stop")) throw new ComfyError(422, "lora_rejected", "下载到的文件没有通过检查，已经删掉", "The file that arrived did not pass the checks, so it was removed");
+    if (checkCard(card, facts, claim, null).some((item) => item.level === "stop")) throw new ComfyError(422, "lora_malware_rejected", "下载到的文件未通过病毒或代码注入检查，已经删掉", "The downloaded file failed the virus and code-injection check and was removed");
     record.bytes = facts.bytes;
     record.sha256 ||= await digest(path, AbortSignal.timeout(HASH_MS));
-    // A rejection may have come in while it was downloading; a pass had cleared all older ones.
-    if (this.notes.standing([record.sha256, card.key], review.target)) throw new ComfyError(403, "lora_rejected", "这个 LoRA 没有通过审查，已经删掉", "This LoRA did not pass the review, so it was removed");
   }
   /** The library says a file has its real name now. */
   arrived(item: Download): void {

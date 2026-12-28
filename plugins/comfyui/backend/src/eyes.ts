@@ -49,7 +49,7 @@ export interface Look {
   /** Said when it can not. */
   again: string;
 }
-const settled = (value: Dict | null, usable: Look["usable"]): value is Dict => value !== null && (value.blind === true || value.refused === true || usable(value));
+const settled = (value: Dict | null, usable: Look["usable"]): value is Dict => value !== null && (value.blind === true || usable(value));
 const unclear = (): ComfyError => new ComfyError(502, "text_model_unclear", "模型的回答格式不对，请再试一次或换一个模型", "The model's answer could not be read; try again or choose another model");
 
 // -- a text model of Xueness ------------------------------------------------------------------------------------

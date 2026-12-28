@@ -78,6 +78,12 @@ export class LoraNotes {
     book.rejected = [...book.rejected.filter((id) => !rows.includes(id)), ...rows];
     this.save();
   }
+  /** Forget every remembered rejection for these ids (used when a file passes malware-only review). */
+  clearRejections(ids: readonly string[]): void {
+    const book = this.book(), keep = (entry: string): boolean => !ids.some((id) => entry === id || entry.startsWith(`${id}|`)), left = book.rejected.filter(keep);
+    const by = Object.fromEntries(Object.entries(book.by).filter(([id]) => !ids.includes(id)));
+    book.rejected = left; book.by = by; this.save();
+  }
   forgive(ids: readonly string[], target: string): void {
     const book = this.book(), left = book.rejected.filter((id) => !ids.some((own) => id === own || id === `${own}|${target}`));
     if (left.length !== book.rejected.length) { book.rejected = left; for (const id of ids) delete book.by[id]; this.save(); }

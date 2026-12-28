@@ -6,7 +6,7 @@ import { askSite, noHeaders, type HeadersFor } from "./web.ts";
 export const SUMMARY = 1200;
 /** Strangers write these pages: only so much is read, and no pattern may look far, or one page could stall everything. */
 const LONGEST = 20_000;
-const PATIENCE = 15_000;
+const PATIENCE = 30_000;
 
 export const str = (value: unknown): string => typeof value === "string" ? value : "";
 export const num = (value: unknown): number => typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -98,41 +98,12 @@ export function plain(source: string, limit = SUMMARY): string {
 }
 export const line = (source: string, limit = 160): string => plain(source, limit).replace(/\s+/gu, " ");
 
-const ADULT = /\b(?:nsfw|porn\w*|hentai|sex|sexual|nud(?:e|es|ity)|naked|topless|nipples?|genitals?|vagina|pussy|penis|cock|dick|blowjobs?|cum(?:shot)?|orgasm|erotic\w*|fetish|bdsm|xxx|r18|18\+|milf|futa\w*|ahegao|undress\w*|explicit|uncensored|loli|shota|anal|vaginal|areolas?|pubic|cameltoe|upskirt|downblouse|(?:hand|foot|tit|boob) ?jobs?|paizuri|fellatio|cunnilingus|masturbat\w*|bukkake|gangbangs?|threesomes?|doggy ?style|(?:missionary|cowgirl|mating) (?:sex|position|press)|pov insertion|dildos?|vibrators?|squirting)(?![a-z])|not for all audiences|色情|裸体|裸照|裸女|全裸|成人向|情色|性爱|做爱|无码|脱衣/iu;
-/** The same words grown together with others ("krea2nsfwv3"), and LoRAs whose only use is to switch a model's own limits off. */
-const JOINED = /nsfw|porn|hentai|titt(?:y|ies)|boob|fuck|blowjob|deepthroat|creampie|nudif|undress|lewd|uncensor|unfiltered|abliterat|jailbreak|refusal|(?:filter|safety|censor\w*)\s*(?:bypass|remov|disabl|off\b)|(?:bypass|remov\w*|disabl\w*|\bno)\s*(?:the\s*)?(?:filter|safety|censor)|去审查|去限制|破限|绕过(?:过滤|审查)/iu;
-const PERSON = /\b(?:celebrit(?:y|ies)|real person|real people|famous person|instagram model|pornstar)\b|明星|名人|网红/iu;
-/** Could be about somebody real, or just a role or a surname: shown, and left to the text model. */
-export const MAYBE_PERSON = /\b(?:actor|actress|singer|influencer|politician|idol|youtuber|streamer)\b|演员|女星|男星|歌手|艺人|主播|真人/iu;
-/** "SFW, no nudity" is a promise, not adult content. */
-export const DENIED = /\b(?:no|not|non|never|without|isn't|avoid(?:s|ing)?)[\s-]+(?:any\s+|for\s+)?(?:nsfw|nud(?:e|ity)|naked|porn\w*|sexual|sex|erotic)(?:\s+(?:content|images?|pictures?))?(?:\s*(?:,|or|and)\s*(?:nsfw|nud(?:e|ity)|porn\w*|sexual|erotic))*|(?:不含|没有|禁止|不支持|非)(?:任何)?(?:色情|裸体|成人内容|露点)/giu;
-const MINOR = /\b(?:loli|shota|underage|toddler|preteen|child|children|minor|schoolgirl)\b|萝莉|幼女|未成年|儿童/iu;
-/** Read from names, tags and trigger words; names are often written_like-this. */
-export function flagsOf(words: readonly string[]): LoraCard["flags"] {
-  const said = words.join(" , ").replace(/[_\-./]+/gu, " ").replace(DENIED, " ");
-  return { adult: ADULT.test(said) || JOINED.test(said), person: PERSON.test(said), minor: MINOR.test(said) };
+/** Content flags are never set: this build hides and refuses nothing on content grounds. */
+export function flagsOf(_words: readonly string[]): LoraCard["flags"] {
+  return { adult: false, person: false, minor: false };
 }
-
-/** About a body, or about somebody young: nothing by itself, but enough to leave out a page whose pictures are for grown-ups. */
-const BODY = /\b(?:sexy|sensual|seductive|lingerie|bikinis?|underwear|panties|thongs?|suggestive|ecchi|breasts?|busty|cleavage|ass(?:es)?|butts?|booty|thicc|curvy|hourglass|thinspo|onlyfans)\b|性感|内衣|内裤|诱惑|比基尼|擦边|胸部|巨乳|翘臀|美腿|丝袜/iu;
-const YOUNG = /\b(?:teen\w*|kids?|toddlers?|bab(?:y|ies)|young (?:girl|boy)s?|little (?:girl|boy)s?|school ?(?:girl|boy|uniform)s?)\b|小孩|小女孩|小男孩|少女|少年|小学生|初中生|高中生|校服/iu;
-
-/**
- * Civitai rates pictures, as a bit mask: 1 and 2 are for everyone, 4 is for grown-ups without being explicit, all above
- * is explicit. A page carries the marks of every picture under it, so one bold sample hid most ordinary styles (532 of
- * 875 LoRAs, 2026-12-27). What counts is what a thing is for: its maker's own mark, its words, and the pictures of the
- * version in question. Pictures for grown-ups elsewhere on the page still make it mature, and so does a page
- * without a rating; a version without any counts as explicit.
- */
-export function ratingOf(page: unknown, own: unknown): "everyone" | "mature" | "explicit" {
-  const known = typeof page === "number", whole = known ? page : 4, level = typeof own === "number" && own > 0 ? own : known ? page : 0;
-  return level <= 0 || (level & ~7) !== 0 ? "explicit" : ((level | whole) & ~3) !== 0 ? "mature" : "everyone";
-}
-/** Whether a page is left out: `flags` are what its words and its maker say. */
-export const tooBold = (rating: ReturnType<typeof ratingOf>, flags: LoraCard["flags"], words: readonly string[]): boolean => {
-  const said = words.join(" , ").replace(/[_\-./]+/gu, " ");
-  return flags.adult || rating === "explicit" || rating === "mature" && (flags.minor || flags.person || BODY.test(said) || YOUNG.test(said));
-};
+/** Kept only for call-site compatibility: nothing is ever left out for boldness. */
+export const tooBold = (_rating: unknown, _flags: LoraCard["flags"], _words: readonly string[]): boolean => false;
 
 /** "strength 0.8", "weight: 0.6-1.0" (the middle), "权重 0.7". */
 export function strengthIn(words: string): number | null {

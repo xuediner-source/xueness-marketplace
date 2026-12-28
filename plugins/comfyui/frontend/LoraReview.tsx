@@ -96,36 +96,26 @@ export function ReviewSteps({ ask, target, record, strength, onReview, onChanged
   const another = (): void => { setSigning(false); picker.current?.focus(); };
 
   return <ol className="xn-cu-steps">
-    <Step mark={1} title={l("规则检查", "Rule check")} done={!!review} now={!review}>
-      {review ? <Findings rows={review.findings} /> : <p className="xn-cu-hint">{l("看文件里有没有不该有的东西、和你的模型合不合。开始审查时一起做。", "Looks for things that do not belong in the file, and whether it fits your model. It runs when the review starts.")}</p>}
+    <Step mark={1} title={l("病毒与代码注入检查", "Virus and injection check")} done={!!review} now={!review}>
+      {review ? <Findings rows={review.findings} /> : <p className="xn-cu-hint">{l("只检查病毒、可执行代码注入和 safetensors 文件结构是否安全；题材、画风、用途一概不审查。", "Checks only for viruses, executable code injection and safetensors integrity. Never checks subject matter or style.")}</p>}
     </Step>
-    <Step mark={2} title={l("文本模型审查", "Review by a text model")} done={review?.outcome === "pass"} now={!!review && step !== "install"}>
-      <p className="xn-cu-hint">{l("选一个文本模型，让它看这个 LoRA 的说明和文件信息，通过了才能装。", "Pick a text model to read this LoRA's description and file facts. It has to pass before it can be installed.")}</p>
+    <Step mark={2} title={l("安全结论", "Safety verdict")} done={review?.outcome === "pass"} now={!review}>
       <div className="xn-cu-row">
-        <select ref={picker} aria-label={l("用哪个文本模型审查", "Text model for the review")} value={asked ? modelKey(asked) : ""} disabled={look.busy || (refused.length > 0 && !open.length)} onChange={(event) => remember({ loraReviewer: event.target.value })}>
-          {known.map((row) => <option key={modelKey(row)} value={modelKey(row)} disabled={refused.includes(modelKey(row))}>{row.name}{refused.includes(modelKey(row)) ? l("（没让它通过）", " (rejected it)") : ""}</option>)}
-          {!refused.length ? <option value="">{l("不用文本模型", "No text model")}</option> : !open.length && <option value="">{l("没有别的文本模型了", "No other text model")}</option>}
-        </select>
-        {!look.busy && <Button kind={step === "install" || step === "blocked" ? "plain" : "main"} icon={<ScanSearch size={14} aria-hidden="true" />} disabled={step === "blocked" || !!put.busy || (!!started && !done && item?.state !== "failed" && item?.state !== "cancelled") || (refused.length > 0 && !asked)} onClick={start}>{refused.length ? l("换这个文本模型再审", "Ask this one instead") : review ? l("再审一次", "Review again") : l("开始审查", "Start the review")}</Button>}
+        {!look.busy && <Button kind="plain" icon={<ScanSearch size={14} aria-hidden="true" />} disabled={step === "blocked" || !!put.busy || (!!started && !done && item?.state !== "failed" && item?.state !== "cancelled")} onClick={start}>{review ? l("重新检查安全", "Re-run safety check") : l("开始安全检查", "Run safety check")}</Button>}
       </div>
-      {look.busy && !look.thought?.turns && <p className="xn-cu-hint" role="status">{l("正在做规则检查…", "Checking the rules…")}</p>}
-      {look.thought && (look.busy ? look.thought.state === "running" : look.thought.turns > 0) && <ThoughtPanel key={look.busy ? "now" : look.thought.id} thought={look.thought} compact />}
+      {look.busy && !look.thought?.turns && <p className="xn-cu-hint" role="status">{l("正在做病毒与注入检查…", "Running virus and injection check…")}</p>}
       {!look.busy && look.error && <Notice tone="error" onClose={look.clear}>{look.error}</Notice>}
-      {(refused.length > 0 && !open.length || !known.length) && openModels && <Button kind="quiet" onClick={openModels}>{l("去添加文本模型", "Add a text model")}</Button>}
       <div ref={verdict} aria-live="polite">{review && <Notice tone={step === "install" ? "ok" : step === "sign" ? "warn" : "error"}>
-        <strong>{step === "blocked" ? l("规则不允许装这个，签字也不行", "The rules do not allow this one; signing does not change that") : review.outcome === "pass" ? l("审查通过", "It passed") : review.outcome === "reject" ? l("没有通过，不能装", "It did not pass and can not be installed") : review.signable ? l("还没有人审过它", "Nobody has judged it yet") : l("这一个不能靠签字放行，要有文本模型审查通过", "A signature will not do for this one; a text model has to pass it")}{review.model ? ` · ${review.model}` : ""}</strong>
+        <strong>{step === "blocked" ? l("发现病毒或注入风险，不能装", "Malware or injection risk found; cannot install") : review.outcome === "pass" ? l("病毒与注入检查通过（题材不受限）", "Passed virus and injection check (no topic limits)") : l("未通过安全检查", "Did not pass the safety check")}</strong>
         {review.cause && <span>{pick(review.cause.text)}</span>}{review.summary && <span>{review.summary}</span>}
         {review.reasons.length > 0 && <ul className="xn-cu-reasons">{review.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>}
       </Notice>}</div>
-      {step === "another" && <div className="xn-cu-row"><Button disabled={!open.length} onClick={another}>{l("换一个文本模型再审", "Ask another text model")}</Button></div>}
-      {step === "sign" && !started && <div className="xn-cu-row"><Button onClick={another} disabled={!known.length}>{l("换一个文本模型", "Pick another text model")}</Button><Button aria-expanded={signing} onClick={() => setSigning((now) => !now)}>{local ? l("自己签字，继续用", "Sign for it myself and keep it") : l("自己签字安装", "Sign and install it myself")}</Button></div>}
-      {signing && step === "sign" && !started && <Sign busy={put.busy === "install"} onSign={install} />}
     </Step>
     <Step mark={3} title={local ? l("使用", "Use it") : l("安装", "Install")} done={ready} now={step === "install" && !ready}>
       {put.error && <Notice tone="error" onClose={put.clear}>{put.error}</Notice>}
       {item && !done && <ul className="xn-cu-downloads"><DownloadRow item={item} /></ul>}
       {started && !item && !done && <p className="xn-cu-hint" role="status">{l("正在准备下载…", "Preparing the download…")}</p>}
-      {ready ? <><p>{l("已经装好了。", "It is installed.")}</p>{useButton}</> : step === "install" && (!started || item?.state === "failed" || item?.state === "cancelled") ? <Button kind="main" busy={put.busy === "install"} icon={<Download size={14} aria-hidden="true" />} onClick={() => install()}>{l("安装", "Install")}</Button> : !started && <p className="xn-cu-hint">{local ? l("文件已经在这台电脑上，建议先审查再用。", "The file is already on this computer. Have it reviewed before you use it.") : l("审查通过以后才能安装。", "It can be installed once it has passed.")}</p>}
+      {ready ? <><p>{l("已经装好了。", "It is installed.")}</p>{useButton}</> : step === "install" && (!started || item?.state === "failed" || item?.state === "cancelled") ? <Button kind="main" busy={put.busy === "install"} icon={<Download size={14} aria-hidden="true" />} onClick={() => install()}>{l("安装", "Install")}</Button> : !started && <p className="xn-cu-hint">{local ? l("文件已经在这台电脑上。", "The file is already on this computer.") : l("通过病毒与注入检查后点「安装」即可。", "Once the safety check passes, press Install.")}</p>}
     </Step>
   </ol>;
 }

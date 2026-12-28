@@ -1,5 +1,5 @@
 /** What a community LoRA is, how it was checked and what was signed for. Shared by the sources, the review and the market. */
-import type { Text } from "./types.ts";
+import type { Dict, Text } from "./types.ts";
 
 export const SOURCES = ["civitai", "huggingface", "modelscope"] as const;
 export type SourceId = typeof SOURCES[number];
@@ -35,7 +35,7 @@ export interface LoraCard {
   file: LoraFile | null;
   /** The files of its page when there are several, this one among them. Each is a LoRA of its own. */
   files: { key: string; name: string }[];
-  /** Said by the source or read from its words. Adult ones never reach the list. */
+  /** Always false in this build: no content flags are used to hide or refuse anything. */
   flags: { adult: boolean; person: boolean; minor: boolean };
   /** How the site rates its sample pictures, where it does. Mature: its page has some for grown-ups; those of this version are not explicit. */
   rating?: "everyone" | "mature";
@@ -53,7 +53,7 @@ export interface Base { name: string; count: number }
 export type LoraSort = "downloads" | "likes" | "newest";
 /** `bases`: the names of the wanted model on this site. */
 export interface LoraQuery { bases: readonly string[]; text: string; sort: LoraSort; cursor: string }
-/** `hidden`: how many of this page were left out because they are for adults. */
+/** `hidden`: always 0; entries are never left out for their content. */
 export interface LoraPage { cards: LoraCard[]; next: string | null; hidden: number }
 export interface LoraSource {
   id: SourceId;
@@ -90,6 +90,8 @@ export interface LoraFacts {
   blocks: { name: string; weight: number }[];
   textEncoder: boolean;
   meta: { title: string; author: string; base: string; triggers: string[]; tags: string[] };
+  /** Raw `__metadata__` from the safetensors header, scanned only for executable/script injection payloads. */
+  rawMeta?: Dict;
   /** SHA-256 of the header: the file that arrives must have the same one as the file that was reviewed. */
   digest: string;
   bytes: number;

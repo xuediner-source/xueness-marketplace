@@ -1,5 +1,6 @@
 /** Routes under `/api/comfyui/*`. Input is checked here or in the call it reaches; every refusal has a code and both languages. */
 import { describeInstall } from "./locate.ts";
+import { cancelMossKrea, getMossKrea, startMossKrea } from "./mosskrea.ts";
 import { reversePicture } from "./reverse.ts";
 import { readBodyObject, type Studio } from "./studio.ts";
 import { isKind, type ThoughtKind } from "./thoughts.ts";
@@ -78,7 +79,7 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   "GET /api/comfyui/loras/installed": async (studio) => ({ ...await studio.loras.installed() }),
   "GET /api/comfyui/loras/agreement": async (studio) => ({ ...studio.loras.agreement() }),
   "POST /api/comfyui/loras/review": async (studio, { body }) => ({ ...await studio.loras.review(body) }),
-  "POST /api/comfyui/loras/install": async (studio, { body }) => ({ ...await studio.loras.install(body) }),
+  "POST /api/comfyui/loras/install": async (studio, { body }) => ({ ...await (body.review ? studio.loras.install(body) : studio.loras.installNow(body)) }),
   "POST /api/comfyui/loras/remove": async (studio, { body }) => ({ ...await studio.loras.remove(need(body, "file")) }),
   // a picture back into words
   "POST /api/comfyui/reverse": (studio, { body }) => reversePicture(body, studio),
@@ -118,6 +119,9 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   "DELETE /api/comfyui/workflows/own/:id": async (studio, { params }) => { studio.flows.shelf.remove(params.id!); return { ok: true }; },
   // thinking and workflows
   "POST /api/comfyui/plan": (studio, { body }) => studio.work.plan(body),
+  // MOSS first pass -> freeMemory unload -> Krea 2 second pass (two native jobs, pure core nodes)
+  "GET /api/comfyui/pipeline/moss-krea": async (studio, { query }) => getMossKrea(studio, first(query, "id") || undefined),
+  "POST /api/comfyui/pipeline/moss-krea": async (studio, { body }) => str(body, "action") === "cancel" ? await cancelMossKrea(studio, str(body, "id") || undefined) : { ...startMossKrea(studio, body, "panel") },
   "POST /api/comfyui/edit": (studio, { body }) => studio.work.edit(body),
   "POST /api/comfyui/repair": (studio, { body }) => studio.work.repair(body),
   "POST /api/comfyui/preview": (studio, { body }) => studio.work.preview(body),

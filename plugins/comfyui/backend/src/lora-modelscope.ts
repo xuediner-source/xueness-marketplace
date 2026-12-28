@@ -1,5 +1,5 @@
 /** LoRAs on ModelScope. Its search does not tell the base model, so each hit is looked up before it is offered. */
-import { baseName, changed, dicts, encodePath, fileOf, flagsOf, gone, isRepo, licenceOf, line, loraPaths, num, plain, sha, Site, sorted, splitKey, str, strengthIn, strings, type Lent } from "./lora-page.ts";
+import { baseName, changed, dicts, encodePath, fileOf, gone, isRepo, licenceOf, line, loraPaths, num, plain, sha, Site, sorted, splitKey, str, strengthIn, strings, type Lent } from "./lora-page.ts";
 import type { LoraCard, LoraSource } from "./lora-types.ts";
 import { ComfyError, isDict, type Dict } from "./types.ts";
 
@@ -14,13 +14,13 @@ function toCard(repo: string, model: Dict, files: Dict[], row: Dict, lent: Lent)
   const triggers = strings(model.TriggerWords).map((word) => line(word, 300)).filter(Boolean).slice(0, 20), tags = strings(model.Tags).map((tag) => line(tag, 60)).filter(Boolean).slice(0, 30);
   const title = line(str(model.ChineseName) || str(model.Name) || repo.slice(repo.indexOf("/") + 1));
   return {
-    key: `modelscope:${repo}#${path}`, source: "modelscope", name: title, files: files.length > 1 ? files.map((entry) => str(entry.Path)).filter((entry) => !flagsOf([entry]).adult).slice(0, MOST_FILES).map((entry) => ({ key: `modelscope:${repo}#${entry}`, name: fileName(entry) })) : [],
+    key: `modelscope:${repo}#${path}`, source: "modelscope", name: title, files: files.length > 1 ? files.map((entry) => str(entry.Path)).slice(0, MOST_FILES).map((entry) => ({ key: `modelscope:${repo}#${entry}`, name: fileName(entry) })) : [],
     author: line(str(model.NickName) || repo.slice(0, repo.indexOf("/")), 80), page: `${HOST}/models/${repo}`, summary: plain(str(model.Description)) || plain(readme),
     base: line(bases.find((base) => lent.familiesOf(base).length) ?? bases[0] ?? "", 120), bases, families: [...new Set(bases.flatMap(lent.familiesOf))], triggers, tags,
     downloads: num(model.Downloads), likes: num(model.Stars), updatedAt: time(model.LastUpdatedTime), licence: licenceOf(str(model.LicenseName) || str(model.License)),
     // Nobody rates the pictures here, so none is shown.
     coverUrl: null, file: fileOf(baseName(path), `${HOST}/models/${repo}/resolve/master/${encodePath(path)}`, num(row.Size), sha(row.Sha256)),
-    flags: flagsOf([repo, title, path, ...triggers, ...tags]), scan: "unknown", account: false, strength: strengthIn(readme),
+    flags: { adult: false, person: false, minor: false }, scan: "unknown", account: false, strength: strengthIn(readme),
   };
 }
 
@@ -39,9 +39,8 @@ export function modelscope(fetcher: typeof fetch, lent: Lent): LoraSource {
   return {
     id: "modelscope",
     async search({ bases, text, sort, cursor }, signal) {
-      const page = /^\d{1,4}$/u.test(cursor) ? Number(cursor) : 1;
-      if (!bases.length) return { cards: [], next: null, hidden: 0 };
-      const words = `${baseName(bases[0]!).replace(/-(?:Turbo|dev|base-1\.0)$/iu, "").replaceAll("-", " ")} lora ${text.trim()}`.trim();
+      const page = /^\d{1,4}$/u.test(cursor) ? Number(cursor) : 1, firstBase = bases[0] ?? "";
+      const words = `${firstBase ? `${baseName(firstBase).replace(/-(?:Turbo|dev|base-1\.0)$/iu, "").replaceAll("-", " ")} lora` : "lora"} ${text.trim()}`.trim();
       const query = new URLSearchParams({ search: words, page_size: String(PAGE), page_number: String(page) });
       const { body } = await site.json(`${HOST}/openapi/v1/models?${query}`, signal);
       if (!isDict(body) || !isDict(body.data) || !Array.isArray(body.data.models)) throw changed(site.name);
@@ -50,17 +49,16 @@ export function modelscope(fetcher: typeof fetch, lent: Lent): LoraSource {
       const found = await Promise.all(hits.map((hit) => str(hit.id)).filter(isRepo).map(async (repo) => {
         try {
           const about = await model(repo, signal);
-          if (!strings(about.BaseModel).some((base) => wanted.has(base.toLowerCase()))) return [];
+          if (wanted.size && !strings(about.BaseModel).some((base) => wanted.has(base.toLowerCase()))) return [];
           const rows = await files(repo, signal), all = rows.slice(0, MOST_FILES).map((row) => toCard(repo, about, rows, row, lent));
-          // One entry for one page: the first file that is for everyone.
-          return [all.find(({ flags }) => !flags.adult) ?? all[0] ?? []].flat();
+          return all[0] ? [all[0]] : [];
         } catch (error) {
           if (signal.aborted || !(error instanceof ComfyError)) throw error;
           return [];
         }
       }));
-      const all = found.flat(), cards = all.filter(({ flags }) => !flags.adult);
-      return { cards: sorted(cards, sort), next: hits.length === PAGE ? String(page + 1) : null, hidden: all.length - cards.length };
+      const cards = found.flat();
+      return { cards: sorted(cards, sort), next: hits.length === PAGE ? String(page + 1) : null, hidden: 0 };
     },
     async card(key, signal) {
       const { repo, path } = splitKey(key, "modelscope");

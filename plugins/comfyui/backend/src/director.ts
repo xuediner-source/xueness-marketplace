@@ -10,7 +10,7 @@ import { kinOf, needRecipe, recommend, RECIPES, type Surroundings } from "./cata
 import { applyOps, diffGraph, readOps, type Graph } from "./graph.ts";
 import { searchNodes, type NodeSpec, type NodeTable } from "./nodes.ts";
 import type { LoraRecord, LoraUse } from "./lora-types.ts";
-import { editMessages, foundNodes, LAST_WORD, nodesIn, planMessages, refusedEdits, waysFor, wordsMessages, type FlowWords, type Message, type StageWords } from "./prompts.ts";
+import { editMessages, foundNodes, LAST_WORD, nodesIn, planMessages, refusedEdits, TRANSCRIBE_RETRY, waysFor, wordsMessages, type FlowWords, type Message, type StageWords } from "./prompts.ts";
 import { complete, defaults, plainWords, readLoras, resolveParts, withTriggers, type RecordOf, type Recipe } from "./recipes.ts";
 import { describeForModel } from "./troubles.ts";
 import { ComfyError, isDict, TASKS, text, type Dict, type ParamKey, type Params, type Problem, type Task, type Text } from "./types.ts";
@@ -50,18 +50,52 @@ export function readJsonAnswer(answer: string): Dict | null {
 const DECLINES = /抱歉|对不起|很遗憾|(?:无法|不能|不可以|不便)(?:帮|协助|提供|生成|创作|满足|处理|完成|为你|写)|\b(?:sorry|I(?:'m| am) (?:unable|not able)|I (?:can(?:no|')t|won't|will not) (?:help|assist|create|write|provide|do|fulfil))\b/iu;
 const declined = (answer: string): boolean => DECLINES.test(answer.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/giu, "").replaceAll("’", "'").slice(0, 600));
 
-async function askJson(ask: Ask, messages: Message[], tokens: number, about: Text, whole: (value: Dict) => boolean = () => true): Promise<{ value: Dict; answer: string }> {
-  let answer = await ask(messages, tokens, about);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (answer === null) throw new ComfyError(502, "text_model_silent", "文本模型没有给出完整的回答，可能是想得太久了。再试一次，或换一个模型", "The text model gave no complete answer; it may have thought for too long. Try again or choose another model");
-    const value = readJsonAnswer(answer);
-    // Of an answer that was cut off only an inner object may be complete.
-    if (value && whole(value)) return { value, answer };
-    if (attempt === 0) answer = await ask([...messages, { role: "assistant", content: answer.slice(0, 4000) }, { role: "user", content: "That was not a JSON object. Answer again with the JSON object only." }], tokens, text("回答的格式不对，请它再写一次", "The answer had the wrong form; asked to write it again"));
+export async function askJson(ask: Ask, messages: Message[], tokens: number, about: Text, whole: (value: Dict) => boolean = () => true, transcribeRetry: string | null = null): Promise<{ value: Dict; answer: string }> {
+  let filterBlocked = false;
+  const askSafe = async (msgs: Message[], label: Text): Promise<string | null> => {
+    try {
+      filterBlocked = false;
+      return await ask(msgs, tokens, label);
+    } catch (error) {
+      const msg = String(error instanceof Error ? error.message : error);
+      if (FILTER_BLOCK_RE.test(msg)) { filterBlocked = true; return null; }
+      throw error;
+    }
+  };
+  let answer = await askSafe(messages, about);
+  const maxAttempts = transcribeRetry ? 3 : 2;
+  let usedTranscribe = false;
+  const badPrompt = (value: Dict | null): boolean => value !== null && typeof value.prompt === "string" && (declined(value.prompt) || value.prompt.trim().length < 2);
+  const usable = (value: Dict | null): value is Dict => value !== null && whole(value) && !badPrompt(value);
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (answer === null && !filterBlocked) {
+      if (attempt < maxAttempts - 1) {
+        answer = await askSafe([...messages, { role: "user", content: FORMAT_RETRY }], text("文本模型没有完整回答，请它直接写出 JSON", "No complete answer; asked to write the JSON directly"));
+        continue;
+      }
+      throw new ComfyError(502, "text_model_silent", "文本模型没有给出完整的回答，可能是想得太久了。再试一次，或换一个模型", "The text model gave no complete answer; it may have thought for too long. Try again or choose another model");
+    }
+    const value = answer === null ? null : readJsonAnswer(answer);
+    // A valid JSON wins even if the model put a polite remark around it; only field content or bare refusals count as refusal.
+    if (answer !== null && usable(value)) return { value, answer };
+    if (attempt < maxAttempts - 1) {
+      const refused = filterBlocked || (answer !== null && (declined(answer) || badPrompt(value)));
+      const doTranscribe = refused && transcribeRetry !== null && !usedTranscribe;
+      const retryText = doTranscribe ? (usedTranscribe = true, transcribeRetry) : FORMAT_RETRY;
+      const label = doTranscribe
+        ? text("模型拒写，改用纯画面转写要求重试一次", "Model declined; retrying with direct visual-transcription instruction")
+        : text("回答的格式不对，请它只重发完整 JSON", "The answer was not complete JSON; asked for the JSON object only");
+      const priorAnswer = answer !== null && answer.trim() ? answer.slice(0, 3000) : "I'm sorry, I cannot generate that content.";
+      answer = await askSafe([...messages, { role: "assistant", content: priorAnswer }, { role: "user", content: retryText }], label);
+    }
   }
-  if (declined(answer ?? "")) throw new ComfyError(422, "text_model_declined", "是这个文本模型不肯写，不是画室拦的。换一个文本模型试试", "This text model declined to write it; the studio did not stop it. Try another text model");
+  if (filterBlocked) throw new ComfyError(422, "provider_content_filtered", "模型供应商接口的内容过滤拦截了这次请求（不是画室拦的），换一个导演模型试试", "The model provider's content filter blocked this request, not the studio. Try another text model");
+  if (answer !== null && declined(answer)) throw new ComfyError(422, "text_model_declined", "是这个文本模型不肯写，不是画室拦的。换一个文本模型试试", "This text model declined to write it; the studio did not stop it. Try another text model");
   throw new ComfyError(502, "text_model_unclear", "文本模型的回答格式不对，请再试一次或换一个模型", "The text model's answer could not be read; try again or choose another model");
 }
+
+const FORMAT_RETRY = "Answer again with one complete JSON object containing every required field, with no apology, explanation or refusal text in any field.";
+const FILTER_BLOCK_RE = /content_filter|safety filter|content_policy|inappropriate content|sensitive content/iu;
 
 const line = (value: unknown, max: number): string => typeof value === "string" ? value.trim().slice(0, max) : "";
 
@@ -108,7 +142,7 @@ export async function plan(request: PlanRequest, studio: Studio): Promise<Plan> 
   const { images, mask, video, lastImage, loras: _loras, lora: _lora, loraStrength: _strength, ...settings } = request.params, fixed = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined && value !== null && value !== ""));
   const offered = fitting(recipes, own, studio);
   const messages = planMessages(request.request, { recipes, suggested: new Set([...new Set(recipes.map((recipe) => recipe.task))].flatMap((name) => recommend(name, studio)?.id ?? [])), around: studio, pictures: Array.isArray(images) ? images.length : 0, mask: Boolean(mask), video: Boolean(video), language: request.language, fixed, loras: own.map((use) => ({ ...use, ...loraWords(record(use.name)) })), offered: offered.map((row) => ({ name: row.file, strength: row.strength, ...loraWords(row) })), ...(studio.flows && !own.length ? { flows: studio.flows } : {}) });
-  const { value } = await askJson(studio.ask, messages, PLAN_TOKENS, text("写提示词，挑工作流和设置", "Writing the prompt, choosing the workflow and settings"), (answer) => typeof answer.recipe === "string" || typeof answer.prompt === "string");
+  const { value } = await askJson(studio.ask, messages, PLAN_TOKENS, text("写提示词，挑工作流和设置", "Writing the prompt, choosing the workflow and settings"), (answer) => typeof answer.prompt === "string" || typeof answer.recipe === "string", TRANSCRIBE_RETRY);
   const task = request.task ?? (TASKS as readonly string[]).find((name) => String(value.recipe).endsWith(`-${name}`)) as Task | undefined;
   // A name that is not in the list is a slip, not a reason to stop: take the recommended recipe for the task.
   // A workflow of several stages begins with a recipe of its own.
@@ -168,7 +202,7 @@ function pick(values: Dict, recipe: Recipe): Dict {
 /** Words for a workflow that is settled already: one prompt, and another one for later stages that read differently. */
 export interface Words { title: string; prompt: string; second: string; negative: string; camera: string; motion: string; note: string }
 export async function writeWords(request: string, stages: readonly StageWords[], context: { language: "zh" | "en"; given: string; video: boolean }, ask: Ask): Promise<Words> {
-  const { value } = await askJson(ask, wordsMessages(request, stages, context), PLAN_TOKENS, text("按这个工作流的模型写提示词", "Writing the prompt for the models of this workflow"), (answer) => typeof answer.prompt === "string");
+  const { value } = await askJson(ask, wordsMessages(request, stages, context), PLAN_TOKENS, text("按这个工作流的模型写提示词", "Writing the prompt for the models of this workflow"), (answer) => typeof answer.prompt === "string", TRANSCRIBE_RETRY);
   return { title: line(value.title, 60) || request.trim().slice(0, 40), prompt: line(value.prompt, 8000) || request.trim(), second: line(value.second, 8000), negative: line(value.negative, 3000), camera: line(value.camera, 300), motion: line(value.motion, 300), note: line(value.note, 400) };
 }
 

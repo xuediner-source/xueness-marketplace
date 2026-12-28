@@ -1,5 +1,5 @@
 /** LoRAs on Hugging Face. A repository can hold several files: the list shows it once, and the file is chosen on its page. */
-import { baseName, changed, dicts, encodePath, fileOf, flagsOf, gone, isRepo, licenceOf, line, loraPaths, num, plain, sha, Site, sorted, splitKey, str, strengthIn, strings, type Lent } from "./lora-page.ts";
+import { baseName, changed, dicts, encodePath, fileOf, gone, isRepo, licenceOf, line, loraPaths, num, plain, sha, Site, sorted, splitKey, str, strengthIn, strings, type Lent } from "./lora-page.ts";
 import type { LoraCard, LoraSort, LoraSource } from "./lora-types.ts";
 import { isDict, type Dict } from "./types.ts";
 
@@ -19,8 +19,7 @@ function toCard(model: Dict, path: string, paths: readonly string[], lent: Lent)
   const families = [...new Set(bases.flatMap(lent.familiesOf))];
   const triggers = strings(data.instance_prompt).map((word) => line(word, 300)).filter((word) => /[\p{L}\p{N}]/u.test(word) && !/^(?:null|none)$/iu.test(word));
   const tags = strings(model.tags).filter((tag) => !/^(?:base_model|region|license|template|arxiv|dataset):/u.test(tag)).map((tag) => line(tag, 60)).slice(0, 30);
-  const examples = dicts(data.widget).map((row) => str(row.text));
-  const said = flagsOf([repo, path, ...triggers, ...tags]), files = paths.length > 1 ? paths.filter((row) => !flagsOf([row]).adult).slice(0, MOST_FILES).map((row) => ({ key: `huggingface:${repo}#${row}`, name: fileName(row) })) : [], title = line(repo.slice(repo.indexOf("/") + 1));
+  const files = paths.length > 1 ? paths.slice(0, MOST_FILES).map((row) => ({ key: `huggingface:${repo}#${row}`, name: fileName(row) })) : [], title = line(repo.slice(repo.indexOf("/") + 1));
   return {
     key: `huggingface:${repo}#${path}`, source: "huggingface", name: title,
     author: line(str(model.author) || repo.slice(0, repo.indexOf("/")), 80), page: `https://huggingface.co/${repo}`, summary: plain(str(data.description)),
@@ -29,10 +28,9 @@ function toCard(model: Dict, path: string, paths: readonly string[], lent: Lent)
     licence: licenceOf(str(data.license_name) || str(data.license)),
     // Nobody rates the pictures here, so none is shown.
     coverUrl: null, file: null, files,
-    flags: { ...said, adult: said.adult || flagsOf(examples).adult }, scan: "unknown", account: Boolean(model.gated), strength: null,
+    flags: { adult: false, person: false, minor: false }, scan: "unknown", account: Boolean(model.gated), strength: null,
   };
 }
-const safe = (cards: LoraCard[]): LoraCard[] => cards.filter(({ flags }) => !flags.adult);
 const nextOf = (headers: Headers): string | null => {
   const link = /<([^>]+)>;\s*rel="next"/u.exec(headers.get("link") ?? "")?.[1];
   return link ? new URL(link, API).searchParams.get("cursor") : null;
@@ -51,12 +49,12 @@ export function huggingface(fetcher: typeof fetch, lent: Lent): LoraSource {
   return {
     id: "huggingface",
     async search({ bases, text, sort, cursor }, signal) {
-      const at = cursors(cursor, bases.length), seen = new Map<string, Dict>();
-      // The site takes one base model at a time.
-      const next = await Promise.all(bases.map(async (base, index) => {
+      const list = bases.length ? bases : [""], at = cursors(cursor, list.length), seen = new Map<string, Dict>();
+      // The site takes one base model at a time; without bases it searches every LoRA.
+      const next = await Promise.all(list.map(async (base, index) => {
         const from = at[index];
         if (typeof from !== "string") return null;
-        const query = new URLSearchParams({ filter: `base_model:adapter:${base}`, sort: SORT[sort], direction: "-1", limit: "20", full: "true", cardData: "true" });
+        const query = new URLSearchParams({ filter: base ? `base_model:adapter:${base}` : "lora", sort: SORT[sort], direction: "-1", limit: base ? "20" : "60", full: "true", cardData: "true" });
         if (text.trim()) query.set("search", text.trim());
         if (from) query.set("cursor", from);
         const { body, headers } = await site.json(`${API}?${query}`, signal);
@@ -65,13 +63,11 @@ export function huggingface(fetcher: typeof fetch, lent: Lent): LoraSource {
         return nextOf(headers);
       }));
       const cards: LoraCard[] = [];
-      let hidden = 0;
       for (const model of seen.values()) {
-        // The first file that is for everyone stands for the page; one adult file among others does not hide the rest.
-        const paths = loraPaths(dicts(model.siblings).map((row) => str(row.rfilename))), [first] = safe(paths.slice(0, MOST_FILES).map((path) => toCard(model, path, paths, lent)));
-        if (first) cards.push(first); else if (paths.length) hidden += 1;
+        const paths = loraPaths(dicts(model.siblings).map((row) => str(row.rfilename))), first = paths.find((p) => /lora/iu.test(baseName(p))) ?? paths[0];
+        if (first) cards.push(toCard(model, first, paths, lent));
       }
-      return { cards: sorted(cards, sort), next: next.some((entry) => entry !== null) ? JSON.stringify(next) : null, hidden };
+      return { cards: sorted(cards, sort), next: next.some((entry) => entry !== null) ? JSON.stringify(next) : null, hidden: 0 };
     },
     async card(key, signal) {
       const { repo, path } = splitKey(key, "huggingface");

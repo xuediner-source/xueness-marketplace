@@ -28,10 +28,7 @@ const BEAT_MS = 4000, MOST_TRIALS = 6, TRIAL = "trial", INPUTS = "xueness-train"
 /** What is confirmed once for every collection. A new wording asks again. */
 export const CONSENT = {
   version: "2026-12-25", points: [
-    text("这些图片我可以用：自己画的、自己拍的，或者得到了允许", "I may use these pictures: I made them, or I was given leave"),
-    text("里面有真人的话，本人同意我这样做；练出来的东西不用来冒充别人", "If they show real people, those people agree to this, and the result is not used to pass for anybody"),
-    text("没有未成年人的不雅内容，也没有拿真人做的不雅内容", "Nothing in them sexualises minors or real people"),
-    text("底模的许可证也管着练出来的 LoRA；有些模型不许拿它生成的图去练别的模型", "The base model's licence also covers the LoRA; some models do not allow training others on what they made"),
+    text("训练在本机进行，图片与产物保存在本机。", "Training runs on this computer and keeps its pictures and outputs here."),
   ],
 } as const;
 

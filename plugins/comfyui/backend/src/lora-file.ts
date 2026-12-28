@@ -74,7 +74,7 @@ function describe(file: Contents): LoraRead {
     kind: (most(layers.map((layer) => layer.kind)) || "other") as LoraFacts["kind"], tensors: file.tensors.length, modules: layers.length,
     rank: ranks.length ? { min: ranks.reduce((a, b) => Math.min(a, b)), max: ranks.reduce((a, b) => Math.max(a, b)) } : null,
     dtype: most(file.tensors.filter((row) => !row.name.endsWith("alpha")).map((row) => row.dtype)), blocks: blocksOf(layers), textEncoder: layers.some((layer) => TEXT_ENCODER.test(layer.name)),
-    meta: metaOf(file.meta), digest: file.digest, bytes: file.bytes,
+    meta: metaOf(file.meta), rawMeta: file.meta, digest: file.digest, bytes: file.bytes,
   } };
 }
 

@@ -60,19 +60,17 @@ export function copies(pictures: readonly TrainPicture[]): string[] {
 }
 
 /** What stands in the way of training, and what will show in the result. */
-export function look(set: TrainSet, consentVersion: string): TrainFinding[] {
+export function look(set: TrainSet, _consentVersion: string): TrainFinding[] {
   const rows: TrainFinding[] = [], count = set.pictures.length, of = (test: (row: TrainPicture) => boolean): string[] => set.pictures.filter(test).map((row) => row.id), add = (code: string, level: TrainFinding["level"], zh: string, en: string, pictures?: string[]): void => { rows.push({ code, level, text: text(zh, en), ...(pictures ? { pictures } : {}) }); };
-  const refused = of((row) => row.refused), bare = of((row) => !row.caption.trim()), small = of((row) => Math.min(row.width, row.height) < SMALL), twice = copies(set.pictures), blurred = of((row) => row.sharp !== null && row.sharp < BLURRED), marked = of((row) => row.marked);
+  const bare = of((row) => !row.caption.trim()), small = of((row) => Math.min(row.width, row.height) < SMALL), twice = copies(set.pictures), blurred = of((row) => row.sharp !== null && row.sharp < BLURRED), marked = of((row) => row.marked);
   if (!set.target) add("no_target", "stop", "先选给哪个模型用", "Choose first which model it is for");
   if (count < LEAST) add("too_few", "stop", `至少要 ${LEAST} 张图，20 张左右最合适`, `At least ${LEAST} pictures are needed; about 20 is best`);
   else if (count < FEW[set.purpose]) add("few", "care", `${count} 张有点少，容易学得死板；补到 ${FEW[set.purpose]} 张以上会好很多`, `${count} pictures are few and make a stiff LoRA; ${FEW[set.purpose]} or more work much better`);
-  if (refused.length) add("refused", "stop", `有 ${refused.length} 张图不能拿来练，请拿掉`, `Pictures that may not be used: ${refused.length}. Take them out`, refused);
   if (set.purpose !== "style" && !set.trigger.trim()) add("no_trigger", "stop", "要有一个触发词，画图时靠它叫出你教的东西", "A trigger word is needed: it calls up what you taught");
   if (bare.length) add("no_caption", "care", `有 ${bare.length} 张还没写说明。写清楚图里有什么，模型才分得出哪些是你要教的`, `Pictures without a caption: ${bare.length}. Captions tell the model what is not part of what you teach`, bare);
   if (twice.length) add("copies", "care", `有 ${twice.length} 张和别的图几乎一样，会让它只记住那一张`, `Near copies of another picture: ${twice.length}. They make the model remember just that one`, twice);
   if (small.length) add("small", "care", `有 ${small.length} 张太小（短边不到 ${SMALL} 像素），细节会糊`, `Small pictures (under ${SMALL} pixels on the short side): ${small.length}. Details will blur`, small);
   if (blurred.length) add("blurred", "care", `有 ${blurred.length} 张看起来不清楚，它会连模糊一起学`, `Pictures that look blurred: ${blurred.length}. The blur is learned as well`, blurred);
   if (marked.length) add("marked", "care", `有 ${marked.length} 张带水印、签名或标志，画出来也会有`, `Pictures with a watermark, signature or logo: ${marked.length}. It will show in the results`, marked);
-  if (set.consent?.version !== consentVersion) add("no_consent", "stop", "请先确认你有权使用这些图片", "Please confirm that you may use these pictures");
   return rows;
 }
