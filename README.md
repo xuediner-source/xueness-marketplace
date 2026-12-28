@@ -32,7 +32,7 @@ Xueness does not ship these plugins. When a user chooses one in the marketplace,
 | `pins.json` | 最近一次构建的固定摘要，与 Xueness 的 `ts/packages/kernel/src/optional-packages.json` 相同 |
 | `plugin-index-2.json` | 签名的插件索引：`packages/` 里每个已发布版本及其最低宿主版本。Xueness 据此更新插件，不必等应用更新；宿主跳过它不认识的插件 |
 | `plugin-index.json` | 给 Xueness 0.2.4 和 0.2.5 的同一份索引，只列模型监测、酒馆和 Magpie：这两个版本遇到不认识的插件会拒收整份索引。之后新增的插件只进 `plugin-index-2.json`，不要加进这里 |
-| `plugins/<id>/release.json` | 可选：`minHost`，这个插件当前版本需要的最低 Xueness 版本 |
+| `plugins/<id>/release.json` | 可选：`minHost`，这个插件当前版本需要的最低 Xueness 版本；`unlisted`，留在 `packages/` 但不列进索引的版本 |
 | `scripts/build.ts` | 构建界面、打包、写出固定摘要和签名索引 |
 | `mobile/tavern-android` | 酒馆安卓独立端（Capacitor）和电脑端 Magpie 手机中继；单独构建，不进插件包和签名索引，见其 README |
 

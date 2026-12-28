@@ -6,11 +6,12 @@ import { knownFile } from "./catalog.ts";
 import { fitOf, slowdown, stageDemand, STRETCH, type Demand, type Fit, type Machine } from "./demand.ts";
 import { family as familyOf } from "./families.ts";
 import { isLink, linksOf, type Graph } from "./graph.ts";
-import type { FileId } from "./model-files.ts";
+import { MODEL_FILES, type FileId } from "./model-files.ts";
 import type { NodeTable, Scalar } from "./nodes.ts";
+import { split } from "./parts.ts";
 import { readPlaces, readStages, upstream, type Places, type Setting, type SettingKey, type Stage } from "./passes.ts";
 import type { Recipe } from "./recipes.ts";
-import type { ParamKey, Params } from "./types.ts";
+import { GB, type ParamKey, type Params } from "./types.ts";
 
 export interface Cost {
   /** Part of the whole run, from 0 to 1. */
@@ -30,10 +31,12 @@ export interface FlowView {
   stages: StageView[]; places: Places;
   /** The most any stage needs, and the work of the run against that of its first sampling alone. */
   total: { whole: number; least: number; ram: number; fit: Fit; times: number } | null;
+  /** Into how many jobs it can be cut to clear the memory in between, and whether its models are too much for the RAM together. */
+  parts: number; crowded: boolean;
 }
 
 const PARAMS: Readonly<Partial<Record<SettingKey, ParamKey>>> = { prompt: "prompt", negative: "negative", width: "width", height: "height", steps: "steps", cfg: "cfg", sampler: "sampler", scheduler: "scheduler", denoise: "denoise", seed: "seed", batch: "batch", grow: "scale" };
-const DRAWS = ["diffusion_models", "checkpoints"];
+const DRAWS = ["diffusion_models", "checkpoints"], /** What the system and everything else that is open need of the RAM. */ ELSE_GB = 6;
 const round = (value: number): number => Math.round(value * 10) / 10;
 const tail = (path: string): string => path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1).replace(/\.\w+$/u, "");
 const numberOf = (stage: Stage, key: SettingKey): number | null => { const value = stage.settings.find((row) => row.key === key)?.value; return typeof value === "number" ? value : null; };
@@ -55,6 +58,13 @@ function demandAt(graph: Graph, stage: Stage, frames: number): Demand | null {
 /** A sampling that goes on from something finished, not one that takes over in the middle of the noise. */
 const startsAnew = (graph: Graph, stage: Stage): boolean => { const { inputs } = graph[stage.id]!; return isLink(inputs.latent_image) && inputs.add_noise !== "disable"; };
 
+/** GB of all the models it draws and reads with, each of them once. */
+function modelsOf(graph: Graph, stages: readonly Stage[]): number {
+  const files = new Set<FileId>();
+  for (const stage of stages) { if (stage.kind !== "sample") continue; const main = stage.models.find((row) => DRAWS.includes(row.folder)), file = main && knownFile(main.folder, main.file); if (file) files.add(file.id); readersOf(graph, stage.id).forEach((id) => files.add(id)); }
+  return [...files].reduce((sum, id) => sum + MODEL_FILES[id]!.bytes / GB, 0);
+}
+
 /** `form`: the recipe and settings that made this graph; a setting that is the form's own says so. */
 export function describeFlow(graph: Graph, table: NodeTable | null, machine: Machine, form: { recipe: Recipe; params: Params } | null = null): FlowView {
   const stages = readStages(graph, table), demands = new Map<string, Demand>();
@@ -71,9 +81,9 @@ export function describeFlow(graph: Graph, table: NodeTable | null, machine: Mac
     if ((param in form.recipe.params || param === "prompt") && rows.every((row) => row.value === form.params[param] || param === "seed" && row.value === 0)) for (const row of rows) row.param = param;
   }
   const slow = (demand: Demand): number => demand.effort * slowdown(demand, machine), rows = [...demands.values()], all = rows.reduce((sum, demand) => sum + slow(demand), 0);
-  const first = stages.find((stage) => stage.kind === "sample"), start = first && demands.get(first.id), fits = rows.map((demand) => fitOf(demand, machine)), most = (key: "whole" | "least" | "ram"): number => round(Math.max(...rows.map((row) => row[key])));
+  const first = stages.find((stage) => stage.kind === "sample"), start = first && demands.get(first.id), fits = rows.map((demand) => fitOf(demand, machine)), most = (key: "whole" | "least" | "ram"): number => round(Math.max(...rows.map((row) => row[key]))), parts = stages.filter((stage) => stage.kind === "sample").length > 1 ? split(graph, table).length : 1;
   return {
-    places: readPlaces(stages),
+    places: readPlaces(stages), parts, crowded: parts > 1 && machine.ram !== null && !machine.shared && modelsOf(graph, stages) + ELSE_GB > machine.ram,
     total: rows.length ? { whole: most("whole"), least: most("least"), ram: most("ram"), fit: (["tight", "slow", "unknown", "good"] as const).find((fit) => fits.includes(fit)) ?? "unknown", times: start && slow(start) ? round(all / slow(start)) : 1 } : null,
     stages: stages.map((stage): StageView => {
       const main = stage.models.find((row) => DRAWS.includes(row.folder)), family = main ? knownFile(main.folder, main.file)?.family ?? null : null, demand = demands.get(stage.id);
@@ -108,7 +118,8 @@ export function compare(before: Graph, after: Graph, table: NodeTable | null): D
     for (const name of loras(twin)) if (!loras(stage).includes(name)) out.push({ what: "removed", ...at, kind: "load", name });
   }
   for (const stage of old) if (!used.has(stage)) out.push({ what: "removed", kind: stage.kind, ...(stage.pass ? { pass: stage.pass } : {}), name: mainOf(stage) });
-  const classes = (graph: Graph): string => Object.values(graph).map((node) => node.class_type).sort().join();
+  // Showing a picture on its way changes nothing about it.
+  const classes = (graph: Graph): string => Object.values(graph).map((node) => node.class_type).filter((name) => name !== "PreviewImage").sort().join();
   if (!out.length && classes(before) !== classes(after)) out.push({ what: "nodes", kind: "other" });
   return out;
 }

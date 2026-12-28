@@ -116,6 +116,7 @@ function readChange(value: unknown): Change {
   if (value.op === "remove") return stage ? { op: "remove", stage } : bad();
   if (value.op === "swap") { const recipe = str(value.recipe); return stage && findRecipe(recipe) ? { op: "swap", stage, recipe } : bad(); }
   if (value.op === "lora") { const name = str(value.name, 300), strength = Number(value.strength ?? 1); return stage && name && Number.isFinite(strength) ? { op: "lora", stage, name, strength: Math.min(2, Math.max(-2, strength)) } : bad(); }
+  if (value.op === "unlora") { const node = str(value.node, 64); return node ? { op: "unlora", node } : bad(); }
   if (value.op === "size") { const side = (raw: unknown): number => { const number = Math.round(Number(raw) / 8) * 8; return number >= 64 && number <= 8192 ? number : bad(); }; return { op: "size", width: side(value.width), height: side(value.height) }; }
   return bad();
 }

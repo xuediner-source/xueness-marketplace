@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { randomInt } from "node:crypto";
 import { join, sep } from "node:path";
+import { keepInside } from "./bounds.ts";
 import { RECIPES } from "./catalog.ts";
 import { validPort } from "./client.ts";
 import { inside } from "./downloads.ts";
@@ -143,6 +144,7 @@ export class Trainer {
   async start(id: string, input: Dict): Promise<Dict> {
     const set = this.atRest(id), stop = look(set, CONSENT.version).find((row) => row.level === "stop");
     if (stop) throw new ComfyError(422, stop.code, stop.text.zh, stop.text.en, { findings: look(set, CONSENT.version) });
+    for (const row of set.pictures) keepInside([row.caption, set.trigger, set.name]);
     const way = input.way === "comfyui" ? "comfyui" as const : "toolkit" as const, name = `${ascii(set.name) || "lora"}_${set.id}_${set.count + 1}`, steps = stepsOf(set, way);
     const run: TrainRun = { way, state: "sending", held: false, name, job: "", step: 0, steps, info: "", speed: "", base: "", silent: false, startedAt: Date.now(), finishedAt: null, problem: null, saves: [], trial: null };
     if (way === "comfyui") {

@@ -55,7 +55,7 @@ export function stageMeaning(stage: Stage, l: L): string {
     case "resize": return stage.models.length ? l("用专门的放大模型拉大，边缘比直接拉清楚，但不会凭空多出内容。", "Enlarges with a model made for it. Edges stay cleaner than by stretching, but nothing new is drawn.") : l("只改变大小，几乎不花时间。真正的细节要靠后面再采一次。", "Only changes the size and takes almost no time. Real detail comes from sampling again afterwards.");
     case "decode": return l("模型是在压缩过的小画面上画的，这一步把它还原成看得见的图。大图在这里最吃显存。", "The model draws on a compressed picture; this unpacks it into one you can see. For large pictures this is where memory is tight.");
     case "finish": return l("对画好的图做一点处理，不经过模型。", "A small touch to the finished picture, without a model.");
-    case "save": return l("存进 ComfyUI 的输出文件夹，也会出现在「作品」里。", "Saved into ComfyUI's output folder; it also shows under Works.");
+    case "save": return l("存进 ComfyUI 的输出文件夹，也会放进「仓库」。", "Saved into ComfyUI's output folder and kept in the gallery.");
     default: return l("画室没有归类的节点，在节点图里可以看到和修改。", "Nodes the studio does not sort into a stage. They can be seen and changed in the node graph.");
   }
 }

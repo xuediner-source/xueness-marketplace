@@ -14,7 +14,10 @@ import { JobTracker } from "./jobs.ts";
 import { LearnedModels } from "./learned.ts";
 import { Library } from "./library.ts";
 import { describeInstall, inspect, type Installation } from "./locate.ts";
+import { LookBook } from "./looks.ts";
 import { LoraMarket } from "./loras.ts";
+import { Relays } from "./relay.ts";
+import { Room, type LocalPort } from "./room.ts";
 import type { Message } from "./prompts.ts";
 import type { Installed } from "./recipes.ts";
 import { OFFICIAL, canInstall, vendorOf } from "./setup.ts";
@@ -33,6 +36,8 @@ export interface HostPorts {
   /** The host passes the model's words on while they come. */
   streams?: boolean;
   textModels?(): { providerId: string; model: string | null; name: string; source?: string }[];
+  /** Text models on this computer, which want the same graphics card. Hosts before 0.2.14 do not lend it. */
+  local?: LocalPort;
   hardware?(): Promise<{ gpus: { name: string; vramBytes: number | null; integrated: boolean }[]; ramBytes: number | null; unifiedMemory: boolean }>;
 }
 export interface StudioOptions extends HostPorts {
@@ -53,8 +58,14 @@ export class Studio {
   readonly store: Store;
   readonly engine: Engine;
   readonly jobs: JobTracker;
+  /** What every sampling left to look at. */
+  readonly looks: LookBook;
   readonly library: Library;
   readonly work: Work;
+  /** Workflows drawn in parts, with the memory cleared in between. */
+  readonly relays: Relays;
+  /** Whose turn it is on the graphics card. */
+  readonly room: Room;
   /** Suggestions, stages and the user's own workflows. */
   readonly flows: Workflows;
   readonly loras: LoraMarket;
@@ -86,7 +97,10 @@ export class Studio {
     this.thoughts = new Thoughts(this.store, () => { this.changed(); });
     this.managedRoot = join(this.store.root, "engine");
     this.finder = new Finder({ env: this.env, managedRoot: this.managedRoot, wanted: () => this.store.settings().installation, changed: () => { this.changed(); } });
-    this.jobs = new JobTracker(this.store, () => { this.changed(); });
+    this.looks = new LookBook(this.store.root);
+    this.store.onGone = (id) => { this.looks.drop(id); };
+    this.room = new Room(this, () => this.host.local);
+    this.jobs = new JobTracker(this.store, this.looks, () => { this.changed(); this.room.rest(false); });
     this.engine = new Engine({
       store: this.store, env: this.env, changed: () => { this.changed(); },
       onUp: (client) => { this.jobs.attach(client); void this.warm(client); },
@@ -100,6 +114,7 @@ export class Studio {
     this.hub = new Hub(fetcher);
     this.library = new Library(this, fetcher);
     this.work = new Work(this);
+    this.relays = new Relays(this);
     this.flows = new Workflows(this, new Shelf(this.store));
     this.loras = new LoraMarket(this, fetcher);
     this.learned = new LearnedModels(this);
@@ -110,7 +125,7 @@ export class Studio {
   /** The agent tools may be created before the panel's routes; whoever knows the host's ports adds them. */
   lend(options: StudioOptions): void {
     this.enabled = options.enabled;
-    for (const key of ["text", "textModels", "hardware", "streams"] as const) if (options[key]) (this.host as Dict)[key] = options[key];
+    for (const key of ["text", "textModels", "hardware", "streams", "local"] as const) if (options[key]) (this.host as Dict)[key] = options[key];
   }
   requireEnabled(): void { if (this.closed || !this.enabled()) throw new ComfyError(403, "plugin_disabled", "ComfyUI 插件没有启用", "The ComfyUI plugin is not enabled"); }
 
@@ -127,7 +142,7 @@ export class Studio {
   async ask(messages: Message[], maxOutputTokens: number, model: TextModel | null = null, about: Text = ASKING): Promise<string | null> {
     if (!this.host.text) throw new ComfyError(409, "no_text_model", "还没有可用的文本模型，先在 Xueness 的模型设置里加一个，也可以自己写提示词直接画", "No text model is available. Add one in Xueness's model settings, or write the prompt yourself and draw directly");
     if (model && !this.hasTextModel(model)) throw new ComfyError(409, "unknown_text_model", "选的文本模型已经不在了，请换一个", "The chosen text model is no longer there; pick another one");
-    const asked = model ?? this.textModel(), name = this.nameOf(asked), send = (limit: number, why = about): Promise<string | null> => this.thoughts.question(why, name, (watch) => this.host.text!(asked, messages, limit, watch));
+    const asked = model ?? this.textModel(), name = this.nameOf(asked), send = (limit: number, why = about): Promise<string | null> => this.thoughts.question(why, name, (watch) => this.host.text!(asked, messages, limit, watch)), done = await this.room.forWords(asked);
     try {
       try { return await send(maxOutputTokens); }
       catch (error) { if (maxOutputTokens <= SHORT_ANSWER || !(error instanceof Error) || !TOO_LONG.test(error.message) || isStopped(error)) throw error; return await send(SHORT_ANSWER, text("它不接受这么长的回答，改短一点再问", "It does not take such a long answer; asked again with a shorter one")); }
@@ -135,7 +150,7 @@ export class Studio {
       if (isStopped(error)) throw error;
       const why = error instanceof Error ? error.message.slice(0, 300) : "";
       throw new ComfyError(502, "text_model_failed", `文本模型没有回应：${why}`, `The text model did not answer: ${why}`);
-    }
+    } finally { done(); }
   }
   textModels(): { providerId: string; model: string | null; name: string; source?: string }[] { try { return this.host.textModels?.() ?? []; } catch { return []; } }
   nameOf(model: TextModel | null): string { const row = model && this.textModels().find((item) => item.providerId === model.providerId && (model.model === null || item.model === model.model)); return row?.name || row?.model || model?.model || model?.providerId || ""; }
@@ -236,9 +251,12 @@ export class Studio {
     this.changed();
   }
 
+  /** Pictures of jobs that left the record go, and of older ones the moments in between. */
+  tidyLooks(): void { for (const id of this.looks.tidy(this.store.list().map((job) => job.id))) for (const row of this.store.job(id)?.course ?? []) row.frames = []; }
+
   jobView(job: Job, position: number | null = null): Dict {
-    const { graph, ...row } = job, preview = this.jobs.preview(job.id);
-    return { ...row, nodes: Object.keys(graph).length, progress: this.jobs.progress(job.id), ...(job.passes ? { passed: this.jobs.passed(job) } : {}), previewAt: preview?.at ?? null, ...(position !== null ? { position } : {}) };
+    const { graph, looks: _looks, later: _later, ...row } = job, preview = this.jobs.preview(job.id);
+    return { ...row, nodes: Object.keys(graph).length, progress: this.jobs.progress(job.id), ...(job.passes ? { passed: this.jobs.passed(job) } : {}), previewAt: preview?.at ?? null, ...(preview?.node ? { previewOf: preview.node } : {}), ...(position !== null ? { position } : {}) };
   }
 
   async view(): Promise<Dict> {
@@ -252,7 +270,7 @@ export class Studio {
       },
       machine, installation: installation ? describeInstall(installation) : null, searching: !installation && engine.state !== "running" && this.finder.busy, vendor: vendorOf(machine.gpu), canInstall: canInstall(), official: OFFICIAL,
       settings: { ...settings, textModel: this.textModel() }, textModels: this.textModels(), canThink: this.host.text !== undefined && this.textModels().length > 0, streams: this.host.streams === true, thoughts: this.thoughts.view(),
-      training: this.trainer.now(),
+      training: this.trainer.now(), relays: this.relays.view(), room: this.room.view(),
       jobs: [...active.filter((job) => !job.training), ...all.filter((job) => FINISHED.has(job.state) && !job.training).slice(0, RECENT)].map((job) => { const at = waiting.indexOf(job); return this.jobView(job, at < 0 ? null : at); }),
       total: all.filter((job) => !job.training).length, ...this.library.view(),
     };
@@ -275,6 +293,7 @@ export class Studio {
     if (this.pending) clearTimeout(this.pending);
     for (const wake of [...this.waiters]) wake();
     this.thoughts.close();
+    this.room.close();
     this.library.close();
     this.trainer.close();
     this.jobs.detach();

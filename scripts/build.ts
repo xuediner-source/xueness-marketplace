@@ -15,7 +15,8 @@
  * --prune       delete package files in packages/ that the new pins do not name.
  *               Leave them by default: a released core pins its own versions.
  * --sign        write plugin-index-2.json: every package in packages/ (each released version, with the oldest host
- *               it runs on: plugins/<id>/release.json `minHost`, else 0.0.0), signed with the Ed25519 release key
+ *               it runs on: plugins/<id>/release.json `minHost`, else 0.0.0; versions named in its `unlisted`
+ *               stay in packages/ and are offered to nobody), signed with the Ed25519 release key
  *               (env XUENESS_MARKET_SIGNING_KEY, else ~/.xueness-release/marketplace-ed25519.pem), and
  *               plugin-index.json, the same index limited to the plugins hosts 0.2.4 and 0.2.5 know. Hosts trust
  *               what their index lists, so plugins update without a new application. The key never enters a repo.
@@ -227,6 +228,10 @@ async function writeSignedIndex(current: Record<string, IndexEntry>): Promise<vo
     const value = existsSync(path) ? String(readJson(path).minHost ?? "") : "";
     return /^\d+\.\d+\.\d+$/.test(value) ? value : "0.0.0";
   };
+  const unlisted = (id: string, version: string): boolean => {
+    const path = join(REPO, "plugins", id, "release.json"), rows = existsSync(path) ? readJson(path).unlisted : null;
+    return Array.isArray(rows) && rows.includes(version);
+  };
   const artifacts: IndexEntry[] = [];
   for (const name of readdirSync(packages).filter((item) => item.endsWith(".json.gz")).sort()) {
     const url = URL_BASE + name, kept = known.get(url);
@@ -236,6 +241,7 @@ async function writeSignedIndex(current: Record<string, IndexEntry>): Promise<vo
     // A released package this index has not listed yet: read it once.
     const plain = gunzipSync(readFileSync(join(packages, name)));
     const value = JSON.parse(plain.toString("utf8")) as { id: string; version: string; files: { path: string; content: string }[] };
+    if (unlisted(value.id, value.version)) { process.stdout.write(`left out ${name}\n`); continue; }
     const platform = /-((?:win32|linux|darwin)-(?:x64|arm64))-[0-9a-f]{16}\.json\.gz$/.exec(name)?.[1] ?? null;
     const packageId = String(readJson(join(REPO, "plugins", value.id, "backend/manifest.json")).installPackage);
     artifacts.push({ key: platform ? `${value.id}@${platform}` : value.id, id: value.id, packageId, version: value.version, minHost: "0.0.0", sha256: sha(plain), bytes: plain.length, url,

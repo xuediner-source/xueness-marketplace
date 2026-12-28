@@ -1,0 +1,235 @@
+@layer plugins {
+/* The canvas is paper in a light room and night in a dark one. One line runs over it, and pictures stand on the line. */
+.xn-cu-board { --xn-cu-run: color-mix(in oklab, var(--xn-line-run, #41c8ff) 82%, var(--fg)); --xn-cu-idea: color-mix(in oklab, var(--xn-line-think, #9a86ff) 82%, var(--fg)); --xn-cu-fail: color-mix(in oklab, var(--xn-line-fail, #ff5a47) 88%, var(--fg)); --xn-cu-other: color-mix(in oklab, var(--xn-line-edit, #45e3a2) 78%, var(--fg)); container: xn-cu-board / inline-size; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.xn-cu-board__over { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.xn-cu-board__wait { padding: 60px 0; text-align: center; }
+
+/* What is shown, and one button for the rest */
+.xn-cu-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; min-height: 40px; }
+.xn-cu-head > div:first-child { flex: 1 1 180px; display: grid; min-width: 0; }
+.xn-cu-head strong { overflow: hidden; font-size: 16px; font-weight: 600; letter-spacing: .01em; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu-head small { overflow: hidden; color: var(--fg-muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu .xn-cu-head .xn-cu-head__title { width: 100%; max-width: 440px; min-height: 26px; margin-left: -9px; padding: 1px 8px; border-color: transparent; background: transparent; font-size: 16px; font-weight: 600; }
+.xn-cu .xn-cu-head .xn-cu-head__title:is(:hover, :focus) { border-color: var(--border-strong); }
+/* On the dark plate of the node graph everything over it takes its light. */
+.xn-cu-onsky { --bg-card: #1d222c; --bg-popover: #161a22; --bg-input: transparent; --bg-subtle: rgb(255 255 255 / .07); --bg-hover: rgb(255 255 255 / .1); --bg-active: rgb(255 255 255 / .16); --border: rgb(255 255 255 / .13); --border-strong: rgb(255 255 255 / .22); --fg: #eef1f7; --fg-subtle: #c9d0de; --fg-muted: #98a1b3; --shadow-sm: none; color: var(--fg); }
+.xn-cu-pop { position: relative; }
+.xn-cu-pop > summary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 32px; min-height: 32px; box-sizing: border-box; padding: 0 9px; border-radius: var(--radius-md); color: var(--fg-subtle); font-size: 12.5px; list-style: none; white-space: nowrap; cursor: pointer; }
+.xn-cu-pop > summary::-webkit-details-marker { display: none; }
+.xn-cu-pop > summary:hover, .xn-cu-pop[open] > summary { background: var(--bg-hover); color: var(--fg); }
+.xn-cu-pop > div { position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-menu, 60); display: grid; gap: 4px; box-sizing: border-box; width: max-content; min-width: 190px; max-width: min(330px, 84cqw); padding: 5px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-popover, var(--bg-card)); box-shadow: 0 14px 36px -14px rgb(0 0 0 / .38); }
+.xn-cu-pop[data-up] > div { top: auto; bottom: calc(100% + 6px); }
+.xn-cu-pop__item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; white-space: nowrap; cursor: pointer; }
+.xn-cu-pop__item:hover:not(:disabled) { background: var(--bg-hover); }
+.xn-cu-pop__item:disabled { opacity: .45; cursor: default; }
+.xn-cu-pop__item > .lucide { color: var(--fg-muted); }
+.xn-cu-queue { display: grid; width: min(310px, 78cqw); max-height: 300px; overflow: auto; }
+.xn-cu-queue > li { display: flex; align-items: center; min-width: 0; }
+.xn-cu-queue > li > button:first-child { flex: 1; display: grid; min-width: 0; padding: 6px 9px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; }
+.xn-cu-queue > li > button:first-child:hover { background: var(--bg-hover); }
+.xn-cu-queue strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu-queue small { color: var(--fg-muted); }
+
+/* The canvas */
+.xn-cu-space { position: relative; height: clamp(340px, 58vh, 640px); border-radius: var(--radius-lg); overflow: hidden; }
+.xn-cu-space__view { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.xn-cu-space[data-held] .xn-cu-space__view, .xn-cu-space[data-held] .xn-cu-space__view * { cursor: grabbing; }
+.xn-cu .xn-cu-space__view:focus-visible { outline: 2px solid var(--focus-ring, var(--border-focus)); outline-offset: -3px; }
+.xn-cu-space__sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.xn-cu-space__sky path { fill: none; stroke: #aab4c8; stroke-width: 1.5; stroke-linecap: round; opacity: .5; }
+.xn-cu-space__sky rect[data-far] { opacity: .5; }
+.xn-cu-space__plane { position: absolute; top: 0; left: 0; width: max-content; transform-origin: 0 0; }
+.xn-cu-space__tools { position: absolute; z-index: 3; display: flex; align-items: center; border-radius: 10px; background: var(--xn-cu-paper); color: var(--fg-muted); transition: bottom .25s ease; }
+.xn-ph-dark > .xn-cu-space__tools { background: none; }
+.xn-cu-space__tools > button:not(.xn-cu-icon) { min-width: 46px; height: 32px; padding: 0; border: 0; background: transparent; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.xn-cu-space__tools > button:not(.xn-cu-icon):hover { color: var(--fg); }
+
+/* The line. What has happened is solid, what is still open is dotted. */
+.xn-cu-scene { position: relative; margin: 30px 34px calc(6px + 34px * (var(--k, 1) - 1)) 62px; }
+.xn-cu-scene__line { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.xn-cu-scene__line path { fill: none; stroke: var(--fg); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.xn-cu-scene__line path[data-open] { stroke-width: 2; stroke-dasharray: .1 7; opacity: .42; }
+.xn-cu-scene__words { transition: stroke .3s ease; }
+.xn-cu-scene__words[data-state="running"] { stroke: var(--xn-cu-idea); animation: xn-cu-sway 1.5s ease-in-out infinite alternate; }
+@keyframes xn-cu-sway { from { transform: scaleY(.35); } to { transform: scaleY(1.2); } }
+.xn-cu-scene__back { fill: var(--fg-muted); font-family: var(--font-math, Georgia, serif); font-size: calc(14.5px * var(--k, 1)); font-style: italic; pointer-events: auto; }
+.xn-cu-scene__mark path { stroke-width: 2.4; }
+.xn-cu-scene__mark circle { fill: var(--xn-cu-paper); stroke: var(--fg); stroke-width: 1.5; }
+.xn-cu-scene__end { fill: var(--fg); }
+.xn-cu-scene__end[data-open] { fill: var(--xn-cu-paper); stroke: var(--fg-muted); stroke-width: 1.3; }
+/* The end of a line that is still to be drawn: another stage can go in there. */
+.xn-cu .xn-cu-grow { position: absolute; z-index: 1; border: 1.4px dotted var(--fg-muted); border-radius: 50%; background: var(--xn-cu-paper); color: var(--fg-subtle); scale: var(--k, 1); transform-origin: 0 50%; }
+.xn-cu .xn-cu-grow:hover:not(:disabled) { border-style: solid; border-color: var(--fg); color: var(--fg); }
+.xn-cu-here { transform-box: view-box; }
+.xn-cu-here > ellipse { fill: none; stroke: var(--fg); stroke-width: 1.3; opacity: .5; }
+.xn-cu-here > circle { fill: var(--fg); }
+.xn-cu-here > .xn-cu-here__clear { fill: var(--xn-cu-paper); }
+.xn-cu-here__electron { fill: var(--xn-cu-run); offset-path: path("M-19 0a19 7.6 0 1 0 38 0a19 7.6 0 1 0 -38 0"); animation: xn-cu-orbit 2.2s linear infinite; }
+.xn-cu-here[data-tone="think"] .xn-cu-here__electron { fill: var(--xn-cu-idea); }
+.xn-cu-here[data-tone="fail"] > circle:not(.xn-cu-here__clear), .xn-cu-here[data-tone="fail"] .xn-cu-here__electron { fill: var(--xn-cu-fail); animation: none; }
+@keyframes xn-cu-orbit { to { offset-distance: 100%; } }
+
+/* Pictures on the line, without frames */
+.xn-cu-exhibit { position: absolute; transition: opacity .3s ease; }
+.xn-cu-scene[data-chosen] .xn-cu-exhibit:not([data-open]) { opacity: .34; }
+.xn-cu-exhibit__view { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); cursor: pointer; }
+.xn-cu-exhibit[data-open] .xn-cu-exhibit__view { cursor: inherit; }
+.xn-cu-exhibit__view > :is(img, video) { display: block; width: 100%; height: 100%; min-height: 0; border-radius: 3px; object-fit: contain; animation: xn-cu-appear .5s ease; }
+/* A white picture on white paper still has an edge. */
+.xn-cu-exhibit__view > img { outline: 1px solid color-mix(in srgb, var(--fg) 9%, transparent); outline-offset: -1px; }
+/* Noise is ink; the colours come in as the picture does. */
+.xn-cu-exhibit__view[data-from="live"] > img { filter: blur(calc((1 - var(--way, 0)) * 5px)) saturate(calc(.2 + var(--way, 0) * 2.4)); animation: none; }
+.xn-cu-exhibit[data-old] .xn-cu-exhibit__view > img { opacity: .5; }
+.xn-cu-exhibit__view > .xn-cu-figure { position: absolute; inset: 0; height: auto; }
+.xn-cu-exhibit__view .xn-cu-figure > canvas { color: var(--fg); }
+.xn-cu-exhibit:not([data-state="running"], [data-open]) .xn-cu-figure { opacity: .6; }
+.xn-cu-exhibit__view > .xn-cu-gone { align-self: center; color: var(--fg-muted); }
+.xn-cu-exhibit__view > .xn-cu-problem { --ph-dim: var(--fg-muted); align-self: end; max-height: 100%; box-sizing: border-box; padding: 0 0 14px; overflow: auto; user-select: text; cursor: auto; }
+.xn-cu-exhibit__view > .xn-cu-problem pre { background: var(--bg-subtle); }
+.xn-cu-caption { position: absolute; bottom: 0; left: 0; display: grid; align-content: start; gap: 1px; height: 58px; min-width: 100%; padding: 0; border: 0; background: transparent; text-align: left; white-space: nowrap; cursor: pointer; transition: font-size .2s ease; }
+.xn-cu-caption > span { display: flex; align-items: baseline; gap: 10px; }
+.xn-cu-caption strong { font-size: calc(15.5px * var(--k, 1)); font-weight: 600; }
+.xn-cu-caption em { color: var(--fg-muted); font-family: var(--font-math, Georgia, serif); font-size: calc(14.5px * var(--k, 1)); font-variant-numeric: tabular-nums; }
+.xn-cu-exhibit[data-state="running"] .xn-cu-caption em { color: var(--xn-cu-run); }
+.xn-cu-exhibit[data-state="failed"] .xn-cu-caption em { color: var(--xn-cu-fail); }
+.xn-cu-caption i { align-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--xn-cu-other); }
+.xn-cu .xn-cu-caption > small { color: var(--fg-muted); font-size: calc(12.5px * var(--k, 1)); }
+.xn-cu-exhibit:not([data-open]) .xn-cu-caption:hover strong { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 5px; }
+
+/* The one that is open: its steps on the line, its LoRAs on orbits behind it, and the others step back */
+.xn-cu-exhibit__tools { position: absolute; top: 10px; right: 10px; display: flex; scale: var(--k, 1); transform-origin: 100% 0; border-radius: 10px; background: rgb(11 13 18 / .62); animation: xn-cu-appear .25s ease; }
+.xn-cu .xn-cu-exhibit__tools > .xn-cu-icon { color: #dfe4ee; }
+.xn-cu .xn-cu-exhibit__tools > .xn-cu-icon:is(:hover, [aria-pressed="true"]):not(:disabled) { background: rgb(255 255 255 / .2); color: #fff; }
+.xn-cu-steps { position: absolute; right: 0; bottom: 66px; left: 0; height: 28px; }
+.xn-cu-steps > span { position: absolute; inset: 0; pointer-events: none; }
+.xn-cu-steps > span > i { position: absolute; bottom: 9px; width: 1.6px; height: 9px; margin-left: -.8px; background: var(--fg); opacity: .26; }
+.xn-cu-steps > span > i[data-on] { opacity: 1; }
+.xn-cu .xn-cu-steps > input[type="range"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.xn-cu-steps:focus-within { outline: 2px solid var(--focus-ring, var(--border-focus)); outline-offset: 3px; border-radius: 4px; }
+.xn-cu-orbits { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; animation: xn-cu-appear .4s ease; }
+.xn-cu-orbits ellipse { fill: none; stroke: var(--fg-muted); stroke-width: 1.4; stroke-linecap: round; stroke-dasharray: .1 6; vector-effect: non-scaling-stroke; opacity: .7; }
+.xn-cu-orbits circle { fill: var(--fg); }
+.xn-cu-orbits text { fill: var(--fg-subtle); font-size: calc(12.5px * var(--k, 1)); }
+.xn-cu-orbits tspan { fill: var(--fg-muted); }
+
+/* Where the line begins: what was said over it, what the text model made of that under it */
+.xn-cu-said { position: absolute; top: 0; right: 0; left: 0; display: flex; align-items: flex-end; width: 100%; padding: 0; border: 0; background: none; text-align: left; }
+button.xn-cu-said { cursor: text; }
+/* Chinese breaks after a comma, not in the middle of a word. */
+.xn-cu-said > p { display: -webkit-box; overflow: hidden; font-size: calc(19px * var(--k, 1)); font-weight: 600; line-height: 1.42; word-break: keep-all; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: var(--said, 4); }
+.xn-cu-said[data-empty] > p { color: var(--fg-muted); font-weight: 400; }
+.xn-cu-wrote { position: absolute; right: 0; left: 0; overflow: hidden; color: var(--fg-subtle); font-size: calc(13.5px * var(--k, 1)); line-height: 1.75; overflow-wrap: anywhere; cursor: pointer; }
+.xn-cu-wrote > p { display: -webkit-box; overflow: hidden; white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: calc(var(--lines, 11) - var(--less, 0)); }
+.xn-cu-wrote > .xn-cu-wrote__round { margin-bottom: 8px; color: var(--fg); -webkit-line-clamp: 2; }
+.xn-cu .xn-cu-wrote__round > small { display: inline; margin-right: 8px; font-family: var(--font-math, Georgia, serif); font-style: italic; }
+/* What was decided beside the words, each on a line of its own. */
+.xn-cu-wrote > ul { display: grid; gap: 1px; margin-top: 9px; padding-top: 8px; border-top: 1px dotted var(--border-strong); color: var(--fg-muted); font-size: calc(12.5px * var(--k, 1)); line-height: 1.5; }
+.xn-cu-wrote > ul > li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu-exhibit[data-open] .xn-cu-wrote > ul > li { white-space: normal; }
+.xn-cu-exhibit[data-open] .xn-cu-wrote, .xn-cu-wrote[data-live] { overflow: auto; user-select: text; cursor: text; scrollbar-width: thin; }
+.xn-cu-exhibit[data-open] .xn-cu-wrote > p { display: block; }
+.xn-cu .xn-cu-wrote small { display: block; color: var(--fg-muted); font-size: calc(12px * var(--k, 1)); }
+.xn-cu-wrote > .xn-cu-wrote__avoid { margin-top: 12px; color: var(--fg-muted); }
+.xn-cu .xn-cu-think.xn-cu-wrote { display: grid; gap: 14px; align-content: start; border: 0; border-radius: 0; background: none; font-size: calc(13px * var(--k, 1)); line-height: 1.65; }
+.xn-cu-wrote .xn-cu-think__turn :is(p, dd, dt, h5) { font-size: inherit; }
+.xn-cu-wrote .xn-cu-think__answer dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.xn-cu-words__tools { position: absolute; right: -6px; bottom: 28px; z-index: 1; display: flex; }
+
+/* Two pictures over each other */
+.xn-cu-wipe, .xn-cu-heat { position: absolute; inset: 0; }
+.xn-cu-wipe > img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 3px; object-fit: contain; }
+.xn-cu-wipe > img[data-before] { clip-path: inset(0 calc(100% - var(--at)) 0 0); }
+.xn-cu-wipe > i { position: absolute; top: 0; bottom: 0; left: var(--at); border-left: 1.5px solid #fff; box-shadow: 0 0 0 .5px rgb(0 0 0 / .35); }
+.xn-cu-wipe > i::after { content: ""; position: absolute; top: 50%; left: -1px; box-sizing: border-box; width: 26px; height: 26px; border: 1.5px solid #fff; border-radius: 50%; background: rgb(11 13 18 / .5); translate: -50% -50%; }
+.xn-cu-wipe:focus-within > i::after { border-color: #41c8ff; }
+.xn-cu-wipe > span, .xn-cu-heat > p { position: absolute; bottom: 10px; padding: 1px 9px; border-radius: 10px; background: rgb(11 13 18 / .66); color: #fff; font-size: calc(12px * var(--k, 1)); }
+.xn-cu-wipe > span:first-of-type { left: 10px; }
+.xn-cu-wipe > span:last-of-type { right: 10px; }
+.xn-cu .xn-cu-wipe > input[type="range"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.xn-cu-heat { display: grid; place-items: center; }
+.xn-cu-heat > canvas { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; border-radius: 3px; object-fit: contain; }
+
+/* With the page for itself: the canvas under everything, the panels over it fold into buttons */
+.xn-cu-create { --xn-cu-paper: var(--bg-panel, var(--bg)); }
+.xn-cu-create[data-room="page"] { position: relative; display: block; height: 100%; min-height: 0; background: var(--xn-cu-paper); overflow: hidden; }
+.xn-cu-board[data-room="page"] { position: absolute; inset: 0; display: block; container-type: size; }
+.xn-cu-board[data-room="page"][inert] { opacity: .25; }
+/* What is written over the canvas has paper behind it, so that nothing shows through the letters. */
+.xn-cu-board[data-room="page"]:not([data-nodes])::before { content: ""; position: absolute; z-index: 3; inset: 0 0 auto; height: 68px; background: var(--xn-cu-paper); }
+.xn-cu-board[data-room="page"] > .xn-cu-space { position: absolute; inset: 0; height: auto; border-radius: 0; }
+.xn-cu-board[data-room="page"] > .xn-cu-board__over { position: absolute; z-index: 5; top: 12px; right: 12px; justify-items: start; pointer-events: none; }
+.xn-cu-board__over > * { pointer-events: auto; }
+.xn-cu-board[data-room="page"] > .xn-cu-board__over > .xn-cu-head { box-sizing: border-box; width: 100%; min-height: 48px; padding: 0 0 0 12px; pointer-events: none; }
+.xn-cu-board[data-room="page"] > .xn-cu-board__over > .xn-cu-head > * { pointer-events: auto; }
+.xn-cu-board[data-room="page"] > .xn-cu-board__over > :not(.xn-cu-head) { box-sizing: border-box; max-width: 640px; margin-left: 12px; }
+.xn-cu-board[data-room="page"] > .xn-cu-board__wait { position: absolute; inset: 40% 0 auto; padding: 0; }
+.xn-cu-nodes[data-over] { position: absolute; inset: 0; display: block; }
+.xn-cu-nodes[data-over] > .xn-cu-bench { position: absolute; inset: 0; height: auto; border-radius: 0; }
+.xn-cu-nodes[data-over] > .xn-cu-nodes__bar { position: absolute; z-index: 3; justify-content: flex-end; pointer-events: none; }
+.xn-cu-nodes[data-over] > .xn-cu-nodes__bar > * { pointer-events: auto; }
+.xn-cu .xn-cu-nodes[data-over] > .xn-cu-nodes__bar > :is(small, .xn-cu-icon) { color: #c9d0de; }
+.xn-cu .xn-cu-nodes[data-over] > .xn-cu-nodes__bar > .xn-cu-icon:is(:hover, [aria-pressed="true"]):not(:disabled) { background: rgb(255 255 255 / .12); color: #eef1f7; }
+.xn-cu-nodes[data-over] > .xn-cu-nodes__panel { position: absolute; z-index: 3; pointer-events: none; }
+.xn-cu-nodes[data-over] > .xn-cu-nodes__panel > .xn-cu-hint { color: #98a1b3; }
+.xn-cu-nodes[data-over] .xn-cu-inspect { box-sizing: border-box; max-width: 900px; max-height: 42cqh; margin-inline: auto; padding: 14px 18px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-card); overflow: auto; pointer-events: auto; }
+.xn-cu-nodes[data-over] > .xn-cu-nodelist { position: absolute; z-index: 2; inset: 128px 12px 60px auto; width: min(560px, 50cqw); max-height: none; padding: 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-card); }
+
+.xn-cu-sheet { position: absolute; z-index: 4; right: 12px; bottom: 12px; box-sizing: border-box; max-width: 1120px; max-height: 44cqh; margin-inline: auto; padding: 14px 18px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-card); box-shadow: 0 18px 44px -26px rgb(0 0 0 / .5); overflow: auto; overscroll-behavior: contain; animation: xn-cu-rise .24s cubic-bezier(.22, .8, .3, 1); }
+.xn-cu-sheet[data-slim] { width: max-content; max-width: calc(100% - 24px); padding: 7px 8px 7px 10px; overflow: visible; }
+@keyframes xn-cu-rise { from { opacity: 0; transform: translateY(14px); } }
+.xn-cu-sheet > :is(.xn-cu-dock, .xn-cu-plan, .xn-cu-trail) ~ * { margin-top: 14px; }
+/* What is open is named on the canvas right above. */
+.xn-cu-sheet .xn-cu-dock:has(.xn-cu-trail) h3, .xn-cu-sheet > .xn-cu-plan h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.xn-cu .xn-cu-sheet__fold { position: sticky; z-index: 3; top: 0; display: grid; margin: -5px -8px -27px auto; background: var(--bg-card); }
+.xn-cu .xn-cu-sheet[data-slim] > .xn-cu-sheet__fold { position: absolute; top: 7px; right: 8px; margin: 0; }
+.xn-cu-sheet[data-slim] > .xn-cu-result { margin-right: 36px; }
+.xn-cu-sheet > .xn-cu-dock, .xn-cu-sheet > .xn-cu-plan { padding: 0; border: 0; border-radius: 0; background: none; }
+.xn-cu-sheet > :is(.xn-cu-dock, .xn-cu-plan) > header { padding-right: 34px; }
+.xn-cu .xn-cu-sheetpill, .xn-cu .xn-cu-pill > button:first-child { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px 0 12px; border: 1px solid var(--border-strong); border-radius: 20px; background: var(--bg-card); color: var(--fg); font-size: 13px; cursor: pointer; }
+.xn-cu .xn-cu-sheetpill { position: absolute; z-index: 4; bottom: 12px; min-height: 34px; border-radius: 17px; animation: xn-cu-appear .2s ease; }
+.xn-cu :is(.xn-cu-sheetpill, .xn-cu-pill > button:first-child):hover { background: var(--bg-hover); }
+
+/* The form and its button */
+/* A margin of paper round the form, so that the line ends before it. */
+.xn-cu-create[data-room="page"] > .xn-cu-form { position: absolute; z-index: 6; top: 12px; bottom: 12px; left: 12px; box-sizing: border-box; display: flex; flex-direction: column; width: clamp(320px, 23cqw, 380px); border: 1px solid var(--border); border-radius: 16px; background: var(--bg-card); box-shadow: 0 18px 44px -26px rgb(0 0 0 / .5), 0 0 0 14px var(--xn-cu-paper); transform-origin: 28px 20px; transition: transform .26s cubic-bezier(.22, .8, .3, 1), opacity .18s ease, visibility 0s; }
+.xn-cu-create[data-room="page"] > .xn-cu-form[data-folded] { visibility: hidden; opacity: 0; transform: scale(.12, .06); transition: transform .24s cubic-bezier(.5, 0, .75, .3), opacity .2s ease .04s, visibility 0s .24s; }
+.xn-cu-form__bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 0 18px; }
+.xn-cu-form__bar > strong { font-size: 14px; font-weight: 600; }
+.xn-cu-create[data-room="page"] .xn-cu-composer { flex: 1; display: flex; flex-direction: column; gap: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+.xn-cu-create[data-room="page"] .xn-cu-composer__body { flex: 1; align-content: start; gap: 16px; min-height: 0; padding: 10px 18px 20px; overflow: auto; }
+.xn-cu-create[data-room="page"] .xn-cu-composer__foot { padding: 12px 18px 16px; border-top: 1px solid var(--border); }
+.xn-cu .xn-cu-create[data-room="page"] .xn-cu-prompt { min-height: 132px; padding: 10px 12px; border: 1px solid var(--border-strong); background: var(--bg-input, var(--bg-card)); }
+.xn-cu .xn-cu-create[data-room="page"] .xn-cu-prompt:focus-visible { border-color: var(--fg-muted); }
+.xn-cu-create[data-room="page"] .xn-cu-form .xn-cu-menu > div { top: calc(100% + 6px); bottom: auto; }
+.xn-cu-create[data-room="page"] .xn-cu-form .xn-cu-settings { padding-top: 16px; border-top: 1px solid var(--border); }
+.xn-cu-create[data-room="page"] .xn-cu-form :is(.xn-cu-quick__gap, .xn-cu-go > p) { flex-basis: 100%; }
+.xn-cu-create[data-room="page"] .xn-cu-form .xn-cu-go > .xn-cu-btn { flex: 1 1 auto; min-height: 38px; }
+.xn-cu-pill { position: absolute; z-index: 6; top: 14px; left: 12px; display: flex; align-items: center; gap: 8px; animation: xn-cu-grow .26s cubic-bezier(.22, .8, .3, 1); }
+@keyframes xn-cu-grow { from { opacity: 0; transform: scale(.7); } }
+.xn-cu .xn-cu-pill > button:first-child { min-height: 44px; border-radius: 22px; }
+.xn-cu-pill > button:first-child > span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu .xn-cu-pill > .xn-cu-btn { min-height: 44px; padding: 0 18px; border-radius: 22px; font-weight: 600; }
+.xn-cu-create__begin { position: absolute; z-index: 5; inset: 24px 24px 24px 0; display: grid; overflow: auto; }
+.xn-cu-create__begin > .xn-cu-checklist { box-sizing: border-box; width: min(780px, calc(100% - 24px)); margin: auto; }
+.xn-cu-create:not([data-room="page"]) > .xn-cu-create__begin { position: static; }
+/* What is shown changes while a picture is drawn; the place read on the page must not move with it. */
+.xn-cu-create:not([data-room="page"]) > .xn-cu-board { align-content: start; min-height: calc(100vh - 90px); }
+.xn-cu-create:not([data-room="page"]) > .xn-cu-board[inert] { display: none; }
+
+/* On a phone the line runs down the side, as in a conversation. */
+.xn-cu-list { display: grid; gap: 26px; }
+.xn-cu-list > .xn-cu-exhibit { position: relative; display: grid; gap: 10px; padding-left: 28px; }
+.xn-cu-list > .xn-cu-exhibit::before { content: ""; position: absolute; top: 12px; bottom: -36px; left: 7px; border-left: 1.7px solid var(--fg); }
+.xn-cu-list > .xn-cu-exhibit:last-child::before { display: none; }
+.xn-cu-list > .xn-cu-exhibit:is([data-state="idle"], [data-state="waiting"], [data-state="never"], [data-state="running"])::before { border-left: 2px dotted var(--fg-muted); }
+.xn-cu-list > .xn-cu-exhibit::after { content: ""; position: absolute; top: 5px; left: 2.5px; width: 7px; height: 7px; border: 1.6px solid var(--fg); border-radius: 50%; background: var(--xn-cu-paper); }
+.xn-cu-list > .xn-cu-exhibit:is([data-state="done"], [data-state="same"])::after { background: var(--fg); }
+.xn-cu-list .xn-cu-caption { position: static; order: -1; height: auto; min-width: 0; white-space: normal; }
+.xn-cu-list .xn-cu-steps { position: relative; bottom: auto; }
+.xn-cu-list :is(.xn-cu-said, .xn-cu-wrote) { position: static; max-height: 260px; }
+.xn-cu-list .xn-cu-words__tools { position: absolute; top: -6px; right: 0; bottom: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .xn-cu-space__tools, .xn-cu-exhibit, .xn-cu-create[data-room="page"] > .xn-cu-form { transition: none; }
+  .xn-cu-scene__words[data-state="running"], .xn-cu-here__electron, .xn-cu-sheet, .xn-cu-sheetpill, .xn-cu-pill { animation: none; }
+}
+}

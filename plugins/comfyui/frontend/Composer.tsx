@@ -1,35 +1,24 @@
 /** One box, a few settings, one button. What it runs is always the workflow shown beside it. */
-import { useId, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Download, LoaderCircle, RotateCcw, ScanSearch, SlidersHorizontal, Sparkles, Square, Workflow } from "lucide-react";
-import { api, isNumberSpec, type Plan, type Refusal, type Task } from "./api";
+import { useId, useRef, type ReactNode } from "react";
+import { ChevronDown, Download, LoaderCircle, RotateCcw, ScanSearch, SlidersHorizontal, Sparkles, Square } from "lucide-react";
+import { isNumberSpec, type Task } from "./api";
 import { changeOwn, toForm } from "./bench";
+import { useDraw } from "./drawing";
 import { exampleFor } from "./examples";
 import { flowApi } from "./flowApi";
 import { gigabytes, useTr } from "./i18n";
 import { ProblemList } from "./Problems";
-import type { LoraUse } from "./loraApi";
-import { LoraChip, usableLoras, useLoraRecords, usesOf } from "./LoraRack";
+import { LoraChip } from "./LoraRack";
 import { openReverse } from "./ReverseDialog";
 import { SettingsDrawer } from "./SettingsDrawer";
 import { SourcePictures } from "./SourcePictures";
 import { fitSentence, roleOf, ROLES, scoreWords } from "./modelWords";
-import { currentMemory, remember, showFlows, showModels, useMemory, useRecipe, useStudio } from "./studio";
-import { thoughtApi, thoughtIn, useThinking } from "./thoughts";
-import { Button, Notice, useAction } from "./ui";
-import { NO_PROMPT, shapeOf, SHAPES, sides, TASK_WORDS } from "./words";
+import { remember, showFlows, showModels, useStudio } from "./studio";
+import { thoughtIn } from "./thoughts";
+import { Button, Notice } from "./ui";
+import { shapeOf, SHAPES, sides, TASK_WORDS } from "./words";
 
 const TASKS: readonly Task[] = ["t2i", "edit", "i2i", "inpaint", "upscale", "t2v", "i2v", "vupscale"];
-
-/** Queue what a plan, the user's own workflow or the form says. A plan and an own workflow go as the graph that is shown. `loras`: the ones that fit the model in force. */
-export async function submitDraft(plan: Plan | null, recipe: string | null, loras?: LoraUse[]): Promise<void> {
-  const now = currentMemory(), { runs, request, workflow, params } = now;
-  const { jobs } = plan ? await api.submit({ graph: plan.graph, recipe: plan.recipe, task: plan.task, params: plan.params, title: plan.title, request, runs })
-    : workflow ? await api.submit({ graph: workflow.graph, task: workflow.task, title: workflow.title, request, runs, words: { fresh: !workflow.keepSeed } })
-    : await api.submit({ recipe, params: { ...params, ...(loras ? { loras } : {}), prompt: request }, request, runs });
-  // The plan has done its part; its prompt and settings stay with the job, and its thinking with the service.
-  if (now.planned) void thoughtApi.settle(now.planned).catch(() => undefined);
-  remember({ shown: jobs[0]!.id, plan: null, planned: null });
-}
 
 function Menu({ label, value, children }: { label: string; value: ReactNode; children(close: () => void): ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null), close = (): void => { if (ref.current) ref.current.open = false; };
@@ -38,43 +27,16 @@ function Menu({ label, value, children }: { label: string; value: ReactNode; chi
   </details>;
 }
 
-/** What the form shows and needs: the recipe's settings, or what the user's own workflow leaves open. */
-function useForNow() {
-  const memory = useMemory(), { recipe, task, recipes } = useRecipe(), { workflow, params } = memory, places = workflow?.flow.places, size = workflow?.flow.stages.find((stage) => stage.kind === "sample")?.size ?? null;
-  const pictures = places?.pictures.filter((row) => !row.video).length ?? 0, clips = places?.pictures.some((row) => row.video) ?? false;
-  const width = workflow ? size?.width ?? 0 : params.width ?? recipe?.defaults.width ?? 1024, height = workflow ? size?.height ?? 0 : params.height ?? recipe?.defaults.height ?? 1024;
-  return { memory, workflow, recipe, task, recipes, width, height, pictures, clips, speechless: workflow ? places!.prompt.length === 0 : NO_PROMPT.has(task), shapes: workflow ? places!.width.length > 0 && !!size : !!recipe?.params.width };
-}
-
 export function Composer() {
-  const { l, pick, locale } = useTr(), { status, models, getModels } = useStudio(), { memory, workflow, recipe, task, recipes, width, height, pictures: slots, clips, speechless, shapes } = useForNow(), act = useAction(), box = useId(), [refused, setRefused] = useState<Refusal | null>(null), think = useThinking(status, "plan"), reverse = thoughtIn(status, "reverse");
+  const { l, pick } = useTr(), { status, models } = useStudio(), { memory, workflow, recipe, task, recipes, width, height, pictures: slots, clips, speechless, shapes, act, think, refused, blocked, smart, draw, go, say, able, name } = useDraw(), box = useId(), reverse = thoughtIn(status, "reverse");
   const { params } = memory, set = (patch: Partial<typeof params>): void => remember((now) => ({ params: { ...now.params, ...patch } }));
   const seconds = params.seconds ?? recipe?.defaults.seconds ?? 5, shape = width && height ? shapeOf(width, height) : null;
   // The menu holds the picks, what is here and the choice in force; all others are one click away.
   const advice = task === "custom" ? undefined : models?.advice[task], place = (id: string): number => { const at = ROLES.findIndex((role) => role.id === roleOf(advice, id)); return at < 0 ? ROLES.length : at; }, offered = recipes.filter((row) => row.ready || row.id === memory.recipe || roleOf(advice, row.id)).sort((a, b) => place(a.id) - place(b.id));
-  const ready = status.engine.state === "running", given = params.images?.length ?? 0, wantsPicture = workflow ? slots > given && !workflow.flow.places.pictures.some((row) => /^xueness\//u.test(String(workflow.graph[row.node]?.inputs[row.input] ?? ""))) : (recipe?.pictures?.min ?? 0) > given;
-  const lacks = !speechless && !memory.request.trim() ? "words" : wantsPicture ? "picture" : !workflow && recipe?.takes.mask && !params.mask ? "mask" : (workflow ? clips && !params.video && !workflow.flow.places.pictures.some((row) => row.video && /^xueness\//u.test(String(workflow.graph[row.node]?.inputs[row.input] ?? ""))) : recipe?.takes.video && !params.video) ? "video" : null;
-  const found = useLoraRecords(), loras = usableLoras(recipe, usesOf(params), found.records), gone = [...new Set((workflow?.problems ?? []).filter((row) => row.code === "missing_model").map((row) => String(row.value).split(/[\\/]/u).at(-1)!))];
-  const missing = workflow ? Object.values(models?.files ?? {}).filter((file) => gone.includes(file.name) && !file.there).map((file) => file.id) : recipe && !recipe.ready && !(recipe.takes.checkpoint && params.checkpoint) ? recipe.missing : [], broken = workflow ? workflow.problems.filter((row) => !["missing_model", "need_file"].includes(row.code)).length : 0, blocked = gone.length > 0 || missing.length > 0;
-  const smart = status.canThink && !speechless;
-
-  const draw = async (): Promise<void> => {
-    if (!workflow && !recipe) return;
-    setRefused(null);
-    await act.run("draw", async () => { try { await submitDraft(null, recipe?.id ?? null, loras); } catch (cause) { if ((cause as Refusal).payload?.problems) { setRefused(cause as Refusal); return; } throw cause; } });
-  };
-  const plan = (): void => {
-    setRefused(null); act.clear(); remember({ plan: null, planned: null });
-    const now = currentMemory();
-    void think.start("plan", now.request.trim().slice(0, 80), { request: now.request, task: now.workflow?.task ?? now.task, recipe: now.recipe, params: { ...now.params, loras }, runs: now.runs, language: locale, ...(now.workflow ? { graph: now.workflow.graph, workflow: now.workflow.title, keepSeed: now.workflow.keepSeed } : {}) });
-  };
-  const fetchFiles = (): void => { if (missing.length || workflow?.download.length) getModels({ files: missing, hints: (workflow?.download ?? []).filter((hint) => gone.includes(hint.name) && !missing.some((id) => models?.files[id]?.name === hint.name)) }); };
-  const go = (): void => { if (act.busy || think.busy || !ready || lacks || broken) return; if (blocked) { fetchFiles(); return; } if (smart) plan(); else void draw(); };
   const resize = (size: { width: number; height: number }): void => {
     if (!workflow) { set(size); return; }
     void act.run("size", async (signal) => { const { diff: _diff, ...seen } = await flowApi.change({ graph: workflow.graph, change: { op: "size", ...size }, params, task: workflow.task }, signal); if (!signal.aborted) changeOwn(seen.graph, seen); });
   };
-  const why = !ready ? l("先让 ComfyUI 运行起来", "Get ComfyUI running first") : lacks === "words" ? l("先写一句你想要什么", "Say what you want first") : lacks === "picture" ? l("先放一张图片进来", "Add a picture first") : lacks === "mask" ? l("先涂出要重画的地方", "Paint the part to redraw first") : lacks === "video" ? l("先放一段视频进来", "Add a video first") : broken ? l("工作流还有问题，看右边红色的地方", "The workflow still has a problem; see the red marks beside it") : null;
   const grid = recipe?.multiple ?? 16, area = workflow ? width * height : (recipe?.defaults.width ?? 1024) * (recipe?.defaults.height ?? 1024);
 
   return <section className="xn-cu-composer" aria-label={l("创作", "Create")}>
@@ -100,7 +62,6 @@ export function Composer() {
       {!workflow && <LoraChip />}
       <span className="xn-cu-quick__gap" />
       {!workflow && <Button kind="quiet" aria-expanded={memory.settings} aria-pressed={memory.settings} icon={<SlidersHorizontal size={14} aria-hidden="true" />} onClick={() => remember({ settings: !memory.settings })}>{l("更多设置", "More settings")}</Button>}
-      {!memory.flow && <Button kind="quiet" icon={<Workflow size={14} aria-hidden="true" />} onClick={() => remember({ flow: true })}>{l("显示工作流", "Show the workflow")}</Button>}
       {!workflow && <Button kind="quiet" icon={<Sparkles size={14} aria-hidden="true" />} onClick={() => showFlows(task)}>{l("挑个工作流", "Choose a workflow")}</Button>}
     </div>
     {!workflow && memory.settings && <SettingsDrawer />}
@@ -110,10 +71,10 @@ export function Composer() {
     {!think.busy && think.error && <Notice tone="error" onClose={think.clear}>{think.error}</Notice>}
     {refused?.payload?.problems && <ProblemList problems={refused.payload.problems} graph={null} slot="fix" />}
     <div className="xn-cu-go">
-      <p id={`${box}-why`}>{why ?? (blocked ? missing.length || workflow?.download.length ? l("还差模型文件，会先给你看来源和大小", "Model files are missing; their source and size are shown first") : l("还差模型文件，没有下载地址，要自己放进文件夹", "Model files are missing and no address is known; put them into the folder yourself") : smart ? workflow ? l("文本模型只写提示词，工作流照你选的", "The text model writes the prompt; the workflow stays yours") : l("先由文本模型写成提示词和工作流", "A text model turns this into a prompt and a workflow first") : workflow ? l("照这个工作流画", "Drawn with this workflow") : l("会照你写的原样画", "Drawn exactly as written"))}</p>
+      <p id={`${box}-why`}>{say}</p>
       {think.busy ? <Button icon={<Square size={12} aria-hidden="true" />} onClick={think.stop}>{l("停下", "Stop")}</Button>
-        : <>{smart && <Button disabled={!ready || !!lacks || blocked || broken > 0} busy={act.busy === "draw"} title={l("不经过文本模型，照原文画", "Skip the text model and draw the text as it is")} onClick={() => void draw()}>{l("照原文画", "Draw as written")}</Button>}
-          <Button kind="main" disabled={!ready || !!lacks || broken > 0} busy={act.busy === "draw" && !status.canThink} aria-describedby={`${box}-why`} title={l("Ctrl + Enter", "Ctrl + Enter")} icon={blocked ? <Download size={15} aria-hidden="true" /> : smart ? <Sparkles size={15} aria-hidden="true" /> : undefined} onClick={go}>{blocked ? l("下载模型", "Get the model") : smart ? l("构思", "Plan it") : l("开始画", "Draw")}</Button></>}
+        : <>{smart && <Button disabled={!able || blocked} busy={act.busy === "draw"} title={l("不经过文本模型，照原文画", "Skip the text model and draw the text as it is")} onClick={() => void draw()}>{l("照原文画", "Draw as written")}</Button>}
+          <Button kind="main" disabled={!able} busy={act.busy === "draw" && !status.canThink} aria-describedby={`${box}-why`} title={l("Ctrl + Enter", "Ctrl + Enter")} icon={blocked ? <Download size={15} aria-hidden="true" /> : smart ? <Sparkles size={15} aria-hidden="true" /> : undefined} onClick={go}>{name}</Button></>}
     </div>
     </footer>
   </section>;

@@ -6,12 +6,14 @@
  * would not run. Only a workflow that passes (or needs nothing but a download) comes out.
  */
 import { shortlist } from "./advice.ts";
+import { SETTABLE, type Decisions } from "./arrange.ts";
 import { kinOf, needRecipe, recommend, RECIPES, type Surroundings } from "./catalog.ts";
 import { applyOps, diffGraph, readOps, type Graph } from "./graph.ts";
 import { searchNodes, type NodeSpec, type NodeTable } from "./nodes.ts";
 import type { LoraRecord, LoraUse } from "./lora-types.ts";
-import { editMessages, foundNodes, LAST_WORD, nodesIn, planMessages, refusedEdits, TRANSCRIBE_RETRY, waysFor, wordsMessages, type FlowWords, type Message, type StageWords } from "./prompts.ts";
+import { editMessages, foundNodes, LAST_WORD, nodesIn, planMessages, refusedEdits, TRANSCRIBE_RETRY, waysFor, wordsMessages, type FlowWords, type Message, type StageWords, type WordsContext } from "./prompts.ts";
 import { complete, defaults, plainWords, readLoras, resolveParts, withTriggers, type RecordOf, type Recipe } from "./recipes.ts";
+import { readStep } from "./suggest.ts";
 import { describeForModel } from "./troubles.ts";
 import { ComfyError, isDict, TASKS, text, type Dict, type ParamKey, type Params, type Problem, type Task, type Text } from "./types.ts";
 import { FIXABLE, validateGraph } from "./validate.ts";
@@ -199,11 +201,28 @@ function pick(values: Dict, recipe: Recipe): Dict {
   return Object.fromEntries(Object.entries(values).filter(([key]) => key in recipe.params && !refused.has(key as ParamKey)));
 }
 
-/** Words for a workflow that is settled already: one prompt, and another one for later stages that read differently. */
+/** Words for a workflow whose models are settled already: one prompt, and another one for later stages that read differently. */
 export interface Words { title: string; prompt: string; second: string; negative: string; camera: string; motion: string; note: string }
-export async function writeWords(request: string, stages: readonly StageWords[], context: { language: "zh" | "en"; given: string; video: boolean }, ask: Ask): Promise<Words> {
-  const { value } = await askJson(ask, wordsMessages(request, stages, context), PLAN_TOKENS, text("按这个工作流的模型写提示词", "Writing the prompt for the models of this workflow"), (answer) => typeof answer.prompt === "string", TRANSCRIBE_RETRY);
-  return { title: line(value.title, 60) || request.trim().slice(0, 40), prompt: line(value.prompt, 8000) || request.trim(), second: line(value.second, 8000), negative: line(value.negative, 3000), camera: line(value.camera, 300), motion: line(value.motion, 300), note: line(value.note, 400) };
+const rowsOf = (value: unknown): Dict[] => (Array.isArray(value) ? value : [value]).filter(isDict);
+/** The rest of what it decided, as far as it can be read; a row that says nothing useful is no reason to ask again. */
+function readDecisions(value: Dict, stages: readonly StageWords[], { loras = [], adds }: WordsContext): Decisions {
+  const known = (stage: unknown): stage is number => typeof stage === "number" && Number.isInteger(stage) && stage >= 1 && stage <= stages.length, recipes = new Set([...adds?.redraw ?? [], ...adds?.through ?? []].map((recipe) => recipe.id));
+  return {
+    settings: rowsOf(value.settings).flatMap((row) => { const stage = row.stage ?? 1; return known(stage) ? SETTABLE.flatMap((key) => { const item = row[key]; return typeof item === "number" || typeof item === "string" ? [{ stage, key, value: item }] : []; }) : []; }),
+    loras: rowsOf(value.loras).flatMap((row) => { const offered = loras.find((item) => item.name === row.name), stage = known(row.stage) && offered?.stages.includes(row.stage) ? row.stage : offered?.stages[0], strength = Number(row.strength ?? offered?.strength); return offered && stage ? [{ stage, name: offered.name, strength: Number.isFinite(strength) ? strength : offered.strength }] : []; }).slice(0, 5),
+    add: adds ? rowsOf(value.add).flatMap((row) => { const step = readStep(row), after = row.after ?? stages.length; return step && known(after) && step.do !== "draw" && step.do !== "given" && (!("recipe" in step) || recipes.has(step.recipe)) ? [{ after, step }] : []; }).slice(0, 4) : [],
+  };
+}
+/** Everything a text model decides about a workflow; `seen` and `seed` only when it goes over a picture again. */
+export type Preparation = Words & Decisions & { extra: string; seen: string; seed: "same" | "new" };
+export const readWords = (value: Dict, request: string, stages: readonly StageWords[], context: WordsContext): Preparation => ({
+  title: line(value.title, 60) || request.trim().slice(0, 40), prompt: line(value.prompt, 8000) || request.trim(), second: line(value.second, 8000), negative: line(value.negative, 3000), camera: line(value.camera, 300), motion: line(value.motion, 300), note: line(value.note, 400),
+  ...readDecisions(value, stages, context), extra: context.adds ? line(value.extra, 800) : "", seen: line(value.seen, 600), seed: value.seed === "same" ? "same" : "new",
+});
+export async function writeWords(request: string, stages: readonly StageWords[], context: WordsContext, ask: Ask): Promise<Preparation> {
+  const about = context.round ? text("照你说的改提示词和参数", "Changing the prompt and settings as you said") : context.adds ? text("写提示词，定参数、LoRA 和中间步骤", "Writing the prompt, choosing settings, LoRAs and what goes in between") : text("按这个工作流的模型写提示词", "Writing the prompt for the models of this workflow");
+  const { value } = await askJson(ask, wordsMessages(request, stages, context), PLAN_TOKENS, about, (answer) => typeof answer.prompt === "string", TRANSCRIBE_RETRY);
+  return readWords(value, request, stages, context);
 }
 
 export interface Edited { graph: Graph; summary: string; problems: Problem[]; rounds: number }

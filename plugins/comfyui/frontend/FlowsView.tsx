@@ -5,13 +5,13 @@ import type { Making } from "./api";
 import { openWorkflow } from "./bench";
 import { flowApi, type Difference, type Goal, type OwnFlow } from "./flowApi";
 import { chainWords, differenceWords, GOAL_WORDS } from "./flowWords";
-import { OpenFile } from "./FlowPanel";
+import { OpenFile } from "./FlowTools";
 import { ago, useTr } from "./i18n";
-import { NoiseCurve } from "./NoiseCurve";
+import { Sketch } from "./Sketch";
 import { remember, useMemory, useStudio } from "./studio";
 import { SuggestionCard, useSettled, useSuggestions, useUse } from "./Suggestions";
 import { Button, Choice, Dialog, IconButton, Notice, useAction, useLoad } from "./ui";
-import { MossKreaCard } from "./MossKreaCard";
+import { OwnLine } from "./OwnLine";
 import { TASK_WORDS } from "./words";
 import "./flows.css";
 
@@ -51,12 +51,12 @@ function Own() {
   return <section aria-label={l("我的工作流", "My workflows")}>
     <header className="xn-cu-flows__head"><div><h3>{l("我的", "Mine")}</h3><p className="xn-cu-hint">{l("改好的、复制的、从别处打开的，都可以存在这里。", "Whatever you changed, copied or opened from elsewhere can be kept here.")}</p></div><OpenFile label={l("从 JSON 或图片导入", "Import from JSON or a picture")} /></header>
     {(found.error ?? act.error) && <Notice tone="error" onClose={act.clear}>{found.error ?? act.error}</Notice>}
-    {found.data && !rows.length && <p className="xn-cu-empty">{l("还没有。在创作页的工作流上点存盘的图标，就会出现在这里。", "Nothing yet. Press the save icon on the workflow of the Create page and it shows here.")}</p>}
+    {found.data && !rows.length && <p className="xn-cu-empty">{l("还没有。在创作页右上角的「⋯」里点「存成我的工作流」，就会出现在这里。", "Nothing yet. On the Create page open the ⋯ menu and press \"Keep it as my own\"; it then shows here.")}</p>}
     <ul className="xn-cu-ownflows">{rows.map((row) => <li key={row.id}>
-      <div className="xn-cu-idea__curve xn-ph-dark"><NoiseCurve steps={row.steps.filter((item) => item.do !== "enlarge")} height={52} /></div>
+      <div className="xn-cu-idea__figure"><Sketch steps={row.steps} bare /></div>
       <div>{naming?.id === row.id ? <form className="xn-cu-flow__ask" onSubmit={(event) => { event.preventDefault(); rename(); }}><input value={naming.title} maxLength={80} autoFocus aria-label={l("新名字", "New name")} onChange={(event) => setNaming({ id: row.id, title: event.target.value })} onKeyDown={(event) => { if (event.key === "Escape") setNaming(null); }} /><Button type="submit" busy={act.busy === "name"}>{l("好", "OK")}</Button></form> : <strong>{row.title}</strong>}
         {row.note && <p>{row.note}</p>}<small>{[chainWords(row.steps, l), row.missing.length ? l(`缺 ${row.missing.length} 个文件`, `${row.missing.length} files missing`) : "", row.base && row.changed ? l(`和「${row.base.title}」有 ${row.changed} 处不同`, `${row.changed} ${row.changed === 1 ? "difference" : "differences"} from "${row.base.title}"`) : "", ago(row.updatedAt, l)].filter(Boolean).join(" · ")}</small></div>
-      <div className="xn-cu-row"><Button kind="main" busy={act.busy === `open${row.id}`} onClick={() => open(row)}>{l("用它", "Use it")}</Button>
+      <div className="xn-cu-row"><Button busy={act.busy === `open${row.id}`} onClick={() => open(row)}>{l("用它", "Use it")}</Button>
         <IconButton label={l("复制一份", "Duplicate")} onClick={() => copy(row)}><Copy size={14} aria-hidden="true" /></IconButton><IconButton label={l("改名", "Rename")} onClick={() => setNaming({ id: row.id, title: row.title })}><Pencil size={14} aria-hidden="true" /></IconButton><IconButton label={l("和另一个比较", "Compare with another")} disabled={rows.length < 2 && !workflow} onClick={() => setComparing(row)}><GitCompareArrows size={14} aria-hidden="true" /></IconButton>
         {asking === row.id ? <Button kind="danger" busy={act.busy === `drop${row.id}`} onBlur={() => setAsking(null)} autoFocus onClick={() => { void act.run(`drop${row.id}`, async () => { await flowApi.remove(row.id); setAsking(null); found.reload(); }); }}>{l("真的删掉", "Really delete")}</Button> : <IconButton label={l("删掉", "Delete")} onClick={() => setAsking(row.id)}><Trash2 size={14} aria-hidden="true" /></IconButton>}</div>
     </li>)}</ul>
@@ -79,7 +79,7 @@ function Shared() {
 export function FlowsView() {
   const { l } = useTr(), { status, browseTemplates } = useStudio(), on = status.engine.state === "running";
   return <div className="xn-cu-flows">
-    <MossKreaCard /><Worth /><Own />
+    <OwnLine /><Worth /><Own />
     <section aria-label={l("官方模板", "Official templates")}><header className="xn-cu-flows__head"><div><h3>{l("官方模板", "Official templates")}</h3><p className="xn-cu-hint">{l("ComfyUI 自己的模板库，联网读取。ControlNet、姿势、抠图、换背景这些都在里面，打开后一样可以按步骤看和改。", "ComfyUI's own library, read live: ControlNet, poses, cut-outs, backgrounds and more. Once opened they are shown and changed in stages like any other.")}</p></div>
       <Button icon={<LayoutTemplate size={14} aria-hidden="true" />} disabled={!on} title={on ? undefined : l("先让 ComfyUI 运行起来", "Get ComfyUI running first")} onClick={browseTemplates}>{l("打开模板库", "Open the library")}</Button></header></section>
     <Shared />

@@ -23,7 +23,8 @@ export interface SystemStats {
   argv: string[];
   ramTotal: number;
   ramFree: number;
-  device: { name: string; type: string; vramTotal: number; vramFree: number } | null;
+  /** `vramOpen`: what other programs could have; PyTorch keeps some of what it calls free. */
+  device: { name: string; type: string; vramTotal: number; vramFree: number; vramOpen: number } | null;
 }
 
 export class Rejected extends Error {
@@ -70,7 +71,7 @@ export class ComfyClient {
       return {
         version: system.comfyui_version, python: String(system.python_version ?? "").split(" ")[0]!, torch: String(system.pytorch_version ?? ""), argv: Array.isArray(system.argv) ? system.argv.map(String) : [],
         ramTotal: number(system.ram_total), ramFree: number(system.ram_free),
-        device: first ? { name: String(first.name ?? "").replace(/^cuda:\d+\s*/u, "").replace(/\s*:\s*\w+$/u, ""), type: String(first.type ?? ""), vramTotal: number(first.vram_total), vramFree: number(first.vram_free) } : null,
+        device: first ? { name: String(first.name ?? "").replace(/^cuda:\d+\s*/u, "").replace(/\s*:\s*\w+$/u, ""), type: String(first.type ?? ""), vramTotal: number(first.vram_total), vramFree: number(first.vram_free), vramOpen: Math.max(0, number(first.vram_free) - number(first.torch_vram_free)) } : null,
       };
     } catch { return null; }
   }
@@ -148,8 +149,9 @@ export class ComfyClient {
     if (!isDict(raw) || typeof raw.name !== "string") throw new ComfyError(502, "engine_error", "图片没有传进 ComfyUI", "The file did not reach ComfyUI");
     return typeof raw.subfolder === "string" && raw.subfolder ? `${raw.subfolder}/${raw.name}` : raw.name;
   }
-  async media(file: OutputFile, signal?: AbortSignal): Promise<{ bytes: Buffer; type: string }> {
-    const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder, type: file.type });
+  /** `small`: as a light copy to look at, where ComfyUI can make one. */
+  async media(file: OutputFile, signal?: AbortSignal, small = false): Promise<{ bytes: Buffer; type: string }> {
+    const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder, type: file.type, ...(small ? { preview: "webp;88" } : {}) });
     const response = await this.request(`/view?${query.toString()}`, signal ? { signal } : {}, 120_000);
     if (response.status === 404) throw new ComfyError(404, "result_gone", "结果文件已经不在了", "The result file is no longer there");
     if (!response.ok) throw new ComfyError(502, "engine_error", `读不到结果（HTTP ${response.status}）`, `The result could not be read (HTTP ${response.status})`);

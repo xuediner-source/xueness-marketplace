@@ -11,7 +11,7 @@ import { useStudio } from "./studio";
 import { Button, Choice, Dialog, Notice, NumberInput, Switch, useAction } from "./ui";
 
 /** Models to choose from, with what each asks of this computer. */
-function ModelPick({ rows, value, onChange }: { rows: readonly Recipe[]; value: string | null; onChange(id: string): void }) {
+export function ModelPick({ rows, value, onChange }: { rows: readonly Recipe[]; value: string | null; onChange(id: string): void }) {
   const { l } = useTr(), { models } = useStudio(), [query, setQuery] = useState(""), shown = rows.filter((row) => `${familyName(models, row)} ${row.id}`.toLowerCase().includes(query.trim().toLowerCase()));
   return <div className="xn-cu-modelpick">
     {rows.length > 8 && <input type="search" className="xn-cu-search" value={query} aria-label={l("找模型", "Search models")} placeholder={l("找模型，例如 Krea、Z-Image", "Search, such as Krea or Z-Image")} onChange={(event) => setQuery(event.target.value)} />}

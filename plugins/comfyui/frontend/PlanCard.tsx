@@ -3,8 +3,8 @@ import { useState } from "react";
 import { Download, Play, RefreshCw, Workflow, X } from "lucide-react";
 import type { ParamKey, Plan, Refusal, Thought } from "./api";
 import { openWorkflow, reword, wordsIn } from "./bench";
-import { submitDraft } from "./Composer";
-import { passName, stageFacts } from "./flowWords";
+import { submitDraft } from "./drawing";
+import { differenceWords, passName, stageFacts } from "./flowWords";
 import { useTr } from "./i18n";
 import { loraName, useLoraRecords, usesOf } from "./LoraRack";
 import { ProblemList } from "./Problems";
@@ -35,6 +35,7 @@ export function PlanCard({ plan, thought, onAgain }: { plan: Plan; thought: Thou
   return <section className="xn-cu-plan" aria-label={l("计划", "Plan")}>
     <header><div><small>{[plan.task === "custom" ? "" : pick(TASK_WORDS[plan.task].name), plan.workflow && pick(plan.workflow.title) ? pick(plan.workflow.title) : family?.name ?? ""].filter(Boolean).join(" · ")}</small><h3>{plan.title}</h3></div><IconButton label={l("不要这个计划", "Discard the plan")} onClick={away}><X size={15} aria-hidden="true" /></IconButton></header>
     {plan.note && <p className="xn-cu-plan__note">{plan.note}</p>}
+    {plan.decided?.length > 0 && <div className="xn-cu-plan__did"><small>{l("它替你定的，点开那一段还能改", "What it decided for you; open the stage to change it")}</small><ul>{plan.decided.map((row, at) => <li key={at}>{differenceWords(row, l, pick)}</li>)}</ul></div>}
     <label>{l("提示词", "Prompt")}<textarea rows={3} value={words.prompt} onChange={(event) => edit("prompt", event.target.value)} /></label>
     {(VIDEO_TASKS.has(plan.task) || plan.camera || plan.motion) && (plan.camera || plan.motion) && <dl className="xn-cu-plan__film">{plan.motion && <div><dt>{l("动作", "Motion")}</dt><dd>{plan.motion}</dd></div>}{plan.camera && <div><dt>{l("镜头", "Camera")}</dt><dd>{plan.camera}</dd></div>}</dl>}
     {fixedNegative ? plan.recipe && <p className="xn-cu-hint">{l("这个模型以贴合度 1 运行，写「不想要的」没有作用，所以没有这一栏。", "This model runs at guidance 1, where listing things to avoid has no effect.")}</p>

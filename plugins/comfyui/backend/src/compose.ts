@@ -29,7 +29,9 @@ interface Carried { link: Link; video: boolean; width: number; height: number }
 export interface Kitchen { recipe(id: string): Recipe; installed: Installed; /** What the form says: words, size, seed, pictures. */ params: Dict }
 
 export const TILE = 1024, OVERLAP = 128;
-const HANDED = "xueness/handed-on.png", ENDS = /^(?:Save|Preview)/u, DECODES = /^VAEDecode(?!Audio)/u;
+/** Stands for a picture that is not there yet. */
+export const HANDED = "xueness/handed-on.png";
+const ENDS = /^(?:Save|Preview)/u, DECODES = /^VAEDecode(?!Audio)/u;
 export const FIRST_LOOK = "First sampling";
 /** Whether a node only shows the picture on its way. */
 export const isLook = (graph: Graph, id: string): boolean => graph[id]?.class_type === "PreviewImage" && graph[id]!._meta?.title === FIRST_LOOK;
@@ -37,7 +39,8 @@ const unfit = (zh: string, en: string): ComfyError => new ComfyError(422, "does_
 const snap = (value: number, multiple: number): number => Math.max(multiple, Math.round(value / multiple) * multiple);
 export const factorOf = (file: string): number => Number(/(?:^|[^\d])([248])x|x([248])/iu.exec(file)?.slice(1).find(Boolean)) || 4;
 
-class Bench {
+/** A graph being taken apart and put together. */
+export class Bench {
   graph: Graph;
   private last: number;
   constructor(graph: Graph = {}) { this.graph = structuredClone(graph); this.last = Math.max(0, ...Object.keys(graph).map((id) => /^\d+$/u.test(id) ? Number(id) : 0)); }
@@ -213,12 +216,14 @@ export type Change =
   | { op: "remove"; stage: string }
   | { op: "swap"; stage: string; recipe: string }
   | { op: "lora"; stage: string; name: string; strength: number }
+  /** Takes a LoRA out again; `node` is its loader. */
+  | { op: "unlora"; node: string }
   /** Another size or shape for the first sampling; everything after it grows along. */
   | { op: "size"; width: number; height: number };
 
 const videoOut = (graph: Graph, link: Link, table: NodeTable | null): boolean => (table?.get(graph[link[0]]!.class_type)?.outputs[link[1]]?.type ?? (graph[link[0]]!.class_type === "CreateVideo" ? "VIDEO" : "IMAGE")) === "VIDEO";
 /** Where a sampling leaves its picture. */
-function pictureOf(graph: Graph, stages: readonly Stage[], sampler: string): Link | null {
+export function pictureOf(graph: Graph, stages: readonly Stage[], sampler: string): Link | null {
   const next = stages.slice(stages.findIndex((stage) => stage.id === sampler) + 1).find((stage) => stage.kind === "decode" && upstream(graph, stage.id).has(sampler));
   return next ? [next.id, 0] : null;
 }
@@ -266,6 +271,13 @@ export function change(source: Graph, wanted: Change, kitchen: Kitchen, table: N
     for (let hop = 0; hop < 20; hop += 1) { const next = consumers(bench.graph, at).find(({ id, input }) => input === "model" && /^LoraLoader/u.test(bench.graph[id]!.class_type)); if (!next) break; at = [next.id, 0]; }
     const takers = new Set(consumers(bench.graph, at).map(({ id }) => id));
     return swapEnds(at, bench.add("LoraLoaderModelOnly", { model: [...at], lora_name: wanted.name, strength_model: wanted.strength }, "LoRA"), takers);
+  }
+  if (wanted.op === "unlora") {
+    const loader = bench.graph[wanted.node];
+    if (!loader || !/^LoraLoader/u.test(loader.class_type)) throw new ComfyError(404, "unknown_stage", "工作流里没有这个 LoRA", "The workflow has no such LoRA");
+    // What went through it goes past it now: the model, and for the older kind the text encoder.
+    for (const [slot, input] of ["model", "clip"].entries()) { const from = loader.inputs[input]; if (isLink(from)) bench.rewire([wanted.node, slot], from); }
+    return done();
   }
   if (wanted.op === "add") {
     const stage = find(wanted.after), at: Link = stage.kind === "sample" ? throughPicture(bench, table, stage.id) : stage.kind === "save" ? linksOf(source[stage.id]!)[0]!.from : stage.kind === "decode" || stage.kind === "finish" || stage.kind === "resize" && !/^Latent/u.test(source[stage.id]!.class_type) ? [stage.id, 0] : (() => { throw unfit("这个位置接不了东西，放在画面出来以后", "Nothing can go here; put it where a picture comes out"); })();
