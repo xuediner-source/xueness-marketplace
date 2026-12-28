@@ -6,7 +6,7 @@ import { openWorkflow } from "./bench";
 import { flowApi, type Goal, type Suggestion } from "./flowApi";
 import { chainWords, GOAL_WORDS } from "./flowWords";
 import { gigabytes, useTr } from "./i18n";
-import { NoiseCurve } from "./NoiseCurve";
+import { Sketch } from "./Sketch";
 import { currentMemory, showFlows, useMemory, useStudio } from "./studio";
 import { Button, Notice, useAction, useLoad } from "./ui";
 
@@ -42,16 +42,16 @@ export function stateWords(row: Suggestion, vram: number | null, l: ReturnType<t
 export function SuggestionCard({ row, busy, onUse }: { row: Suggestion; busy: boolean; onUse(request?: string): void }) {
   const { l, pick } = useTr(), { status, models, getModels } = useStudio(), [open, setOpen] = useState(false), missing = row.missing.flatMap((id) => models?.files[id] ?? []);
   return <article className="xn-cu-idea" data-ready={row.ready || undefined}>
-    <div className="xn-cu-idea__curve xn-ph-dark">{row.steps.length ? <NoiseCurve steps={row.steps} height={72} /> : <i className="xn-ph-formula" aria-hidden="true">{GOAL_WORDS[row.goals[0] ?? "control"].mark}</i>}</div>
+    <div className="xn-cu-idea__figure">{row.steps.length ? <Sketch steps={row.steps} /> : <i className="xn-ph-formula" aria-hidden="true">{GOAL_WORDS[row.goals[0] ?? "control"].mark}</i>}</div>
     <h4>{pick(row.title)}</h4>
     <p>{pick(row.good)}</p>
-    {row.steps.length > 0 && <small className="xn-cu-idea__chain">{chainWords(row.steps, l)}</small>}
     <small data-tight={row.total?.fit === "tight" || undefined}>{stateWords(row, status.machine.vram, l)}</small>
-    <div className="xn-cu-row"><Button kind="main" busy={busy} disabled={!!row.template && status.engine.state !== "running"} onClick={() => onUse()}>{l("用它", "Use it")}</Button>
+    <div className="xn-cu-row"><Button busy={busy} disabled={!!row.template && status.engine.state !== "running"} onClick={() => onUse()}>{l("用它", "Use it")}</Button>
       {missing.length > 0 && <Button icon={<Download size={13} aria-hidden="true" />} onClick={() => getModels({ files: row.missing })}>{l("下载", "Download")}</Button>}
       <Button kind="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{l("为什么", "Why")}<ChevronDown size={13} aria-hidden="true" /></Button></div>
     {open && <div className="xn-cu-idea__more">
       <p>{pick(row.why)}</p>
+      {row.steps.length > 0 && <p className="xn-cu-hint">{chainWords(row.steps, l)}</p>}
       {row.note && <p className="xn-cu-hint">{pick(row.note)}</p>}
       <div className="xn-cu-idea__try"><span>{l("试试这一句：", "Try this:")}</span><q>{pick(row.example)}</q><Button kind="quiet" icon={<ArrowRight size={13} aria-hidden="true" />} disabled={busy || !!row.template && status.engine.state !== "running"} onClick={() => onUse(pick(row.example))}>{l("填进去", "Fill it in")}</Button></div>
       {missing.length > 0 && <ul className="xn-cu-stagefiles">{missing.map((file) => <li key={file.id}><code>{file.name}</code><small>{gigabytes(file.bytes)}</small></li>)}</ul>}

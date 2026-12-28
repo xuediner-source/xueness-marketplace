@@ -1,6 +1,6 @@
 /** What the backend answers, and the calls the panel makes. */
 import { del, get, post } from "@xueness/host";
-import type { FlowView } from "./flowApi";
+import type { Difference, FlowView } from "./flowApi";
 import type { Text } from "./i18n";
 import type { LoraUse } from "./loraApi";
 import type { TrainNow } from "./trainApi";
@@ -24,14 +24,22 @@ export type ParamSpec = { default: number; min: number; max: number; step: numbe
 export const isNumberSpec = (spec: ParamSpec | undefined): spec is { default: number; min: number; max: number; step: number } => typeof spec?.default === "number";
 
 export interface Output { filename: string; subfolder: string; type: string; media: "image" | "video" | "audio" | "other" }
-export interface Progress { nodeId: string | null; classType: string | null; value: number; max: number; doneNodes: number; totalNodes: number }
+export interface Progress { nodeId: string | null; classType: string | null; value: number; max: number; doneNodes: number; totalNodes: number; /** The stage it is at, by its most important node, and since when. */ stage: string | null; since: number }
 export interface Pass { node: string; share: number; name: string | null }
+/** One sampling and what it left to look at: a picture beside the result, or the result itself, and the steps there is a moment of. */
+export interface Course extends Pass { look?: "result" | "picture"; frames: number[]; steps: number }
 export interface Job {
-  /** Its sampling stages, where there are several, and whether the first one left a picture to look at. */
+  /** Its sampling stages, where there are several. `look`: jobs from before 1.3.0 kept what the first one drew. */
   passes?: Pass[]; look?: Output;
+  course?: Course[]; /** Samplings taken over from an earlier run, because nothing about them had changed. */ cached?: string[]; /** Milliseconds of every stage. */ spent?: Record<string, number>;
+  /** Drawn together with others from the same click. */ set?: string; /** One of several jobs that are one run. */ chain?: { id: string; at: number; of: number; freed?: number }; /** The text model that prepared it, and what it decided beside the words. */ wrote?: { thought: string; model: string; ms: number; did?: Difference[] };
+  /** Another round for a picture that did not please: which one, what the person said, what was seen. */ round?: { number: number; wish: string; seen: string }; /** The person said that it pleases. */ pleased?: boolean;
   id: string; createdAt: number; startedAt: number | null; finishedAt: number | null; state: JobState; task: Task; recipe: string | null; title: string; request: string; params: Params | null; outputs: Output[];
-  problem: Problem | null; from: string | null; source: "panel" | "chat"; favourite: boolean; engine: string | null; nodes: number; progress: Progress | null; /** How many of `passes` are behind it. */ passed?: number; previewAt: number | null; position?: number;
+  problem: Problem | null; from: string | null; source: "panel" | "chat"; favourite: boolean; engine: string | null; nodes: number; progress: Progress | null; /** How many of `passes` are behind it. */ passed?: number; previewAt: number | null; /** The sampling the preview comes from. */ previewOf?: string; position?: number;
 }
+export interface Part { job: Job; flow: FlowView | null }
+/** A run drawn in parts with the memory cleared in between; there while it runs, or when it broke off between them. `rest`: the parts that are not queued yet. */
+export interface Relay { id: string; state: "running" | "failed"; jobs: string[]; of: number; rest: FlowView[]; problem: Text | null }
 export interface Download { id: string; name: string; folder: string; bytes: number; received: number; speed: number; state: "waiting" | "running" | "checking" | "done" | "failed" | "cancelled"; problem: { code: string; text: Text } | null; source: string; target: string }
 export interface TextModel { providerId: string; model: string | null }
 export interface Machine { gpu: string | null; vram: number | null; ram: number | null; shared: boolean; source: string; cpuOnly: boolean }
@@ -45,7 +53,7 @@ export interface Status {
   };
   machine: Machine; installation: Installation | null; /** Still being looked for; some drives take long to answer. */ searching?: boolean; vendor: Vendor | null; canInstall: boolean; official: { desktop: string; guide: string; portable: string };
   settings: { installation: string | null; port: number; stopOnExit: boolean; extraArgs: string[]; textModel: TextModel | null; reviewPlan: boolean; welcomed: boolean; commercialOnly: boolean };
-  textModels: (TextModel & { name: string; source?: string })[]; canThink: boolean; jobs: Job[]; total: number; /** A LoRA of the user's own that is being trained. */ training: TrainNow | null;
+  textModels: (TextModel & { name: string; source?: string })[]; canThink: boolean; jobs: Job[]; total: number; /** A LoRA of the user's own that is being trained. */ training: TrainNow | null; relays: Relay[]; /** What everybody waits for on the graphics card, and local text models that would not make room. */ room: { doing: Text | null; stayed: string[] };
   downloads: Download[]; unpacking: { state: "idle" | "unpacking" | "done" | "failed"; problem: Text | null };
   /** What the text model was asked lately, the newest first; it belongs to the service, whichever page is open. */
   thoughts: Thought[]; /** This Xueness passes the text model's words on while they come. */ streams: boolean;
@@ -65,7 +73,7 @@ export interface ModelFile { id: string; folder: string; name: string; repo: str
 export interface Models { machine: Machine; best: Partial<Record<Task, string>>; advice: Record<Making, Advice>; catalogue: { generatedAt: string; comfyui: string; boards: Record<"t2i" | "edit" | "t2v" | "i2v" | "readOn", string>; models: number; files: number }; families: Family[]; recipes: Recipe[]; free: number | null; place: string | null; files: Record<string, ModelFile>; checkpoints: string[]; loras: string[]; /** The vision model in ComfyUI's folder, and the file to get where there is none. */ eyes: { here: string | null; get: string } }
 export interface Field { node: string; input: string; kind: string; title: string; value: unknown; min?: number; max?: number; step?: number; multiline?: boolean }
 /** `recipe` is null when the workflow was the user's own; `workflow` names one of several stages. */
-export interface Plan { flow: FlowView; workflow: { id: string; title: Text } | null; recipe: string | null; task: Task; params: Params; title: string; camera: string; motion: string; note: string; graph: Graph; problems: Problem[]; missing: string[]; changes: { summary: string; diff: Diff } | null }
+export interface Plan { flow: FlowView; workflow: { id: string; title: Text } | null; recipe: string | null; task: Task; params: Params; title: string; camera: string; motion: string; note: string; graph: Graph; problems: Problem[]; missing: string[]; changes: { summary: string; diff: Diff } | null; /** What the text model chose beside the words. */ decided: Difference[]; /** What it saw in the last picture, for another round. */ seen?: string }
 export interface ModelHint { name: string; folder: string; url: string }
 /** A graph together with everything read from it. `checked`: ComfyUI was there to check it. */
 export interface Seen { graph: Graph; flow: FlowView; problems: Problem[]; fields: Field[]; checked: boolean; download: ModelHint[] }
@@ -117,17 +125,21 @@ export const api = {
   /** `draft`: only to look at, with whatever is still missing left open. */
   preview: (body: { recipe?: string; params?: Partial<Params>; graph?: Graph; draft?: boolean }, signal?: Signal) => post<Seen & { missing: string[] }>(`${ROOT}/preview`, body, signal),
   nodes: (q: string, signal?: Signal) => get<{ nodes: NodeSpec[] }>(`${ROOT}/nodes${query({ q })}`, signal),
-  submit: (body: { words?: { prompt?: string; negative?: string; images?: string[]; video?: string; fresh?: boolean }; recipe?: string | null; params?: Partial<Params>; graph?: Graph; task?: Task; title?: string; request?: string; from?: string | null; runs?: number }) => post<{ jobs: Job[] }>(`${ROOT}/jobs`, body),
+  submit: (body: { words?: { prompt?: string; negative?: string; images?: string[]; video?: string; fresh?: boolean }; recipe?: string | null; params?: Partial<Params>; graph?: Graph; task?: Task; title?: string; request?: string; from?: string | null; runs?: number; /** The plan it was made from. */ thought?: string; /** Clears the memory between two samplings. */ clear?: boolean }) => post<{ jobs: Job[] }>(`${ROOT}/jobs`, body),
   jobs: (filter: { q?: string; task?: string; favourite?: string; offset?: number }, signal?: Signal) => get<{ total: number; jobs: Job[] }>(`${ROOT}/jobs${query(filter)}`, signal),
-  job: (id: string, signal?: Signal) => get<{ job: Job & { graph: Graph } }>(`${ROOT}/jobs/${id}`, signal),
+  /** `run`: every job that belongs to the same run, with the stages of each. */
+  job: (id: string, signal?: Signal) => get<{ job: Job & { graph: Graph }; run: Part[] }>(`${ROOT}/jobs/${id}`, signal),
   cancel: (id: string) => post<unknown>(`${ROOT}/jobs/${id}/cancel`, {}),
   cancelAll: () => post<unknown>(`${ROOT}/jobs/cancel-all`, {}),
   again: (id: string, how: { newSeed?: boolean; lighter?: boolean }) => post<{ jobs: Job[] }>(`${ROOT}/jobs/${id}/again`, how),
-  keep: (id: string, patch: { favourite?: boolean; title?: string }) => post<{ job: Job }>(`${ROOT}/jobs/${id}/keep`, patch),
+  keep: (id: string, patch: { favourite?: boolean; title?: string; pleased?: boolean }) => post<{ job: Job }>(`${ROOT}/jobs/${id}/keep`, patch),
   remove: (id: string) => del<unknown>(`${ROOT}/jobs/${id}`),
   use: (id: string, index: number) => post<{ name: string; media: string }>(`${ROOT}/jobs/${id}/outputs/${index}/use`, {}),
+  /** The picture an earlier sampling left, as a source. */
+  useLook: (id: string, pass: number) => post<{ name: string; media: string }>(`${ROOT}/jobs/${id}/looks/${pass}/use`, {}),
 };
-export const lookUrl = (job: string): string => `${ROOT}/jobs/${job}/look`;
+/** What a sampling left, or how it looked at one of its steps. */
+export const lookUrl = (job: string, pass: number, step?: number): string => `${ROOT}/jobs/${job}/looks/${pass}${step === undefined ? "" : `/${step}`}`;
 export const outputUrl = (job: string, index: number): string => `${ROOT}/jobs/${job}/outputs/${index}`;
 export const previewUrl = (job: Job): string => `${ROOT}/jobs/${job.id}/preview?at=${job.previewAt ?? 0}`;
 export const inputUrl = (name: string): string => `${ROOT}/input?name=${encodeURIComponent(name)}`;

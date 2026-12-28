@@ -1,8 +1,10 @@
 /** The plugin's own files under `<state>/comfyui/`: settings and the record of what was made. Results stay in ComfyUI's output folder. */
+import type { Difference } from "./flow.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validPort, DEFAULT_PORT } from "./client.ts";
 import { readGraph, type Graph } from "./graph.ts";
+import type { Course } from "./looks.ts";
 import { FINISHED, isDict, isTask, type Dict, type JobState, type OutputFile, type Params, type Problem, type Task } from "./types.ts";
 
 export interface TextModel { providerId: string; model: string | null }
@@ -46,8 +48,28 @@ export interface Job {
   engine: string | null;
   /** Its sampling stages with their part of the whole wait, where there are several. */
   passes?: { node: string; share: number; name: string | null }[];
-  /** What the first of them left behind, to be looked at beside the result. */
+  /** What the first of them left behind; kept by ComfyUI only until it is restarted. Jobs from before 1.3.0 have it. */
   look?: OutputFile;
+  /** Every sampling with what it left to look at (looks.ts). */
+  course?: Course[];
+  /** Nodes that were only sent along to show a sampling's picture, with its number. */
+  looks?: Record<string, number>;
+  /** Samplings that were taken over from an earlier run, because nothing about them had changed. */
+  cached?: string[];
+  /** Milliseconds each stage took, by its most important node. */
+  spent?: Record<string, number>;
+  /** Drawn together with others from the same click; the first one's id. */
+  set?: string;
+  /** One of several jobs that are one run to a person. `freed`: how long the memory was cleared in front of it. */
+  chain?: { id: string; at: number; of: number; freed?: number };
+  /** With the first of them: the workflows of the others, so that the whole can be shown and drawn again. */
+  later?: Graph[];
+  /** Which round it is for a picture that did not please, what the person said about the last one, and what was seen in it. */
+  round?: { number: number; wish: string; seen: string };
+  /** Whether the person said that it pleases. */
+  pleased?: boolean;
+  /** The text model that prepared it, how long it took, and what it decided beside the words. */
+  wrote?: { thought: string; model: string; ms: number; did?: Difference[] };
   /** The collection a LoRA is trained from: no piece of work, so it is not shown among them. */
   training?: string;
 }
@@ -82,6 +104,8 @@ export class Store {
   private settingsCache: Settings | null = null;
   private jobs: Job[] | null = null;
   private saving: NodeJS.Timeout | null = null;
+  /** Told when a job leaves the record, so that what belongs to it can go too. */
+  onGone: (id: string) => void = () => undefined;
   constructor(stateDir: string) { this.root = join(stateDir, "comfyui"); }
 
   private read(name: string): unknown { try { return JSON.parse(readFileSync(join(this.root, name), "utf8")); } catch { return null; } }
@@ -119,7 +143,7 @@ export class Store {
     while (jobs.length > KEEP) {
       const old = jobs.findLastIndex((row) => FINISHED.has(row.state) && !row.favourite);
       if (old < 0) break;
-      jobs.splice(old, 1);
+      for (const gone of jobs.splice(old, 1)) this.onGone(gone.id);
     }
     this.flush();
   }
@@ -127,6 +151,7 @@ export class Store {
     const jobs = this.list(), at = jobs.findIndex((job) => job.id === id);
     if (at < 0) return false;
     jobs.splice(at, 1);
+    this.onGone(id);
     this.flush();
     return true;
   }

@@ -1,6 +1,5 @@
 /** Routes under `/api/comfyui/*`. Input is checked here or in the call it reaches; every refusal has a code and both languages. */
 import { describeInstall } from "./locate.ts";
-import { cancelMossKrea, getMossKrea, startMossKrea } from "./mosskrea.ts";
 import { reversePicture } from "./reverse.ts";
 import { readBodyObject, type Studio } from "./studio.ts";
 import { isKind, type ThoughtKind } from "./thoughts.ts";
@@ -119,35 +118,35 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   "DELETE /api/comfyui/workflows/own/:id": async (studio, { params }) => { studio.flows.shelf.remove(params.id!); return { ok: true }; },
   // thinking and workflows
   "POST /api/comfyui/plan": (studio, { body }) => studio.work.plan(body),
-  // MOSS first pass -> freeMemory unload -> Krea 2 second pass (two native jobs, pure core nodes)
-  "GET /api/comfyui/pipeline/moss-krea": async (studio, { query }) => getMossKrea(studio, first(query, "id") || undefined),
-  "POST /api/comfyui/pipeline/moss-krea": async (studio, { body }) => str(body, "action") === "cancel" ? await cancelMossKrea(studio, str(body, "id") || undefined) : { ...startMossKrea(studio, body, "panel") },
   "POST /api/comfyui/edit": (studio, { body }) => studio.work.edit(body),
   "POST /api/comfyui/repair": (studio, { body }) => studio.work.repair(body),
   "POST /api/comfyui/preview": (studio, { body }) => studio.work.preview(body),
   "POST /api/comfyui/open": (studio, { body }) => studio.work.open(body.workflow, str(body, "title").slice(0, 80)),
   "GET /api/comfyui/nodes": async (studio, { query }) => ({ nodes: await studio.work.nodes(first(query, "q").slice(0, 200)) }),
   // making and keeping
-  "POST /api/comfyui/jobs": async (studio, { body }) => submitted(studio, await studio.work.submit({ ...body, source: "panel" })),
+  "POST /api/comfyui/jobs": async (studio, { body }) => { const { training: _training, wrote: _wrote, chain: _chain, later: _later, set: _set, round: _round, ...asked } = body; return submitted(studio, await studio.work.submit({ ...asked, source: "panel" })); },
   "GET /api/comfyui/jobs": async (studio, { query }) => {
     const all = studio.store.list(), offset = Math.max(0, Number(first(query, "offset")) || 0), search = first(query, "q").toLowerCase(), task = first(query, "task"), kept = first(query, "favourite") === "1";
-    const rows = all.filter((job) => !job.training && (!search || `${job.title} ${job.request} ${job.params?.prompt ?? ""}`.toLowerCase().includes(search)) && (!task || job.task === task) && (!kept || job.favourite));
+    const rows = all.filter((job) => !job.training && studio.work.runOf(job).at(-1) === job && (!search || `${job.title} ${job.request} ${job.params?.prompt ?? ""}`.toLowerCase().includes(search)) && (!task || job.task === task) && (!kept || job.favourite));
     return { total: rows.length, jobs: rows.slice(offset, offset + 40).map((job) => studio.jobView(job)) };
   },
-  "GET /api/comfyui/jobs/:id": async (studio, { params }) => { const job = studio.work.job(params.id!); return { job: { ...studio.jobView(job), graph: job.graph } }; },
+  "GET /api/comfyui/jobs/:id": async (studio, { params }) => { const job = studio.work.job(params.id!); return { job: { ...studio.jobView(job), graph: studio.work.whole(job) }, run: await Promise.all(studio.work.runOf(job).map(async (row) => ({ job: studio.jobView(row), flow: await studio.work.flowOf(row) }))) }; },
   "POST /api/comfyui/jobs/:id/cancel": async (studio, { params }) => { await studio.work.cancel(params.id!); return { ok: true }; },
   "POST /api/comfyui/jobs/cancel-all": async (studio) => ({ cancelled: await studio.work.cancelAll() }),
   "POST /api/comfyui/jobs/:id/again": async (studio, { params, body }) => submitted(studio, await studio.work.again(params.id!, { newSeed: body.newSeed === true, lighter: body.lighter === true })),
   "POST /api/comfyui/jobs/:id/keep": async (studio, { params, body }) => {
     const job = studio.work.job(params.id!);
     if (typeof body.favourite === "boolean") job.favourite = body.favourite;
+    if (typeof body.pleased === "boolean") job.pleased = body.pleased;
     if (str(body, "title")) job.title = str(body, "title").slice(0, 80);
     studio.store.flush(); studio.changed();
     return { job: studio.jobView(job) };
   },
-  "DELETE /api/comfyui/jobs/:id": async (studio, { params }) => { await studio.work.cancel(params.id!).catch(() => undefined); studio.store.remove(params.id!); studio.changed(); return { ok: true }; },
+  "DELETE /api/comfyui/jobs/:id": async (studio, { params }) => { await studio.work.remove(params.id!); return { ok: true }; },
   "GET /api/comfyui/jobs/:id/preview": async (studio, { params }) => { const preview = studio.jobs.preview(params.id!); return preview ? media({ bytes: preview.bytes, type: preview.mime }) : [404, { error: "还没有预览", errorEn: "There is no preview yet", code: "no_preview" }]; },
-  "GET /api/comfyui/jobs/:id/look": async (studio, { params }) => media(await studio.work.firstLook(params.id!)),
+  "GET /api/comfyui/jobs/:id/looks/:pass": async (studio, { params }) => media(await studio.work.look(params.id!, Number(params.pass), null)),
+  "GET /api/comfyui/jobs/:id/looks/:pass/:step": async (studio, { params }) => media(await studio.work.look(params.id!, Number(params.pass), Number(params.step))),
+  "POST /api/comfyui/jobs/:id/looks/:pass/use": (studio, { params }) => studio.work.useLook(params.id!, Number(params.pass)),
   "GET /api/comfyui/jobs/:id/outputs/:index": async (studio, { params }) => media(await studio.work.output(params.id!, Number(params.index))),
   "POST /api/comfyui/jobs/:id/outputs/:index/use": (studio, { params }) => studio.work.useOutput(params.id!, Number(params.index)),
   // pictures in

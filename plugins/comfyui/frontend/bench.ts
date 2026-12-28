@@ -43,22 +43,22 @@ export function useFilled(status: Status | null): void {
     const next = filled(workflow, request, params);
     if (next === workflow) return;
     const pictures = next.flow.places.pictures.some(({ node, input }) => next.graph[node]?.inputs[input] !== workflow.graph[node]?.inputs[input]);
-    remember({ workflow: next });
+    remember((now) => ({ workflow: next, board: now.board }));
     if (pictures) readAgain();
   }, [workflow, request, params]);
 }
 
 /** Puts a workflow in force. One from a file or a finished piece brings its own words; the others take those of the form. */
-export function openWorkflow(seen: Seen, more: { title: string; task: Task; origin: Origin | null; base?: { title: string; graph: Graph } | null; saved?: string | null; keepSeed?: boolean; request?: string; note?: string; diff?: Diff | null; stay?: boolean }): void {
+export function openWorkflow(seen: Seen, more: { title: string; task: Task; origin: Origin | null; base?: { title: string; graph: Graph } | null; saved?: string | null; keepSeed?: boolean; request?: string; note?: string; diff?: Diff | null; clear?: boolean; stay?: boolean }): void {
   const { graph, flow, fields, problems, download, checked } = seen, { stay, request, ...rest } = more, own = wordsIn(graph, flow.places.prompt), whole = more.origin?.kind === "file" || more.origin?.kind === "job";
   remember((now) => ({
-    ...(stay ? {} : { view: "create" as const }), flow: true, stage: null, node: null, plan: null, planned: null, aside: now.workflow && now.workflow.past.length ? now.workflow : now.aside, request: request ?? (whole && own ? own : now.request.trim() ? now.request : own), ...(whole ? { params: { ...now.params, ...carried(graph, flow) } } : {}),
+    ...(stay ? {} : { view: "create" as const }), board: "draft" as const, stage: null, node: null, plan: null, planned: null, aside: now.workflow && now.workflow.past.length ? now.workflow : now.aside, request: request ?? (whole && own ? own : now.request.trim() ? now.request : own), ...(whole ? { params: { ...now.params, ...carried(graph, flow) } } : {}),
     workflow: { graph, flow, fields, problems, download, checked, past: [], future: [], diff: null, saved: null, keepSeed: false, base: { title: more.title, graph }, ...rest },
   }));
 }
 /** Back to the workflow the form makes; the other one is put aside and not thrown away. */
-export const toForm = (patch: Partial<Memory> = {}): void => remember((now) => ({ aside: now.workflow ?? now.aside, workflow: null, plan: null, planned: null, stage: null, node: null, ...patch }));
-export const takeBack = (): void => remember((now) => now.aside ? { workflow: now.aside, aside: null, plan: null, planned: null, stage: null, node: null, flow: true } : {});
+export const toForm = (patch: Partial<Memory> = {}): void => remember((now) => ({ aside: now.workflow ?? now.aside, workflow: null, plan: null, planned: null, board: "draft" as const, stage: null, node: null, ...patch }));
+export const takeBack = (): void => remember((now) => now.aside ? { workflow: now.aside, aside: null, plan: null, planned: null, board: "draft" as const, stage: null, node: null } : {});
 
 let turn = 0, timer: ReturnType<typeof setTimeout> | null = null;
 /** Has a changed graph read and checked again; several changes in a row are read once. */
@@ -131,7 +131,7 @@ export function useBench(): Bench {
         if (!mine) return;
         // The words of the workflow are the words of the form as well.
         if (setting.key === "prompt" && mine.flow.places.prompt[0]?.node === node && mine.flow.places.prompt[0].input === input) remember({ request: String(value) });
-        remember((later) => ({ workflow: later.workflow && { ...later.workflow, flow: flowWith(later.workflow.flow, node, input, value), ...(setting.key === "seed" ? { keepSeed: true } : {}) } }));
+        remember((later) => ({ workflow: later.workflow && { ...later.workflow, flow: flowWith(later.workflow.flow, node, input, value), ...(setting.key === "seed" ? { keepSeed: true } : {}), hand: [...new Set([...later.workflow.hand ?? [], `${node}.${input}`])] } }));
         changeOwn(withValue(mine.graph, node, input, value));
       },
       async change(change, signal) {

@@ -28,7 +28,7 @@ export function ModelDetail({ recipe, best, models, role }: { recipe: Recipe; be
   const files = recipe.uses.map((id) => models.files[id]!), open = recipe.missing.filter((id) => !models.files[id]!.gated), settings = [recipe.params.width && `${recipe.defaults.width}×${recipe.defaults.height}`, isNumberSpec(recipe.params.seconds) && l(`${recipe.defaults.seconds} 秒`, `${recipe.defaults.seconds} s`), recipe.defaults.turbo ? l("快速模式", "fast mode") : isNumberSpec(recipe.params.steps) && l(`${recipe.defaults.steps} 步`, `${recipe.defaults.steps} steps`)].filter(Boolean).join(" · ");
   const others = Object.values(recipe.parts).flatMap((options) => options.length > 1 ? options.map((id) => models.files[id]!) : []).filter((file, _, all) => all.filter((row) => row.folder === file.folder).length > 1);
   const use = (): void => { toForm({ view: "create", task: recipe.task, recipe: recipe.id }); if (recipe.missing.length) getModels({ files: recipe.missing }); };
-  const look = (): void => toForm({ view: "create", task: recipe.task, recipe: recipe.id, flow: true, bench: "stages" });
+  const look = (): void => toForm({ view: "create", task: recipe.task, recipe: recipe.id, bench: "stages" });
   const mark = role && ROLES.find((row) => row.id === role)!;
   return <article className="xn-cu-model" aria-label={family.name}>
     <header><div><small>{mark ? `${mark.mark} ${pick(mark.name)} · ` : ""}{pick(TASK_WORDS[recipe.task].name)}</small><h3>{family.name}</h3><p>{pick(family.summary)}</p></div>

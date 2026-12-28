@@ -108,4 +108,7 @@ export interface JobProgress {
   /** Finished and total nodes, cached ones counted as finished. */
   doneNodes: number;
   totalNodes: number;
+  /** The stage it is at, by its most important node, and since when. */
+  stage: string | null;
+  since: number;
 }

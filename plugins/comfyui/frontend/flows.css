@@ -11,18 +11,44 @@
 .xn-cu-goals > button:hover { border-color: var(--border-strong); color: var(--fg); }
 .xn-cu-goals > button[aria-pressed="true"] { border-color: var(--fg); background: var(--bg-active); color: var(--fg); }
 .xn-cu-goals i { font-size: 15px; }
-.xn-cu-ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; align-items: start; }
-.xn-cu-idea { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 0 0 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-card); overflow: hidden; }
-.xn-cu-idea[data-ready] { border-color: var(--border-strong); }
-.xn-cu-idea > :not(.xn-cu-idea__curve) { margin-inline: 14px; }
-.xn-cu-idea__curve { display: grid; place-items: center; min-height: 52px; overflow: hidden; }
-.xn-cu-idea > .xn-cu-idea__curve { margin-bottom: 4px; min-height: 86px; }
-.xn-cu-idea__curve > .xn-cu-curve { width: 100%; }
-.xn-cu-idea__curve > i { color: var(--ph-dim); font-size: 30px; }
+/* A line of one's own: dotted where nobody chose yet */
+.xn-cu-own { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.xn-cu-own__line { position: relative; min-width: 0; }
+.xn-cu-own .xn-cu-sketch { width: auto; max-width: none; }
+.xn-cu-own .xn-cu-sketch path { stroke-width: 1.6; }
+.xn-cu-own .xn-cu-sketch :is(path, circle)[data-open] { fill: none; stroke: var(--fg-muted); stroke-width: 2; stroke-dasharray: .1 6.4; stroke-linecap: round; }
+.xn-cu-own .xn-cu-sketch .xn-cu-sketch__cloud { stroke-width: 1.4; opacity: .7; }
+.xn-cu-own__line > ol { display: grid; gap: 6px; }
+.xn-cu-own__line[data-wide] > ol > li { position: absolute; justify-items: center; }
+.xn-cu-own__line > ol > li { display: grid; justify-items: start; gap: 2px; box-sizing: border-box; }
+.xn-cu-own__line > ol > li > button:first-child { display: grid; justify-items: inherit; max-width: 100%; padding: 6px 14px 7px; border: 1px solid transparent; border-radius: 12px; background: transparent; cursor: pointer; }
+.xn-cu-own__line > ol > li > button:first-child:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.xn-cu .xn-cu-own__line > ol small { color: var(--fg-muted); font-size: 12px; }
+.xn-cu-own__line > ol strong { max-width: 100%; overflow: hidden; font-size: 14.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu-own__line > ol > li[data-open] strong { color: var(--fg-subtle); font-weight: 400; text-decoration: underline dotted var(--fg-muted); text-underline-offset: 5px; }
+.xn-cu-own__line > ol em { color: var(--fg-muted); font-size: 12px; font-style: normal; }
+.xn-cu-own__line > ol label { display: flex; align-items: center; gap: 9px; color: var(--fg-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.xn-cu-own__line > ol input[type="range"] { width: 96px; }
+.xn-cu-own__line[data-wide] > ol > li > .xn-cu-icon { position: absolute; top: 4px; right: 0; }
+.xn-cu .xn-cu-own__more { border: 1.4px dotted var(--fg-muted); border-radius: 50%; }
+.xn-cu .xn-cu-own__line[data-wide] > .xn-cu-own__more { position: absolute; }
+
+/* A catalogue, not a wall of boxes: a figure, its name, one line about it. */
+.xn-cu-ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 40px 34px; align-items: start; padding-top: 10px; }
+.xn-cu-idea { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.xn-cu-idea__figure { display: grid; align-items: end; min-width: 0; }
+.xn-cu-idea > .xn-cu-idea__figure { margin-bottom: 8px; aspect-ratio: 290 / 84; }
+.xn-cu-idea:not([data-ready]) > .xn-cu-idea__figure { opacity: .6; }
+.xn-cu-idea__figure > i { color: var(--fg-muted); font-size: 38px; }
+.xn-cu-sketch { display: block; width: 100%; height: auto; overflow: visible; }
+.xn-cu-sketch :is(path, rect) { fill: none; stroke: var(--fg); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.xn-cu-sketch .xn-cu-sketch__cloud { stroke-width: 1.15; opacity: .62; }
+.xn-cu-sketch circle { fill: var(--fg); }
+.xn-cu-sketch text { fill: var(--fg-muted); font-size: 11.5px; }
+.xn-cu-sketch .xn-ph-formula { font-size: 12.5px; }
 .xn-cu-idea h4 { font-size: 14px; font-weight: 600; }
 .xn-cu-idea > p { color: var(--fg-subtle); font-size: 12.5px; }
 .xn-cu-idea > small { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
-.xn-cu-idea > small.xn-cu-idea__chain { color: var(--fg); }
 .xn-cu-idea > .xn-cu-row { margin-top: 4px; }
 .xn-cu-idea__more { display: grid; gap: 9px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12.5px; }
 .xn-cu-idea__try { display: grid; justify-items: start; gap: 2px; }
@@ -32,9 +58,8 @@
 .xn-cu-idea__from > span { color: var(--fg-muted); }
 .xn-cu-idea__from small { color: var(--fg-muted); }
 .xn-cu-empty { padding: 18px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); color: var(--fg-muted); font-size: 12.5px; }
-.xn-cu-ownflows { display: grid; gap: 8px; }
-.xn-cu-ownflows > li { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 8px 12px 8px 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-card); }
-.xn-cu-ownflows .xn-cu-idea__curve { border-radius: var(--radius-md); }
+.xn-cu-ownflows { display: grid; }
+.xn-cu-ownflows > li { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 20px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .xn-cu-ownflows > li > div:nth-child(2) { display: grid; min-width: 0; }
 .xn-cu-ownflows strong { font-weight: 600; overflow-wrap: anywhere; }
 .xn-cu-ownflows p { color: var(--fg-subtle); font-size: 12.5px; }
@@ -49,7 +74,7 @@
 .xn-cu-shared small { color: var(--fg-muted); }
 .xn-cu-shared span { display: -webkit-box; overflow: hidden; color: var(--fg-subtle); font-size: 12px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 @container xn-cu (max-width: 760px) {
-  .xn-cu-ownflows > li { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; }
-  .xn-cu-ownflows .xn-cu-idea__curve { max-height: 64px; }
+  .xn-cu-ownflows > li { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .xn-cu-ownflows .xn-cu-idea__figure { max-width: 190px; }
 }
 }

@@ -116,6 +116,7 @@ export async function eyesHere(studio: Studio): Promise<string | null> {
 /** Runs a workflow that only makes words. It stands in ComfyUI's queue like any other, but is no piece of work. */
 async function wordsFrom(studio: Studio, graph: Graph, out: string): Promise<string> {
   const client = studio.engine.need(), id = randomUUID(), until = Date.now() + HERE_MS;
+  await studio.room.forPictures(null);
   try { await client.submit(graph, id, studio.jobs.clientId); } catch (error) { if (error instanceof Rejected) throw new ComfyError(422, "not_ready", error.problems[0]!.text.zh, error.problems[0]!.text.en, { problems: error.problems }); throw error; }
   const { signal } = studio.thoughts;
   for (let missing = 0; Date.now() < until && !studio.closed && !signal?.aborted;) {

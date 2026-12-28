@@ -1,0 +1,64 @@
+@layer plugins {
+/* Under the canvas */
+/* The way on stays in sight, however long the prompt is. */
+.xn-cu-board .xn-cu-plan > footer { position: sticky; bottom: -16px; z-index: 2; margin: 0 -2px; padding: 10px 2px; border-top: 1px solid var(--border); background: var(--bg-card); }
+.xn-cu-dock { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding: 14px 16px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-card); }
+.xn-cu-dock > header { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.xn-cu-dock > header > div { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.xn-cu-dock h3 { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+.xn-cu-dock h3 > em { margin-left: 9px; color: var(--fg-subtle); font-style: normal; font-weight: 500; }
+.xn-cu-dock > header p { max-width: 78ch; color: var(--fg-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.xn-cu-dock__acts { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.xn-cu-dock__acts > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.xn-cu-dock__set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.xn-cu-dock__set > small { margin-right: 6px; color: var(--fg-muted); }
+.xn-cu-dock__set > button { display: grid; place-items: center; width: 54px; height: 54px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: #0b0d12; color: #98a1b3; overflow: hidden; cursor: pointer; }
+.xn-cu-dock__set > button[aria-pressed="true"] { border-color: transparent; box-shadow: 0 0 0 2px var(--fg); }
+.xn-cu-dock__set img { width: 100%; height: 100%; object-fit: cover; }
+.xn-cu-dock__facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px 18px; }
+.xn-cu-dock__facts > div { display: grid; min-width: 0; }
+.xn-cu-dock__facts dt, .xn-cu-dock__words > small { color: var(--fg-muted); font-size: 12px; }
+.xn-cu-dock__facts dd { overflow: hidden; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
+.xn-cu-dock__words > p { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.xn-cu-dock__changed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.xn-cu-dock__changed > small, .xn-cu-dock__changed s { color: var(--fg-muted); }
+.xn-cu-dock__changed b { font-weight: 600; }
+.xn-cu-dock__desk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 22px; min-width: 0; }
+.xn-cu-dock__desk > aside { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.xn-cu-dock__model { display: grid; }
+.xn-cu .xn-cu-dock__model > small { color: var(--fg-muted); font-size: 12px; }
+.xn-cu-dock__model > strong { font-weight: 600; overflow-wrap: anywhere; }
+.xn-cu-dock__fields { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.xn-cu-dock__loras { display: grid; gap: 4px; }
+.xn-cu-dock__loras > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 32px; align-items: center; gap: 0 6px; }
+.xn-cu-dock__loras strong { grid-column: 1 / 4; overflow: hidden; font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.xn-cu-dock__loras .xn-cu-icon { grid-column: 4; grid-row: 1 / 3; }
+.xn-cu .xn-cu-dock__loras .xn-cu-number { width: 62px; }
+/* The small steps of the open stage, on one line */
+.xn-cu-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; }
+.xn-cu-trail > button { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 2px; border: 0; background: transparent; color: var(--fg-muted); font-size: 12.5px; cursor: pointer; }
+.xn-cu-trail > button + button { margin-left: 34px; }
+.xn-cu-trail > button + button::before { content: ""; position: absolute; top: 50%; right: calc(100% + 6px); width: 20px; border-top: 1.4px solid var(--border-strong); }
+.xn-cu-trail > button:hover { color: var(--fg); }
+.xn-cu-trail > button[aria-current] { color: var(--fg); font-weight: 600; }
+.xn-cu-trail > button[data-bad] { color: var(--error-fg, var(--error)); }
+.xn-cu-trail em { color: var(--fg-muted); font-family: var(--font-math, Georgia, serif); font-weight: 400; }
+
+/* Does it please? */
+.xn-cu-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; padding: 3px 4px 9px 8px; border-bottom: 1px solid var(--border); }
+.xn-cu-verdict > strong { margin-right: 6px; font-weight: 600; }
+.xn-cu-verdict > span { color: var(--fg-subtle); }
+.xn-cu-verdict > form { flex: 1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; min-width: 0; }
+.xn-cu-verdict > form > textarea { flex: 1 1 340px; min-width: min(340px, 100%); min-height: 44px; box-sizing: border-box; }
+.xn-cu-verdict > .xn-cu-notice { flex-basis: 100%; box-sizing: border-box; }
+
+/* What to do with a result */
+.xn-cu-result { display: grid; gap: 8px; min-width: 0; }
+.xn-cu-result__row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.xn-cu-result__row > span { width: 1px; height: 18px; margin: 0 6px; background: var(--border-strong); }
+.xn-cu-board:not([data-room="page"]) > .xn-cu-result { padding: 6px 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card); }
+
+@container xn-cu-board (min-width: 720px) {
+  .xn-cu-dock__desk:has(> aside) { grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); }
+}
+}

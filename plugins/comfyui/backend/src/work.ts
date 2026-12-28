@@ -2,17 +2,22 @@
 import { randomUUID } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
+import { keepInside } from "./bounds.ts";
 import { findRecipe, needRecipe, recommend } from "./catalog.ts";
 import { Rejected } from "./client.ts";
 import { convertWorkflow, type ModelHint } from "./convert.ts";
-import { edit, plan, repair, writeWords, type Ask } from "./director.ts";
-import { describeFlow } from "./flow.ts";
+import { edit, plan, repair, type Ask } from "./director.ts";
+import { compare, describeFlow, type Difference, type FlowView } from "./flow.ts";
 import { applyOps, diffGraph, readGraph, readOps, type Graph } from "./graph.ts";
+import { withLooks } from "./looks.ts";
 import { searchNodes, type NodeSpec, type NodeTable } from "./nodes.ts";
+import { join, split } from "./parts.ts";
+import { prepare, redo } from "./prepare.ts";
 import { complete, isNumberSpec, missingInput, randomSeed, resolveParts, withTriggers, type RecordOf, type Recipe } from "./recipes.ts";
 import type { Job } from "./store.ts";
 import type { Studio } from "./studio.ts";
 import { ComfyError, FINISHED, isDict, isTask, type Dict, type OutputFile, type Params, type Problem, type Task } from "./types.ts";
+import { readStages } from "./passes.ts";
 import { buildIdea, findIdea, kitchenFor, suggestFlows } from "./suggest.ts";
 import type { FlowWords } from "./prompts.ts";
 import { validateGraph } from "./validate.ts";
@@ -48,6 +53,13 @@ export interface SubmitInput {
   draft?: boolean;
   /** What the form says, for a workflow that is given as a graph: words, pictures, and whether a new seed is wanted. */
   words?: Dict;
+  /** The plan it comes from, or who wrote the words of the job it repeats. */
+  thought?: string; wrote?: Job["wrote"];
+  chain?: Job["chain"]; later?: Job["later"]; set?: string;
+  /** Clears the memory between two samplings; the workflow is drawn in parts then. */
+  clear?: boolean;
+  /** It goes over a picture that did not please. */
+  round?: Job["round"];
 }
 /** Tasks the text model may choose a workflow of several stages for. */
 const FLOW_TASKS: ReadonlySet<Task> = new Set<Task>(["t2i", "edit", "upscale"]);
@@ -68,7 +80,8 @@ export class Work {
   async plan(input: Dict): Promise<Dict> {
     const request = typeof input.request === "string" ? input.request.trim() : "";
     if (!request) throw new ComfyError(422, "need_prompt", "先写一句你想要什么", "Say what you want first");
-    if (isDict(input.graph)) return this.planFor(readGraph(input.graph), request, input);
+    keepInside([request]);
+    if (isDict(input.graph)) return prepare(this.studio, readGraph(input.graph), request, input);
     const { table, installed } = await this.context(), around = await this.studio.around(installed), { lists } = await this.studio.library.installed(), ideas = this.studio.community.ideas();
     const task = isTask(input.task) && input.task !== "custom" ? input.task : null, chosen = typeof input.recipe === "string" ? findRecipe(input.recipe) : null, params = isDict(input.params) ? input.params : {};
     // Only what can run at once is offered to the text model; anything to download is the person's to decide.
@@ -78,31 +91,27 @@ export class Work {
     const { recipe, workflow, ...rest } = result, idea = workflow ? findIdea(ideas, workflow) : null;
     const graph = idea ? buildIdea(idea.steps, idea.task, kitchenFor(idea.task, around, recipe, { ...result.params })) : result.graph, problems = idea ? validateGraph(graph, table) : result.problems;
     return {
-      ...rest, graph, problems, recipe: recipe.id, task: recipe.task, missing: resolveParts(recipe, result.params, installed).missing.map((row) => row.file), workflow: idea && { id: idea.id, title: idea.title },
+      ...rest, graph, problems, decided: this.decided(graph, table, chosen ?? recommend(near, around), params, request, installed), recipe: recipe.id, task: recipe.task, missing: resolveParts(recipe, result.params, installed).missing.map((row) => row.file), workflow: idea && { id: idea.id, title: idea.title },
       flow: describeFlow(graph, table, around.machine, idea || result.changes ? null : { recipe, params: result.params }),
     };
   }
   private readonly ask: Ask = (messages, tokens, about) => this.studio.ask(messages, tokens, null, about);
-
-  /** The workflow is chosen already: the text model only writes for it. */
-  private async planFor(graph: Graph, request: string, input: Dict): Promise<Dict> {
-    const { table } = await this.context(), machine = await this.studio.machine(), stages = describeFlow(graph, table, machine).stages.filter((stage) => stage.kind === "sample"), params = isDict(input.params) ? input.params : {}, images = list(params.images), video = word(params.video), title = word(input.workflow).slice(0, 80);
-    const words = await writeWords(request, stages.map((stage) => ({ family: stage.family, name: stage.name ?? "a model of the user's own", redraws: (stage.noise?.from ?? 1) < 1 ? stage.noise!.from : null })), {
-      language: input.language === "en" ? "en" : "zh", given: images.length ? `${images.length} picture(s)` : video ? "a video" : "text only", video: Object.values(graph).some((node) => /^SaveVideo/u.test(node.class_type)),
-    }, this.ask);
-    const next = fillIn(graph, { ...words, images, video, fresh: input.keepSeed !== true }, table);
-    return {
-      recipe: null, task: isTask(input.task) ? input.task : "custom", params: { prompt: words.prompt, negative: words.negative, images, video }, title: words.title, camera: words.camera, motion: words.motion, note: words.note, graph: next,
-      problems: validateGraph(next, table, { allowPaid: true }), missing: [], changes: null, workflow: { id: "", title: { zh: title, en: title } }, flow: describeFlow(next, table, machine),
-    };
+  /** What the text model chose otherwise than the form would have drawn it without it. */
+  private decided(graph: Graph, table: NodeTable, recipe: Recipe | null, params: Dict, request: string, installed: Parameters<typeof resolveParts>[2]): Difference[] {
+    try { if (!recipe) return []; const plain = complete(recipe, { ...params, prompt: request }); while (plain.images.length < (recipe.pictures?.min ?? 0)) plain.images.push("picture.png"); return compare(recipe.build(plain, resolveParts(recipe, plain, installed).file), graph, table); } catch { return []; }
   }
+
   /** Plans, and draws at once where the user does not want to look at plans first. */
   async planned(input: Dict): Promise<Dict> {
+    if (input.redo) return redo(this.studio, input);
     const made = await this.plan(input), clear = !(made.problems as Problem[]).length && !(made.missing as string[]).length;
     if (this.studio.store.settings().reviewPlan || !clear || typeof input.runs !== "number") return { plan: made, jobs: [] };
-    const jobs = await this.submit({ graph: made.graph, recipe: made.recipe as string | null, params: made.params as Dict, task: made.task as Task, title: made.title as string, request: String(input.request), runs: input.runs });
+    const jobs = await this.submit({ graph: made.graph, recipe: made.recipe as string | null, params: made.params as Dict, task: made.task as Task, title: made.title as string, request: String(input.request), runs: input.runs, clear: input.clear === true, wrote: this.credited(made.decided) });
     return { plan: made, jobs: jobs.map((job) => job.id) };
   }
+
+  /** Who prepares what is being prepared right now, and what was decided about it. */
+  credited(did: unknown): Job["wrote"] { const wrote = this.studio.thoughts.credit(""); return wrote ? { ...wrote, ...(Array.isArray(did) && did.length ? { did: did.slice(0, 12) as Difference[] } : {}) } : undefined; }
 
   /** The workflow a request would run, without running it. */
   async preview(input: SubmitInput): Promise<Dict> {
@@ -134,18 +143,30 @@ export class Work {
     // The list of files may be older than a download or a new extension: read it again before saying no.
     if (problems.length) { table = await client.table(true); problems = validateGraph(built.graph, table, { allowPaid: !built.recipe }); }
     if (problems.length) throw refusal(problems);
-    const runs = Math.min(MAX_RUNS, Math.max(1, Math.round(Number(input.runs) || 1))), jobs: Job[] = [], passes = describeFlow(built.graph, table, await this.studio.machine()).stages.filter((stage) => stage.kind === "sample").map((stage) => ({ node: stage.id, share: stage.cost?.share ?? 0, name: stage.name }));
+    const said = saidIn(built.graph, table);
+    keepInside([...said.words, input.request, input.title], said.names);
+    const runs = Math.min(MAX_RUNS, Math.max(1, Math.round(Number(input.runs) || 1))), jobs: Job[] = [], flow = describeFlow(built.graph, table, await this.studio.machine()), passes = flow.stages.filter((stage) => stage.kind === "sample").map((stage) => ({ node: stage.id, share: stage.cost?.share ?? 0, name: stage.name })), wrote = input.wrote ?? (word(input.thought) ? this.studio.thoughts.credit(word(input.thought)) : null), parts = input.clear && !input.chain && !input.training ? split(built.graph, table) : [];
+    if (parts.length > 1) {
+      const { clear: _clear, runs: _runs, graph: _graph, params: _params, words: _words, thought: _thought, ...more } = input, set = runs > 1 ? randomUUID() : null;
+      for (let run = 0; run < runs; run += 1) jobs.push(await this.studio.relays.start(run ? split(reseed(built.graph), table) : parts, { ...more, recipe: null, title: (input.title ?? "").trim() || (input.request ?? "").trim().slice(0, 40), ...(set ? { set } : {}), ...(wrote ? { wrote } : {}) }));
+      return jobs;
+    }
+    await this.studio.room.forPictures(flow.total?.whole ?? null);
     for (let run = 0; run < runs; run += 1) {
       const graph = run === 0 ? built.graph : reseed(built.graph), params = built.params && run > 0 ? { ...built.params, seed: seedOf(graph) ?? built.params.seed } : built.params;
+      // A LoRA in training draws nothing to look at.
+      const seen = input.training ? null : withLooks(graph, table), sent = seen?.graph ?? graph, course = seen && passes.length ? passes.map((pass, at) => ({ ...pass, frames: [], steps: 0, ...(seen.results.has(at + 1) ? { look: "result" as const } : {}) })) : null;
       const job: Job = {
         id: randomUUID(), createdAt: Date.now(), startedAt: null, finishedAt: null, state: "waiting", task: built.recipe?.task ?? (isTask(input.task) ? input.task : "custom"), recipe: built.recipe?.id ?? null,
         title: (input.title ?? "").trim().slice(0, 80) || (params?.prompt || input.request || "ComfyUI").trim().slice(0, 40), request: (input.request ?? "").slice(0, 6000), params, graph, outputs: [], problem: null,
         from: input.from ?? null, source: input.source ?? "panel", favourite: false, engine: this.studio.engine.stats?.version ?? null, ...(input.training ? { training: input.training } : {}), ...(passes.length > 1 ? { passes } : {}),
+        ...(course ? { course } : {}), ...(seen && Object.keys(seen.looks).length ? { looks: seen.looks } : {}), ...(input.set ? { set: input.set } : runs > 1 ? { set: jobs[0]?.id ?? "" } : {}), ...(input.chain ? { chain: input.chain } : {}), ...(input.later?.length ? { later: input.later } : {}), ...(input.round ? { round: input.round } : {}), ...(wrote ? { wrote } : {}),
       };
+      if (job.set === "") job.set = job.id;
       // On record before it is sent: an event can arrive before the answer does.
       this.studio.store.add(job);
       this.studio.jobs.follow(job);
-      try { await client.submit(graph, job.id, this.studio.jobs.clientId); }
+      try { await client.submit(sent, job.id, this.studio.jobs.clientId); }
       catch (error) {
         this.studio.store.remove(job.id);
         this.studio.changed();
@@ -155,10 +176,20 @@ export class Work {
       if (job.state === "waiting") job.state = "queued";
       jobs.push(job);
     }
+    this.studio.tidyLooks();
     this.studio.store.flush();
     this.studio.changed();
     return jobs;
   }
+
+  /** The stages of what a job drew, as they were; null for a graph that can not be read any more. */
+  async flowOf(job: Job): Promise<FlowView | null> { try { return describeFlow(job.graph, this.studio.engine.client?.cachedTable ?? null, await this.studio.machine()); } catch { return null; } }
+
+  /** The jobs that are one run to a person: mostly one, several where the memory was cleared in between. */
+  runOf(job: Job): Job[] { const { chain } = job; return chain ? this.studio.store.list().filter((row) => row.chain?.id === chain.id).sort((a, b) => a.chain!.at - b.chain!.at) : [job]; }
+  /** What a run drew as one workflow, also where it was drawn in parts. */
+  whole(job: Job): Graph { const [first] = this.runOf(job); return job.chain && first?.later ? join([first.graph, ...first.later]) : job.graph; }
+  async remove(id: string): Promise<void> { for (const job of this.runOf(this.job(id))) { await this.cancel(job.id).catch(() => undefined); this.studio.store.remove(job.id); } this.studio.changed(); }
 
   job(id: string): Job {
     const job = this.studio.store.job(id);
@@ -168,24 +199,25 @@ export class Work {
 
   /** Once more: exactly the same, with a new seed, or in a smaller version that needs less memory. */
   async again(id: string, how: { newSeed?: boolean; lighter?: boolean }): Promise<Job[]> {
-    const job = this.job(id), recipe = job.recipe ? findRecipe(job.recipe) : null, common = { title: job.title, request: job.request, from: job.id, task: job.task };
+    const job = this.job(id), recipe = job.recipe ? findRecipe(job.recipe) : null, source = this.whole(job), common = { ...(job.chain ? { clear: true } : {}), title: job.title, request: job.request, from: job.id, task: job.task, ...(job.wrote ? { wrote: job.wrote } : {}) };
     if (how.lighter && (job.passes || !recipe)) {
       // A workflow keeps all its stages and only becomes smaller.
-      const [first] = describeFlow(job.graph, null, await this.studio.machine()).stages.filter((stage) => stage.kind === "sample"), size = first?.size;
+      const [first] = describeFlow(source, null, await this.studio.machine()).stages.filter((stage) => stage.kind === "sample"), size = first?.size;
       if (!size) throw new ComfyError(409, "cannot_shrink", "这个工作流的大小跟着图片走，换一张小一点的图", "The size of this workflow follows its picture; use a smaller one");
-      const { graph } = await this.studio.flows.change({ graph: job.graph, change: { op: "size", width: size.width * 0.75, height: size.height * 0.75 } });
+      const { graph } = await this.studio.flows.change({ graph: source, change: { op: "size", width: size.width * 0.75, height: size.height * 0.75 } });
       return this.submit({ ...common, ...(recipe ? { recipe: recipe.id } : {}), graph, ...(job.params ? { params: { ...job.params, width: Math.round(size.width * 0.75 / 16) * 16, height: Math.round(size.height * 0.75 / 16) * 16 } } : {}) });
     }
     if (how.lighter) {
       if (!recipe || !job.params) throw new ComfyError(409, "cannot_shrink", "这个工作流请在参数里自己调小尺寸", "Make the size of this workflow smaller yourself in its settings");
       return this.submit({ ...common, recipe: recipe.id, params: lighter(recipe, job.params) as unknown as Dict });
     }
-    const graph = how.newSeed ? reseed(job.graph) : job.graph;
+    const graph = how.newSeed ? reseed(source) : source;
     return this.submit({ ...common, ...(recipe ? { recipe: recipe.id } : {}), graph, ...(job.params ? { params: { ...job.params, seed: seedOf(graph) ?? job.params.seed } } : {}) });
   }
 
   async cancel(id: string): Promise<void> {
     const job = this.job(id);
+    if (job.chain) this.studio.relays.stop(job.chain.id);
     if (FINISHED.has(job.state)) return;
     const client = this.studio.engine.client;
     if (!client) { this.studio.jobs.finish(job, "cancelled"); return; }
@@ -202,6 +234,7 @@ export class Work {
     const { table } = await this.context(), language = input.language === "en" ? "en" as const : "zh" as const;
     if (Array.isArray(input.ops)) { const next = applyOps(graph, readOps(input.ops)); return { ...await this.studio.flows.describe(next, null, table), diff: diffGraph(graph, next), summary: "" }; }
     if (!instruction) throw new ComfyError(422, "need_instruction", "写一句要怎么改", "Say what to change");
+    keepInside([instruction]);
     const result = await edit(graph, instruction, language, { table, ask: this.ask });
     return { ...result, ...await this.studio.flows.describe(result.graph, null, table), diff: diffGraph(graph, result.graph) };
   }
@@ -253,12 +286,14 @@ export class Work {
     return { name, media: kind.video ? "video" : "image" };
   }
 
-  /** What the first sampling of a longer workflow looked like. ComfyUI keeps it only until it is restarted. */
-  async firstLook(id: string): Promise<{ bytes: Buffer; type: string }> {
-    const file = this.job(id).look, { client } = this.studio.engine;
-    if (!file || !client) throw new ComfyError(404, "no_look", "第一次采样的样子没有留下来", "What the first sampling looked like was not kept");
-    return client.media(file);
+  /** What a sampling left, or how it looked at one of its steps. */
+  async look(id: string, pass: number, step: number | null): Promise<{ bytes: Buffer; type: string }> {
+    const job = this.job(id), { client } = this.studio.engine;
+    // Jobs from before 1.3.0: only the first sampling, and only until ComfyUI is started again.
+    if (!job.course && job.look && pass === 1 && step === null && client) return client.media(job.look);
+    return this.studio.looks.read(id, pass, step);
   }
+  async useLook(id: string, pass: number): Promise<Dict> { const { bytes } = await this.look(id, pass, null); return this.store(bytes); }
   /** Bring a result back as the source of the next step. */
   async useOutput(id: string, index: number): Promise<Dict> { const { bytes } = await this.output(id, index); return this.store(bytes); }
   async output(id: string, index: number): Promise<{ bytes: Buffer; type: string; filename: string }> {
@@ -288,6 +323,12 @@ export class Work {
   async recommended(task: Task): Promise<Recipe | null> { return recommend(task, await this.studio.around((await this.studio.library.installed()).installed)); }
 }
 
+/** What a workflow says of its picture, without the things to avoid, and the names of the files it uses. */
+function saidIn(graph: Graph, table: NodeTable): { words: string[]; names: string[] } {
+  const stages = readStages(graph, table), avoided = new Set(stages.flatMap((stage) => stage.settings.filter((row) => row.key === "negative").map((row) => `${row.node}.${row.input}`))), files = new Set(stages.flatMap((stage) => stage.models.map((row) => `${row.node}.${row.input}`))), out: { words: string[]; names: string[] } = { words: [], names: [] };
+  for (const [id, node] of Object.entries(graph)) for (const [input, value] of Object.entries(node.inputs)) if (typeof value === "string" && !avoided.has(`${id}.${input}`)) (files.has(`${id}.${input}`) || /\.(?:safetensors|gguf|ckpt|pth?|bin|png|jpe?g|webp|mp4|webm)$/iu.test(value) ? out.names : out.words).push(value);
+  return out;
+}
 const flat = (name: string): string => name.replaceAll("\\", "/");
 export const asListed = (name: string, listed: readonly string[]): string => listed.includes(name) ? name : listed.find((item) => flat(item) === flat(name)) ?? name;
 const tooLarge = (): ComfyError => new ComfyError(413, "too_large", "文件太大：图片不超过 40 MB，视频不超过 300 MB", "The file is too large: pictures up to 40 MB, videos up to 300 MB");

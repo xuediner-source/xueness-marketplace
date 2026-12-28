@@ -19,13 +19,17 @@ export interface FlowView {
   stages: Stage[]; places: { prompt: Place[]; negative: Place[]; seed: Place[]; pictures: (Place & { video: boolean })[]; width: Place[]; height: Place[] };
   /** `times`: the work of the whole run against its first sampling alone. */
   total: { whole: number; least: number; ram: number; fit: Fit; times: number } | null;
+  /** Into how many parts it can be cut to clear the memory in between, and whether its models are too much for the RAM together. */
+  parts: number; crowded: boolean;
 }
 export interface Origin { kind: "idea" | "own" | "template" | "file" | "job" | "form"; id: string; title: Text }
 
 export type Goal = "detail" | "large" | "text" | "people" | "fast" | "control" | "keep" | "video";
 export type StepDo = "given" | "draw" | "redraw" | "through" | "enlarge" | "sharpen";
+/** The first stage, which draws from the words. */
+export interface Start { do: "draw"; recipe: string }
 export type Step = { do: "redraw"; recipe: string; denoise: number; grow?: number; by?: "picture" | "latent"; with?: string; tiles?: boolean } | { do: "through"; recipe: string; set?: Partial<Params> } | { do: "enlarge"; grow: number; with?: string } | { do: "sharpen"; strength?: number };
-export type Change = { op: "add"; after: string; step: Step } | { op: "remove"; stage: string } | { op: "swap"; stage: string; recipe: string } | { op: "lora"; stage: string; name: string; strength: number } | { op: "size"; width: number; height: number };
+export type Change = { op: "add"; after: string; step: Step } | { op: "remove"; stage: string } | { op: "swap"; stage: string; recipe: string } | { op: "lora"; stage: string; name: string; strength: number } | { op: "unlora"; node: string } | { op: "size"; width: number; height: number };
 export interface StepView { do: StepDo; family: string | null; name: string | null; denoise: number | null; grow: number | null }
 export interface Suggestion {
   id: string; kind: "flow" | "template"; task: Task; goals: Goal[]; title: Text; good: Text; why: Text; example: Text; note: Text | null; sources: { name: Text; url: string; date: string }[]; steps: StepView[];
@@ -41,7 +45,7 @@ const ROOT = "/api/comfyui/workflows";
 const query = (values: Record<string, string>): string => new URLSearchParams(Object.entries(values).filter(([, value]) => value)).toString();
 export const flowApi = {
   suggest: (ask: { task: Task; request: string; goal: Goal | ""; recipe: string }, signal?: AbortSignal) => get<Suggestions>(`${ROOT}?${query({ ...ask, request: ask.request.slice(0, 600) })}`, signal),
-  build: (body: { idea: string; params: Partial<Params>; recipe: string | null; language: string }, signal?: AbortSignal) => post<Built>(`${ROOT}/build`, body, signal),
+  build: (body: ({ idea: string } | { steps: readonly (Start | Step)[]; title: string; task: Task }) & { params: Partial<Params>; recipe: string | null; language: string }, signal?: AbortSignal) => post<Built>(`${ROOT}/build`, body, signal),
   change: (body: { graph: Graph; change: Change; params: Partial<Params>; task: Task }, signal?: AbortSignal) => post<Seen & { diff: Diff }>(`${ROOT}/change`, body, signal),
   compare: (body: { before: Graph | string; after: Graph | string }, signal?: AbortSignal) => post<{ differences: Difference[] }>(`${ROOT}/compare`, body, signal),
   own: (signal?: AbortSignal) => get<{ workflows: OwnFlow[] }>(`${ROOT}/own`, signal),

@@ -1,16 +1,19 @@
 /**
  * Follows every job from the queue to its result. Events drive it; whenever the connection was away, the queue and
  * the history are read instead, so a job finished meanwhile still ends as done and one ComfyUI forgot as lost.
+ * On the way it notes how long every stage takes and keeps what each sampling looks like (looks.ts).
  */
 import { randomUUID } from "node:crypto";
 import { ComfyClient, readOutputs } from "./client.ts";
 import { isLook } from "./compose.ts";
 import { LiveSocket } from "./live.ts";
+import { worthKeeping, type LookBook } from "./looks.ts";
+import { readStages } from "./passes.ts";
 import type { Job, Store } from "./store.ts";
 import { readFailure } from "./troubles.ts";
 import { FINISHED, isDict, text, type Dict, type JobProgress, type JobState } from "./types.ts";
 
-interface Track { progress: JobProgress; done: Set<string>; preview: { mime: string; bytes: Buffer; at: number } | null; missed: number }
+interface Track { progress: JobProgress; done: Set<string>; preview: { mime: string; bytes: Buffer; at: number; /** The node that drew it. */ node: string | null } | null; missed: number; /** Which stage a node belongs to. */ stages: Map<string, string> }
 
 export class JobTracker {
   readonly clientId = randomUUID();
@@ -18,6 +21,7 @@ export class JobTracker {
   recheckMs = 5000;
   private readonly store: Store;
   private readonly changed: () => void;
+  private readonly book: LookBook;
   private client: ComfyClient | null = null;
   private socket: LiveSocket | null = null;
   private readonly tracks = new Map<string, Track>();
@@ -27,7 +31,7 @@ export class JobTracker {
   /** The live connection was away and is there again. ComfyUI may have been restarted faster than anybody looked. */
   onReturn: (client: ComfyClient) => void = () => undefined;
 
-  constructor(store: Store, changed: () => void) { this.store = store; this.changed = changed; }
+  constructor(store: Store, book: LookBook, changed: () => void) { this.store = store; this.book = book; this.changed = changed; }
 
   get connected(): boolean { return this.socket?.connected === true; }
   active(): Job[] { return this.store.list().filter((job) => !FINISHED.has(job.state)); }
@@ -40,9 +44,11 @@ export class JobTracker {
     this.socket = new LiveSocket(client.port, this.clientId, {
       onEvent: (type, data) => { this.event(type, data); },
       onPreview: (preview) => {
-        const id = preview.jobId ?? this.lastRunning, track = id ? this.tracks.get(id) : undefined;
-        if (!track) return;
-        track.preview = { mime: preview.mime, bytes: preview.bytes, at: Date.now() };
+        const id = preview.jobId ?? this.lastRunning, track = id ? this.tracks.get(id) : undefined, job = id ? this.store.job(id) : null;
+        if (!track || !job) return;
+        const node = preview.nodeId ?? track.progress.nodeId;
+        track.preview = { mime: preview.mime, bytes: preview.bytes, at: Date.now(), node };
+        this.moment(job, node, track.progress, preview.bytes);
         this.changed();
       },
       onOpen: () => { void this.recheck(); this.changed(); if (opened) this.onReturn(client); opened = true; },
@@ -69,14 +75,37 @@ export class JobTracker {
   }
 
   follow(job: Job): void {
-    this.tracks.set(job.id, { progress: { nodeId: null, classType: null, value: 0, max: 0, doneNodes: 0, totalNodes: Object.keys(job.graph).length }, done: new Set(), preview: null, missed: 0 });
+    let stages: Map<string, string>;
+    // A graph nobody can order still runs or is refused by ComfyUI; only its stages stay unknown.
+    try { stages = new Map(readStages(job.graph, null).flatMap((stage) => stage.nodes.map((node) => [node, stage.id] as const))); } catch { stages = new Map(); }
+    this.tracks.set(job.id, { progress: { nodeId: null, classType: null, value: 0, max: 0, doneNodes: 0, totalNodes: Object.keys(job.graph).length, stage: null, since: Date.now() }, done: new Set(), preview: null, missed: 0, stages });
     this.watch();
     this.changed();
   }
   progress(id: string): JobProgress | null { return this.tracks.get(id)?.progress ?? null; }
   /** How many of its sampling stages are behind it. */
   passed(job: Job): number { const done = this.tracks.get(job.id)?.done; return done ? (job.passes ?? []).filter((pass) => done.has(pass.node)).length : 0; }
-  preview(id: string): { mime: string; bytes: Buffer; at: number } | null { return this.tracks.get(id)?.preview ?? null; }
+  preview(id: string): Track["preview"] { return this.tracks.get(id)?.preview ?? null; }
+
+  /** Books the time since the last change on the stage that had it. */
+  private enter(job: Job, track: Track, stage: string | null): void {
+    const { progress } = track, now = Date.now();
+    if (progress.stage === stage) return;
+    if (progress.stage) { job.spent ??= {}; job.spent[progress.stage] = (job.spent[progress.stage] ?? 0) + now - progress.since; }
+    progress.stage = stage; progress.since = now;
+  }
+  /** Keeps how a sampling looks now and then. */
+  private moment(job: Job, node: string | null, at: JobProgress, bytes: Buffer): void {
+    const pass = job.course?.findIndex((row) => row.node === node) ?? -1, row = job.course?.[pass];
+    if (!row || at.nodeId !== node || at.value < 1 || at.max < 1 || row.frames.includes(at.value) || !worthKeeping(at.value, at.max)) return;
+    if (this.book.put(job.id, pass + 1, at.value, bytes)) { row.frames.push(at.value); row.steps = at.max; }
+  }
+  /** Fetches the picture a sampling left, while ComfyUI still has it. */
+  private keepLook(job: Job, pass: number, output: unknown): void {
+    const [file] = readOutputs(output), row = job.course?.[pass - 1], { client } = this;
+    if (!file || !client || !row || row.look === "picture") return;
+    void client.media(file, undefined, true).then(({ bytes }) => { if (this.store.job(job.id) && this.book.put(job.id, pass, null, bytes)) { row.look = "picture"; this.store.touch(); this.changed(); } }, () => undefined);
+  }
 
   private track(job: Job): Track {
     if (!this.tracks.has(job.id)) this.follow(job);
@@ -97,6 +126,8 @@ export class JobTracker {
   }
   finish(job: Job, state: JobState, problem: Job["problem"] = null): void {
     if (FINISHED.has(job.state)) return;
+    const track = this.tracks.get(job.id);
+    if (track) this.enter(job, track, null);
     job.state = state;
     job.problem = problem;
     job.finishedAt = Date.now();
@@ -112,12 +143,21 @@ export class JobTracker {
     const enter = (nodeId: string): void => {
       // Work inside a grouped node is reported as "outer:inner"; show the outer one, which the user can see.
       const seen = nodeId in job.graph ? nodeId : nodeId.split(":")[0]!;
-      if (track.progress.nodeId !== seen) Object.assign(track.progress, { nodeId: seen, classType: job.graph[seen]?.class_type ?? null, value: 0, max: 0 });
+      if (track.progress.nodeId === seen) return;
+      Object.assign(track.progress, { nodeId: seen, classType: job.graph[seen]?.class_type ?? null, value: 0, max: 0 });
+      // What was only sent along to look belongs to the sampling it shows.
+      const pass = job.looks?.[seen];
+      this.enter(job, track, track.stages.get(seen) ?? (pass ? job.course?.[pass - 1]?.node : null) ?? track.progress.stage);
     };
     const count = (): void => { track.progress.doneNodes = Math.min(track.done.size, track.progress.totalNodes); };
     switch (type) {
       case "execution_start": this.start(job); break;
-      case "execution_cached": this.start(job); if (Array.isArray(data.nodes)) for (const item of data.nodes) track.done.add(String(item)); count(); break;
+      case "execution_cached": this.start(job); if (Array.isArray(data.nodes)) {
+        for (const item of data.nodes) track.done.add(String(item));
+        // A sampling nothing changed about is taken over from the run before and not drawn again.
+        const same = (job.course ?? []).filter((row) => track.done.has(row.node)).map((row) => row.node);
+        if (same.length) job.cached = same;
+      } count(); break;
       case "executing": {
         this.start(job);
         const current = node(data.display_node) ?? node(data.node), before = track.progress.nodeId;
@@ -147,6 +187,7 @@ export class JobTracker {
       case "executed": {
         const nodeId = node(data.display_node) ?? node(data.node);
         if (nodeId) track.done.add(nodeId);
+        if (nodeId && job.looks?.[nodeId]) { this.keepLook(job, job.looks[nodeId], data.output); count(); break; }
         if (nodeId && isLook(job.graph, nodeId)) { const [look] = readOutputs(data.output); if (look) job.look = look; count(); break; }
         for (const file of readOutputs(data.output)) if (!job.outputs.some((known) => known.filename === file.filename && known.subfolder === file.subfolder)) job.outputs.push(file);
         count(); this.store.touch();
@@ -164,8 +205,9 @@ export class JobTracker {
   private async settle(job: Job): Promise<boolean> {
     const record = await this.client?.history(job.id).catch(() => null);
     if (!record) return false;
-    const all = isDict(record.outputs) ? record.outputs : {}, looks = Object.keys(all).filter((id) => isLook(job.graph, id)), [look] = looks.flatMap((id) => readOutputs(all[id])), files = readOutputs(Object.fromEntries(Object.entries(all).filter(([id]) => !looks.includes(id)))), status = isDict(record.status) ? record.status : {};
-    if (look) job.look = look;
+    const all = isDict(record.outputs) ? record.outputs : {}, looks = Object.keys(all).filter((id) => job.looks?.[id] || isLook(job.graph, id)), [look] = looks.flatMap((id) => readOutputs(all[id])), files = readOutputs(Object.fromEntries(Object.entries(all).filter(([id]) => !looks.includes(id)))), status = isDict(record.status) ? record.status : {};
+    if (look && !job.looks) job.look = look;
+    for (const [id, pass] of Object.entries(job.looks ?? {})) if (all[id]) this.keepLook(job, pass, all[id]);
     if (files.length) job.outputs = files;
     const messages = Array.isArray(status.messages) ? status.messages.filter((row): row is [string, Dict] => Array.isArray(row) && isDict(row[1])) : [];
     const last = (name: string): Dict | undefined => messages.find((row) => row[0] === name)?.[1];

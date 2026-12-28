@@ -5,6 +5,7 @@
  * Whatever the studio asks a text model inside `begin` belongs to that piece of work without being told so, however
  * deep in the code the question is asked. So there is no place that thinks unseen, and none that can not be stopped.
  */
+import type { Job } from "./store.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { Store } from "./store.ts";
@@ -92,6 +93,13 @@ export class Thoughts {
   settle(id: string): void { const thought = this.need(id); if (!thought.open) return; thought.open = false; this.save(); this.changed(); }
   forget(id: string): void { this.stop(id); this.rows.splice(this.rows.indexOf(this.need(id)), 1); this.save(); this.changed(); }
   close(): void { for (const row of this.rowsCache ?? []) if (row.state === "running") { Object.assign(row, { state: "failed", endedAt: Date.now(), error: failure(interrupted()) }); row.abort.abort(stopped()); } if (this.rowsCache) this.save(); for (const timer of this.timers.values()) clearTimeout(timer); for (const id of this.waiters.keys()) this.wake(id); }
+
+  /** Who wrote it and how long it took, for what is made of it. Without an id: the work this is asked from. */
+  credit(id: string): Job["wrote"] | null {
+    const row = id ? this.rows.find((item) => item.id === id) : this.scope.getStore();
+    const made = row && isDict(row.result) && isDict(row.result.plan) && Array.isArray(row.result.plan.decided) ? row.result.plan.decided.slice(0, 12) as NonNullable<Job["wrote"]>["did"] : null;
+    return row && row.model ? { thought: row.id, model: row.model, ms: (row.endedAt ?? Date.now()) - row.startedAt, ...(made?.length ? { did: made } : {}) } : null;
+  }
 
   /** Whether the work in progress was called off; long steps that ask no text model look here. */
   get signal(): AbortSignal | null { return this.scope.getStore()?.abort.signal ?? null; }

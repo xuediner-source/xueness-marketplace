@@ -48,7 +48,7 @@ export function ComfyuiStudio({ embedded = false, onOpenModels, onOpenStudio, on
   </div></StudioProvider>;
 
   const views: readonly { id: View; name: string; icon: React.ReactNode; news?: number }[] = [
-    { id: "create", name: l("创作", "Create"), icon: <Paintbrush size={15} aria-hidden="true" /> }, { id: "works", name: l("作品", "Works"), icon: <Images size={15} aria-hidden="true" /> }, { id: "flows", name: l("工作流", "Workflows"), icon: <Workflow size={15} aria-hidden="true" /> },
+    { id: "create", name: l("创作", "Create"), icon: <Paintbrush size={15} aria-hidden="true" /> }, { id: "works", name: l("仓库", "Gallery"), icon: <Images size={15} aria-hidden="true" /> }, { id: "flows", name: l("工作流", "Workflows"), icon: <Workflow size={15} aria-hidden="true" /> },
     { id: "models", name: l("模型", "Models"), icon: <Boxes size={15} aria-hidden="true" />, news: status.downloads.filter((row) => ["waiting", "running", "checking"].includes(row.state)).length }, { id: "loras", name: "LoRA", icon: <Waves size={15} aria-hidden="true" /> }, { id: "learn", name: l("教程", "Learn"), icon: <BookOpen size={15} aria-hidden="true" /> }, { id: "engine", name: l("引擎", "Engine"), icon: <Cpu size={15} aria-hidden="true" /> },
   ];
   const move = (event: KeyboardEvent<HTMLElement>): void => { const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0; if (!step) return; event.preventDefault(); const next = views[(views.findIndex((row) => row.id === view) + step + views.length) % views.length]!; remember({ view: next.id }); event.currentTarget.querySelector<HTMLElement>(`#xn-cu-tab-${next.id}`)?.focus(); };

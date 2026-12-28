@@ -24,7 +24,13 @@ export interface OpenWorkflow {
   keepSeed: boolean;
   /** What the text model says it changed. */
   note?: string;
+  /** `node.input` of everything the user set by hand; the text model leaves it alone. */
+  hand?: readonly string[];
+  /** Whether the memory is cleared between its samplings; without a word the studio decides by the RAM. */
+  clear?: boolean;
 }
+/** One model of a line somebody puts together; empty until it is chosen. */
+export interface LinePick { recipe: string; denoise: number }
 /** A picture on its way back into words; it outlives the dialog that shows it. */
 export interface Reversing { open: boolean; url: string | null; name: string; file: File | null; small: SmallPicture | null; facts: PictureFacts | null; want: Want; hint: string; /** The prompt after the user changed it, for the answer with this id. */ edited: { id: string; prompt: string } | null; /** What was asked about this very picture. */ asked: string | null }
 export interface Memory {
@@ -44,15 +50,20 @@ export interface Memory {
   aside: OpenWorkflow | null;
   /** All settings under the form. */
   settings: boolean;
-  /** The workflow beside the picture, in stages or as nodes. */
-  flow: boolean;
+  /** What the canvas shows: a run as it went, or the workflow that is drawn next. */
+  board: "run" | "draft";
+  /** The panels that are folded into a button, by their names. */
+  folded: readonly string[];
+  /** The coming workflow in stages or as nodes. */
   bench: "stages" | "nodes";
-  /** The stage and the node that are open. */
+  /** The station or small step that is open, null follows what happens; and the open node. */
   stage: string | null;
   node: string | null;
-  /** The piece on the stage; null follows the newest one. */
+  /** The piece on the canvas; null follows the newest one. */
   shown: string | null;
   lesson: string | null;
+  /** The line of one's own on the page of workflows. */
+  line: readonly LinePick[];
   /** What the page of workflows suggests for. */
   flowTask: Making; goal: Goal | "";
   reversing: Reversing | null;
@@ -72,12 +83,12 @@ export interface Memory {
   eyes: string | null;
 }
 const EMPTY: Memory = {
-  view: "create", request: "", task: null, recipe: null, params: {}, runs: 1, plan: null, planned: null, workflow: null, aside: null, settings: false, flow: true, bench: "stages", stage: null, node: null, shown: null, lesson: null, flowTask: "t2i", goal: "", reversing: null,
+  view: "create", request: "", task: null, recipe: null, params: {}, runs: 1, plan: null, planned: null, workflow: null, aside: null, settings: false, board: "run", folded: [], bench: "stages", stage: null, node: null, shown: null, lesson: null, line: [{ recipe: "", denoise: 1 }, { recipe: "", denoise: 0.35 }], flowTask: "t2i", goal: "", reversing: null,
   modelTask: "t2i", model: null, loraTarget: null, loraSource: "civitai", loraSearch: "", loraReviewer: null, loraTab: "market", trainSet: null, eyes: null,
 };
 
 // -- kept for this tab ------------------------------------------------------------------------------------------
-const DRAFT = "xn-cu-draft", KEPT = ["view", "request", "task", "recipe", "params", "runs", "workflow", "settings", "flow", "bench", "flowTask", "goal", "loraTab", "trainSet", "eyes", "loraReviewer"] as const, MOST = 1_500_000;
+const DRAFT = "xn-cu-draft", KEPT = ["view", "request", "task", "recipe", "params", "runs", "workflow", "settings", "bench", "folded", "line", "flowTask", "goal", "loraTab", "trainSet", "eyes", "loraReviewer"] as const, MOST = 1_500_000;
 /** What was being written before the page was loaded again. Anything odd in there only means starting afresh. */
 export function readDraft(text: string | null): Partial<Memory> {
   try {
@@ -99,13 +110,19 @@ function keepDraft(): void { if (!saving && typeof sessionStorage !== "undefined
 if (typeof addEventListener === "function") addEventListener("pagehide", writeDraft);
 
 const listeners = new Set<() => void>();
+/** Whether a change is about what will be drawn next. The words alone are not: they are written while a picture is looked at. */
+const drafts = (now: Memory, next: Partial<Memory>): boolean => (["task", "recipe", "params"] as const).some((key) => key in next && next[key] !== now[key]) || !!next.plan && next.plan.graph !== now.plan?.graph || !!next.workflow && next.workflow.graph !== now.workflow?.graph || next.workflow === null && now.workflow !== null;
 export function remember(patch: Partial<Memory> | ((now: Memory) => Partial<Memory>)): void {
-  memory = { ...memory, ...(typeof patch === "function" ? patch(memory) : patch) };
+  const next = typeof patch === "function" ? patch(memory) : patch;
+  memory = { ...memory, ...(!("board" in next) && memory.board === "run" && drafts(memory, next) ? { board: "draft" as const, stage: null } : {}), ...next };
   for (const listener of listeners) listener();
   keepDraft();
 }
 export const currentMemory = (): Memory => memory;
 export const useMemory = (): Memory => useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, currentMemory);
+
+/** Whether a workflow is drawn in parts with the memory cleared in between. */
+export const clears = (workflow: { clear?: boolean } | null, flow: FlowView | null): boolean => (flow?.parts ?? 1) > 1 && (workflow?.clear ?? flow!.crowded);
 
 /** The workflow the form makes on its own, as it would run now. */
 export interface FormFlow extends Seen { recipe: string; missing: string[] }
@@ -194,6 +211,9 @@ export function useFormFlow(status: Status | null, models: Models | null): FormF
   }, [ask, now.workflow === null]); // eslint-disable-line react-hooks/exhaustive-deps -- `ask` stands for the form
   return flow?.recipe === id ? flow : null;
 }
+
+/** Folds a panel into its button or opens it again. */
+export const fold = (name: string, away: boolean): void => remember((now) => ({ folded: away ? [...new Set([...now.folded, name])] : now.folded.filter((row) => row !== name) }));
 
 /** The models page, open at a task. */
 export const showModels = (task: Task, model: string | null = null): void => remember({ view: "models", modelTask: task === "custom" ? "t2i" : task, model });

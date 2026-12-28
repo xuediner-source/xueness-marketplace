@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { api, type Status } from "./api";
 import { grains, sigma } from "./diffusion";
 import { useTr } from "./i18n";
-import { progressOf } from "./Stage";
+import { progressOf } from "./stations";
 import "./comfyui.css";
 
 export function StudioHome({ onOpen }: { onOpen: () => void }) {

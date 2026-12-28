@@ -21,7 +21,7 @@ export function Advice({ codes, still = false }: { codes: readonly string[] | un
 export function ProblemCard({ problem, job }: { problem: Problem; job: Job }) {
   const { l, pick, locale } = useTr(), { status, models, getModels, findPacks } = useStudio(), act = useAction(), think = useThinking(status, `repair:${job.id}`), file = Object.values(models?.files ?? {}).find((row) => row.name === baseName(problem.value ?? ""));
   const fix = (): void => { void think.start("repair", job.title, { job: job.id, language: locale }); };
-  const again = (how: { lighter?: boolean }): void => { void act.run(how.lighter ? "lighter" : "again", async () => { const { jobs } = await api.again(job.id, how); remember({ shown: jobs[0]!.id }); }); };
+  const again = (how: { lighter?: boolean }): void => { void act.run(how.lighter ? "lighter" : "again", async () => { const { jobs } = await api.again(job.id, how); remember({ shown: jobs[0]?.id ?? null, board: "run", stage: null }); }); };
   const stopped = ["engine_stopped", "engine_gone"].includes(problem.code) && status.engine.state !== "running";
   return <div className="xn-cu-problem" role="alert">
     <span className="xn-cu-problem__mark xn-ph-formula" aria-hidden="true">⟨ψ|?</span>

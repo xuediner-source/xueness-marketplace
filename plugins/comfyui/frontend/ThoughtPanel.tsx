@@ -11,12 +11,12 @@ import "./thoughts.css";
 const w = (zh: string, en: string): Text => ({ zh, en });
 /** What the parts of an answer are called for a person; those without a name here are settings and stay out of sight. */
 const FIELDS: Readonly<Record<string, Text>> = {
-  title: w("标题", "Title"), prompt: w("提示词", "Prompt"), second: w("二采的提示词", "Prompt for the second sampling"), negative: w("不想要的", "Avoid"), recipe: w("选的模型", "Model chosen"), workflow: w("选的工作流", "Workflow chosen"), camera: w("镜头", "Camera"), motion: w("动作", "Motion"), extra: w("另外要加", "To be added"),
+  title: w("标题", "Title"), prompt: w("提示词", "Prompt"), second: w("二采的提示词", "Prompt for the second sampling"), negative: w("不想要的", "Avoid"), recipe: w("选的模型", "Model chosen"), workflow: w("选的工作流", "Workflow chosen"), camera: w("镜头", "Camera"), motion: w("动作", "Motion"), extra: w("另外要加", "To be added"), seen: w("它看到的", "What it saw"),
   note: w("说明", "Note"), summary: w("改了什么", "What changed"), verdict: w("结论", "Verdict"), caption: w("说明文字", "Caption"),
 };
 const KINDS: Readonly<Record<ThoughtKind, Text>> = { plan: w("构思", "Plan"), edit: w("改工作流", "Workflow change"), repair: w("修工作流", "Workflow repair"), reverse: w("反推提示词", "Prompt from a picture"), review: w("审查 LoRA", "LoRA review"), caption: w("写图片说明", "Caption") };
 
-function useNow(on: boolean): number {
+export function useNow(on: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { if (!on) return; setNow(Date.now()); const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [on]);
   return now;
@@ -32,7 +32,7 @@ function Answer({ text, live }: { text: string; live: boolean }) {
   </div>;
 }
 
-function TurnView({ turn, number, many, live }: { turn: Turn; number: number; many: boolean; live: boolean }) {
+export function TurnView({ turn, number, many, live }: { turn: Turn; number: number; many: boolean; live: boolean }) {
   const { l, pick } = useTr(), waiting = live && !turn.thinking && !turn.answer;
   return <section className="xn-cu-think__turn" aria-label={pick(turn.about)}>
     <h5>{many && <i className="xn-ph-formula" aria-hidden="true">{number}</i>}<span>{pick(turn.about)}</span>{turn.endedAt && <small>{duration(turn.endedAt - turn.startedAt)}</small>}</h5>

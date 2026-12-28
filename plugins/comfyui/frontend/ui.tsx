@@ -82,6 +82,18 @@ export function Dialog({ title, onClose, children, footer, wide = false }: { tit
   </dialog>;
 }
 
+/** How much room an element takes, also while it changes; nothing for one that is not there. */
+export function useSize(element: HTMLElement | null): { width: number; height: number } {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    if (!element) { setSize({ width: 0, height: 0 }); return; }
+    const read = (): void => setSize((now) => now.width === element.offsetWidth && now.height === element.offsetHeight ? now : { width: element.offsetWidth, height: element.offsetHeight }), watch = new ResizeObserver(read);
+    watch.observe(element); read();
+    return () => watch.disconnect();
+  }, [element]);
+  return size;
+}
+
 /** A number that can be typed freely; it only counts once it is one, and is put back when the field is left. */
 export function NumberInput({ value, min, max, step = 1, onChange, label, id, disabled }: { value: number; min?: number; max?: number; step?: number; onChange(value: number): void; label?: string; id?: string; disabled?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);

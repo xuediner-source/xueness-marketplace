@@ -12,7 +12,7 @@ import type { Models, Params, Task } from "./api";
 /** Handled here already; the state may still say for a moment that they are open. */
 const taken = new Set<string>();
 const settle = (id: string): void => { void thoughtApi.settle(id).catch(() => undefined); };
-export const applies = (slot: string): boolean => slot === "plan" || slot === "edit" || slot === "fix" || slot.startsWith("repair:");
+export const applies = (slot: string): boolean => slot === "plan" || slot === "redo" || slot === "edit" || slot === "fix" || slot.startsWith("repair:");
 
 /** The form as it was when somebody asked, for a page that knows nothing of it any more. */
 function putBack(ask: Record<string, unknown>): void {
@@ -26,7 +26,15 @@ async function take(row: Thought, form: { flow: FormFlow | null; models: Models 
   if (row.slot === "plan") {
     const { plan, jobs } = result as PlanResult;
     putBack(ask);
-    if (jobs.length) { remember({ shown: jobs[0]!, plan: null, planned: null }); settle(row.id); } else remember({ plan, planned: row.id });
+    if (jobs.length) { remember({ shown: jobs.length > 1 ? null : jobs[0]!, plan: null, planned: null, board: "run", stage: null }); settle(row.id); } else remember({ plan, planned: row.id, board: "draft", stage: null });
+    return;
+  }
+  if (row.slot === "redo") {
+    const { plan, jobs } = result as PlanResult;
+    settle(row.id);
+    if (jobs.length) { remember({ shown: jobs[0]!, board: "run", stage: null }); return; }
+    // Something is in the way of drawing it; it becomes the workflow in force, where that is shown.
+    openWorkflow({ ...plan, fields: [], checked: true, download: [] }, { title: plan.title, task: plan.task, origin: null, note: plan.note, stay: true });
     return;
   }
   const { summary, diff, title, ...seen } = result as EditResult;
