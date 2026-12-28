@@ -1,16 +1,21 @@
-/** The studio's frame: six views, the engine's state at a glance, and the dialogs they share. */
+/** The studio's frame: seven views, the engine's state at a glance, and the dialogs they share. */
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { BookOpen, Boxes, Cpu, Images, LogOut, Paintbrush, Waves } from "lucide-react";
+import { BookOpen, Boxes, Cpu, Images, LogOut, Paintbrush, Waves, Workflow } from "lucide-react";
 import { EmptyState } from "@xueness/host";
 import type { ModelHint } from "./api";
+import { useFilled } from "./bench";
 import { CreateView } from "./CreateView";
 import { GetModels, PackDialog, TemplatesDialog } from "./Dialogs";
 import { EngineView, engineWords } from "./EngineView";
+import { FlowsView } from "./FlowsView";
 import { gigabytes, useTr } from "./i18n";
 import { LearnView } from "./LearnView";
 import { LorasView } from "./LorasView";
 import { ModelsView } from "./ModelsView";
-import { remember, showTraining, StudioProvider, useMemory, useModels, useStatus, type Studio, type View } from "./studio";
+import { useResults } from "./results";
+import { ReverseDialog } from "./ReverseDialog";
+import { remember, showTraining, StudioProvider, useFormFlow, useMemory, useModels, useStatus, type Studio, type View } from "./studio";
+import { thoughtIn } from "./thoughts";
 import { Button } from "./ui";
 import { WorksView } from "./WorksView";
 import "./comfyui.css";
@@ -23,11 +28,13 @@ import "./train.css";
 export interface ComfyuiStudioProps { embedded?: boolean; onOpenModels?: () => void; onOpenStudio?: () => void; onAskInChat?: (text: string) => void; onExit?: () => void }
 
 export function ComfyuiStudio({ embedded = false, onOpenModels, onOpenStudio, onAskInChat, onExit }: ComfyuiStudioProps) {
-  const { l } = useTr(), { status, error, accept } = useStatus(), models = useModels(status), { view } = useMemory(), [getting, setGetting] = useState<{ files: string[]; hints: ModelHint[] } | null>(null), [packs, setPacks] = useState<string[] | null>(null), [templates, setTemplates] = useState(false);
+  const { l } = useTr(), { status, error, accept } = useStatus(), models = useModels(status), { view, reversing } = useMemory(), formFlow = useFormFlow(embedded ? null : status, models.models), [getting, setGetting] = useState<{ files: string[]; hints: ModelHint[] } | null>(null), [packs, setPacks] = useState<string[] | null>(null), [templates, setTemplates] = useState(false);
   const studio = useMemo<Studio | null>(() => status ? {
-    status, models: models.models, modelsError: models.error, reloadModels: models.reload, accept, getModels: ({ files = [], hints = [] }) => setGetting({ files, hints }), findPacks: setPacks, browseTemplates: () => setTemplates(true),
+    status, models: models.models, modelsError: models.error, formFlow, reloadModels: models.reload, accept, getModels: ({ files = [], hints = [] }) => setGetting({ files, hints }), findPacks: setPacks, browseTemplates: () => setTemplates(true),
     ...(onOpenModels ? { openModels: onOpenModels } : {}), ...(onAskInChat ? { askInChat: onAskInChat } : {}),
-  } : null, [status, models.models, models.error, models.reload, accept, onOpenModels, onAskInChat]);
+  } : null, [status, models.models, models.error, models.reload, formFlow, accept, onOpenModels, onAskInChat]);
+  useFilled(embedded ? null : status);
+  useResults(embedded ? null : status, formFlow, models.models);
   useEffect(() => { document.querySelector(".xn-cu-main")?.scrollTo?.({ top: 0 }); }, [view]);
   // The studio fills the window, so the way out is there before anything has loaded.
   const exit = onExit && <Button kind="quiet" className="xn-cu-exit" icon={<LogOut size={14} aria-hidden="true" />} onClick={onExit}>{l("离开画室", "Leave the studio")}</Button>;
@@ -41,11 +48,11 @@ export function ComfyuiStudio({ embedded = false, onOpenModels, onOpenStudio, on
   </div></StudioProvider>;
 
   const views: readonly { id: View; name: string; icon: React.ReactNode; news?: number }[] = [
-    { id: "create", name: l("创作", "Create"), icon: <Paintbrush size={15} aria-hidden="true" /> }, { id: "works", name: l("作品", "Works"), icon: <Images size={15} aria-hidden="true" /> },
+    { id: "create", name: l("创作", "Create"), icon: <Paintbrush size={15} aria-hidden="true" /> }, { id: "works", name: l("作品", "Works"), icon: <Images size={15} aria-hidden="true" /> }, { id: "flows", name: l("工作流", "Workflows"), icon: <Workflow size={15} aria-hidden="true" /> },
     { id: "models", name: l("模型", "Models"), icon: <Boxes size={15} aria-hidden="true" />, news: status.downloads.filter((row) => ["waiting", "running", "checking"].includes(row.state)).length }, { id: "loras", name: "LoRA", icon: <Waves size={15} aria-hidden="true" /> }, { id: "learn", name: l("教程", "Learn"), icon: <BookOpen size={15} aria-hidden="true" /> }, { id: "engine", name: l("引擎", "Engine"), icon: <Cpu size={15} aria-hidden="true" /> },
   ];
   const move = (event: KeyboardEvent<HTMLElement>): void => { const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0; if (!step) return; event.preventDefault(); const next = views[(views.findIndex((row) => row.id === view) + step + views.length) % views.length]!; remember({ view: next.id }); event.currentTarget.querySelector<HTMLElement>(`#xn-cu-tab-${next.id}`)?.focus(); };
-  const waiting = status.jobs.filter((job) => ["waiting", "queued", "running"].includes(job.state)).length, device = status.engine.device;
+  const thinking = view !== "create" && thoughtIn(status, "plan")?.state === "running", planned = view !== "create" && thoughtIn(status, "plan")?.state === "done" && thoughtIn(status, "plan")?.open, waiting = status.jobs.filter((job) => ["waiting", "queued", "running"].includes(job.state)).length, device = status.engine.device;
   return <StudioProvider value={studio}><div className="xn-cu">
     <header className="xn-cu-top">
       <h2 className="xn-cu-brand">{l("画室", "Studio")}</h2>
@@ -54,10 +61,12 @@ export function ComfyuiStudio({ embedded = false, onOpenModels, onOpenStudio, on
       {exit}
     </header>
     {error && <p className="xn-cu-stale" role="status">{l("和 Xueness 后台的连接断了，正在重连…", "The connection to Xueness broke; reconnecting…")}</p>}
+    {(thinking || planned) && <p className="xn-cu-now" role="status"><span>{thinking ? l("文本模型还在构思，做别的不影响它", "The text model is still planning; doing something else does not disturb it") : l("构思好了，在创作页等你看", "The plan is ready and waits on the Create page")}</span><Button kind="quiet" onClick={() => remember({ view: "create" })}>{l("去看看", "Have a look")}</Button></p>}
     {status.training && view !== "loras" && <p className="xn-cu-now" role="status"><span>{status.training.held ? l(`「${status.training.name || "LoRA"}」在 ai-toolkit 里等你开始`, `"${status.training.name || "LoRA"}" waits in ai-toolkit for you to start it`) : l(`正在练「${status.training.name || "LoRA"}」${status.training.step ? ` ${Math.round(status.training.step / status.training.steps * 100)}%` : ""}，画图会变慢或者要排队`, `Training "${status.training.name || "LoRA"}"${status.training.step ? `, ${Math.round(status.training.step / status.training.steps * 100)}%` : ""}; pictures are slow or wait meanwhile`)}</span><Button kind="quiet" onClick={() => showTraining(status.training!.id)}>{l("去看看", "Have a look")}</Button></p>}
-    <main id="xn-cu-view" className="xn-cu-main" role="tabpanel" aria-labelledby={`xn-cu-tab-${view}`} data-view={view}>{view === "create" ? <CreateView /> : view === "works" ? <WorksView /> : view === "models" ? <ModelsView /> : view === "loras" ? <LorasView /> : view === "learn" ? <LearnView /> : <EngineView />}</main>
+    <main id="xn-cu-view" className="xn-cu-main" role="tabpanel" aria-labelledby={`xn-cu-tab-${view}`} data-view={view}>{view === "create" ? <CreateView /> : view === "works" ? <WorksView /> : view === "flows" ? <FlowsView /> : view === "models" ? <ModelsView /> : view === "loras" ? <LorasView /> : view === "learn" ? <LearnView /> : <EngineView />}</main>
     {getting && <GetModels {...getting} onClose={(started) => { setGetting(null); if (started && view !== "create") remember({ view: "models" }); }} />}
     {packs && <PackDialog nodes={packs} onClose={() => setPacks(null)} />}
     {templates && <TemplatesDialog onClose={() => setTemplates(false)} />}
+    {reversing?.open && <ReverseDialog state={reversing} />}
   </div></StudioProvider>;
 }

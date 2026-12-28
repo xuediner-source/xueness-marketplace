@@ -3,7 +3,7 @@ import type { Making } from "./api";
 import type { Text } from "./i18n";
 
 const w = (zh: string, en: string): Text => ({ zh, en });
-export type Block = { h: Text } | { p: Text } | { steps: readonly Text[] } | { tip: Text } | { examples: readonly string[] } | { /** What this computer is advised to use, read live. */ suits: readonly Making[] } | { pairs: readonly (readonly [Text, Text])[] } | { table: { head: readonly Text[]; rows: readonly (readonly Text[])[] } } | { go: { view?: "models" | "engine" | "create" | "loras"; train?: boolean; drawer?: "settings" | "workflow"; label: Text } };
+export type Block = { h: Text } | { p: Text } | { steps: readonly Text[] } | { tip: Text } | { examples: readonly string[] } | { /** What this computer is advised to use, read live. */ suits: readonly Making[] } | { pairs: readonly (readonly [Text, Text])[] } | { table: { head: readonly Text[]; rows: readonly (readonly Text[])[] } } | { go: { view?: "models" | "engine" | "create" | "loras" | "flows"; train?: boolean; drawer?: "settings" | "stages" | "nodes"; label: Text } };
 export interface Lesson { id: string; group: "start" | "make" | "better" | "deeper"; title: Text; lead: Text; minutes: number; blocks: readonly Block[] }
 
 export const LESSONS: readonly Lesson[] = [
@@ -181,12 +181,26 @@ export const LESSONS: readonly Lesson[] = [
     ],
   },
   {
+    id: "stages", group: "better", minutes: 5, title: w("一采、二采是什么", "First and second sampling"), lead: w("先把构图定下来，再把细节画出来。", "Settle the picture first, then draw the detail."),
+    blocks: [
+      { p: w("采样就是从一片噪点里把画面画出来。画完一次叫一采。在画好的图上重新加一点噪点，再画一遍，就是二采：大的构图留着，细节和质感重新画。", "Sampling is drawing a picture out of noise. Doing it once is the first sampling. Putting some noise back on the finished picture and drawing again is the second: the layout stays, detail and texture are drawn anew.") },
+      { p: w("两次可以用不同的模型。例如 MOSS-Image 听话、会写字，让它定构图；Krea 2 的光影和质感好，让它收尾。这就是大家说的「MOSS 一采，Krea 2 二采」。", "The two can use different models. MOSS-Image, for one, follows the prompt and writes well, so it settles the picture; Krea 2 has the better light and texture, so it finishes. That is what people mean by \"MOSS first, Krea 2 second\".") },
+      { h: w("最要紧的一个数字：denoise", "The number that matters most: denoise") },
+      { table: { head: [w("denoise", "denoise"), w("会怎样", "What happens")], rows: [[w("0.15 到 0.25", "0.15 to 0.25"), w("几乎和一采一样，只补一点细节", "Almost the same picture with a little more detail")], [w("0.3 到 0.45", "0.3 to 0.45"), w("构图不变，质感换成二采的模型；大多数人用这一段", "Same layout with the second model's texture; where most people are")], [w("0.5 到 0.65", "0.5 to 0.65"), w("细节会改，脸可能变样", "Details change, and faces may")], [w("0.7 以上", "0.7 and more"), w("差不多重新画，只留大概的构图", "Nearly a new picture that keeps only the rough layout")]] } },
+      { steps: [w("到「工作流」页挑一个，点「用它」。右边会一段一段列出来。", "Pick one on the Workflows page and press \"Use it\". Its stages are listed on the right."), w("点开「二采」，拖 denoise，点「照原文画」或「构思」。", "Open the second sampling, drag denoise, then press \"Draw as written\" or \"Plan it\"."), w("画完以后，按住画面下面的叠层图标，看一采是什么样子，两张比一比。", "When it is done, hold the layers icon below the picture to see what the first sampling drew."), w("想比较不同的 denoise，先把种子固定，每次只改这一项。", "To compare values of denoise, keep the seed and change only that."), w("调好了就点存盘图标，下次在「我的」里直接用。", "Once it suits you, press the save icon; it waits under \"Mine\" from then on.")] },
+      { h: w("要更大的图", "For a larger picture") },
+      { p: w("一采用小尺寸，放大，再二采。小图构图稳，放大以后重画，细节是画出来的，不是拉出来的。显存不够就打开「分块画」，这时 denoise 要低一点，不然每一块各画各的。", "Draw small, enlarge, then sample again. A small picture settles the layout, and detail is then drawn at the larger size and not stretched. When memory is short, draw in tiles; denoise has to be lower then, or every tile goes its own way.") },
+      { tip: w("二采不是越多越好。多一次采样就多等一次，也多占一个模型的硬盘。没有哪一种搭配保证更好看，自己比过才算。", "More samplings are not always better. Each takes its time, and each further model its disk space. No pairing is sure to look better; your own comparison is what counts.") },
+      { go: { view: "flows", label: w("去看值得试的工作流", "See workflows worth trying") } },
+    ],
+  },
+  {
     id: "graph", group: "deeper", minutes: 6, title: w("看懂节点图", "Reading the node graph"), lead: w("每个方块做一件事，光线从左走到右。", "Each box does one thing, and light travels from left to right."),
     blocks: [
       { p: w("工作流就是一条流水线。把它想成光学实验台：左边是光源（模型文件），中间是加工，右边是底片。光线的颜色代表传的是什么。", "A workflow is a production line. Think of an optical bench: light sources (model files) on the left, instruments in the middle, film on the right. A beam's colour says what it carries.") },
       { pairs: [[w("主模型、文本编码器、VAE", "Main model, text encoder, VAE"), w("三个文件：会画的、会读字的、负责把压缩的画面还原成像素的", "Three files: one draws, one reads, one turns the compressed picture into pixels")], [w("Prompt", "Prompt"), w("把文字变成模型懂的数字", "Turns words into numbers the model understands")], [w("Canvas", "Canvas"), w("一张空的、充满噪点的画布，尺寸在这里定", "An empty canvas full of noise; its size is set here")], [w("Sampler", "Sampler"), w("真正在画的地方，步数、种子都在这里", "Where the drawing happens; steps and seed live here")], [w("Decode、Save", "Decode, Save"), w("还原成图片，存起来", "Turn it into a picture and store it")]] },
-      { steps: [w("点一个节点，下面会出现它的设置和连线。", "Click a node to see its settings and connections."), w("用一句话改最省事：「保存之前放大两倍」。每次改动都会先检查，跑不通就退回去重想。", "Changing it with a sentence is easiest: \"enlarge twice before saving\". Every change is checked first and sent back when it would not run."), w("改坏了就撤销，最多能退四十步。", "Undo takes back up to forty steps."), w("红边的节点有问题，上面会说缺什么。", "A red edge marks a problem, with what is missing.")] },
-      { go: { drawer: "workflow", label: w("打开工作流", "Open the workflow") } },
+      { steps: [w("平常看「步骤」就够了。想看每个节点，在工作流上面切到「节点图」。", "\"Stages\" is enough for most things. To see every node, switch to \"Nodes\" above the workflow."), w("点一个节点，下面会出现它的设置和连线。", "Click a node to see its settings and connections."), w("用一句话改最省事：「保存之前放大两倍」。每次改动都会先检查，跑不通就退回去重想。", "Changing it with a sentence is easiest: \"enlarge twice before saving\". Every change is checked first and sent back when it would not run."), w("改坏了就撤销，最多能退四十步。", "Undo takes back up to forty steps."), w("红边的节点有问题，上面会说缺什么。", "A red edge marks a problem, with what is missing.")] },
+      { go: { drawer: "nodes", label: w("打开节点图", "Open the node graph") } },
     ],
   },
   {

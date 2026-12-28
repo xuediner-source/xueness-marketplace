@@ -113,6 +113,27 @@ export function flagsOf(words: readonly string[]): LoraCard["flags"] {
   return { adult: ADULT.test(said) || JOINED.test(said), person: PERSON.test(said), minor: MINOR.test(said) };
 }
 
+/** About a body, or about somebody young: nothing by itself, but enough to leave out a page whose pictures are for grown-ups. */
+const BODY = /\b(?:sexy|sensual|seductive|lingerie|bikinis?|underwear|panties|thongs?|suggestive|ecchi|breasts?|busty|cleavage|ass(?:es)?|butts?|booty|thicc|curvy|hourglass|thinspo|onlyfans)\b|性感|内衣|内裤|诱惑|比基尼|擦边|胸部|巨乳|翘臀|美腿|丝袜/iu;
+const YOUNG = /\b(?:teen\w*|kids?|toddlers?|bab(?:y|ies)|young (?:girl|boy)s?|little (?:girl|boy)s?|school ?(?:girl|boy|uniform)s?)\b|小孩|小女孩|小男孩|少女|少年|小学生|初中生|高中生|校服/iu;
+
+/**
+ * Civitai rates pictures, as a bit mask: 1 and 2 are for everyone, 4 is for grown-ups without being explicit, all above
+ * is explicit. A page carries the marks of every picture under it, so one bold sample hid most ordinary styles (532 of
+ * 875 LoRAs, 2026-12-27). What counts is what a thing is for: its maker's own mark, its words, and the pictures of the
+ * version in question. Pictures for grown-ups elsewhere on the page still make it mature, and so does a page
+ * without a rating; a version without any counts as explicit.
+ */
+export function ratingOf(page: unknown, own: unknown): "everyone" | "mature" | "explicit" {
+  const known = typeof page === "number", whole = known ? page : 4, level = typeof own === "number" && own > 0 ? own : known ? page : 0;
+  return level <= 0 || (level & ~7) !== 0 ? "explicit" : ((level | whole) & ~3) !== 0 ? "mature" : "everyone";
+}
+/** Whether a page is left out: `flags` are what its words and its maker say. */
+export const tooBold = (rating: ReturnType<typeof ratingOf>, flags: LoraCard["flags"], words: readonly string[]): boolean => {
+  const said = words.join(" , ").replace(/[_\-./]+/gu, " ");
+  return flags.adult || rating === "explicit" || rating === "mature" && (flags.minor || flags.person || BODY.test(said) || YOUNG.test(said));
+};
+
 /** "strength 0.8", "weight: 0.6-1.0" (the middle), "权重 0.7". */
 export function strengthIn(words: string): number | null {
   const found = /(?:strength|weight|权重|强度)[^\d\n.]{0,24}([01](?:\.\d+)?|\.\d+)(?:\s*(?:-|–|~|to|到)\s*([01](?:\.\d+)?|\.\d+))?(?![\d.]*\d|\s*%)/iu.exec(words);

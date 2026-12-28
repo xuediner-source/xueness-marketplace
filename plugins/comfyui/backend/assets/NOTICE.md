@@ -31,6 +31,20 @@ template library is read from the user's own ComfyUI and from that repository.
 > COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## Suggested workflows
+
+`assets/workflows.json` describes ways of working in this plugin's own form: which recipe draws first, which one goes on,
+and with how much noise. No workflow file of anybody is included; the wiring is put together from the recipes above. Each
+entry names where its idea and settings were read and when, and the studio shows that with a link. Read were, among
+others, [ifever/moss-krea2-workflow](https://huggingface.co/ifever/moss-krea2-workflow) and
+[lvladikov/MOSS-PiD-SuperFast-HighRes](https://huggingface.co/lvladikov/MOSS-PiD-SuperFast-HighRes) (both Apache-2.0),
+[simonxluo/moss-krea2-4k](https://github.com/simonxluo/moss-krea2-4k) (MIT), ComfyUI's documentation, examples and official
+templates, and pages on Civitai, note.com and Substack that state no licence for reuse, of which only the described way of
+working and its numbers were taken. The list of workflows people use now is read live from Civitai's public interface.
+
+`RealESRGAN_x4plus` ([Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), BSD-3-Clause) is offered as a download for
+enlarging; it is not included.
+
 ## Numbers in the model catalogue
 
 `assets/catalog.json` holds facts read by the same script: file names, sizes and digests from Hugging Face's public API,

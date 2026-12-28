@@ -2,6 +2,7 @@
 import { describeInstall } from "./locate.ts";
 import { reversePicture } from "./reverse.ts";
 import { readBodyObject, type Studio } from "./studio.ts";
+import { isKind, type ThoughtKind } from "./thoughts.ts";
 import { ComfyError, isDict, isTask, type Dict } from "./types.ts";
 
 export type Reply = [number, unknown, string?, Record<string, string>?];
@@ -24,6 +25,18 @@ function media(file: { bytes: Buffer; type: string; filename?: string }): Reply 
 
 const TYPES = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" } as const;
 const submitted = (studio: Studio, jobs: Awaited<ReturnType<Studio["work"]["submit"]>>): Dict => ({ jobs: jobs.map((job) => studio.jobView(job)) });
+
+/** Every kind of work a text model does here. Each runs as a piece of work of the service, not of the page that asks. */
+const THINK: Readonly<Record<ThoughtKind, (studio: Studio, ask: Dict) => Promise<unknown>>> = {
+  plan: (studio, ask) => studio.work.planned(ask), edit: (studio, ask) => studio.work.edit(ask), repair: (studio, ask) => studio.work.repair(ask), reverse: (studio, ask) => reversePicture(ask, studio), review: (studio, ask) => studio.loras.review(ask),
+  caption: (studio, ask) => studio.trainer.caption(need(ask, "set"), need(ask, "item"), ask),
+};
+function begin(studio: Studio, body: Dict): Dict {
+  const { kind } = body, ask = isDict(body.ask) ? body.ask : {}, slot = str(body, "slot").slice(0, 300);
+  if (!isKind(kind) || !slot) throw new ComfyError(400, "bad_request", "没看懂要文本模型做什么", "What the text model should do could not be read");
+  const picture = isDict(ask.picture) && typeof ask.picture.mime === "string" && typeof ask.picture.data === "string" ? { mime: ask.picture.mime, data: ask.picture.data } : null;
+  return { id: studio.thoughts.begin({ kind, slot, title: str(body, "title").slice(0, 120), ask, picture }, () => THINK[kind](studio, ask)).id, slot };
+}
 
 export const ROUTES: Readonly<Record<string, Handler>> = {
   // state
@@ -86,6 +99,23 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   "POST /api/comfyui/training/:id/stop": (studio, { params }) => studio.trainer.stop(params.id!),
   "POST /api/comfyui/training/:id/compare": (studio, { params, body }) => studio.trainer.compare(params.id!, body),
   "POST /api/comfyui/training/:id/use": async (studio, { params, body }) => ({ ...await studio.trainer.use(params.id!, body) }),
+  // the text model at work: asked for here, kept by the service, looked on from any page
+  "POST /api/comfyui/thoughts": async (studio, { body }) => ({ thought: begin(studio, body) }),
+  "GET /api/comfyui/thoughts/:id": (studio, { params, query }) => studio.thoughts.follow(params.id!, first(query, "seen"), first(query, "wait") === "1"),
+  "GET /api/comfyui/thoughts/:id/picture": async (studio, { params }) => { const { mime, data } = studio.thoughts.picture(params.id!); return media({ bytes: Buffer.from(data, "base64"), type: mime }); },
+  "POST /api/comfyui/thoughts/:id/stop": async (studio, { params }) => { studio.thoughts.stop(params.id!); return { ok: true }; },
+  "POST /api/comfyui/thoughts/:id/settle": async (studio, { params }) => { studio.thoughts.settle(params.id!); return { ok: true }; },
+  "DELETE /api/comfyui/thoughts/:id": async (studio, { params }) => { studio.thoughts.forget(params.id!); return { ok: true }; },
+  // workflows: worth trying, in stages, the user's own
+  "GET /api/comfyui/workflows": (studio, { query }) => studio.flows.suggestions({ task: first(query, "task"), request: first(query, "request"), goal: first(query, "goal"), recipe: first(query, "recipe") }),
+  "POST /api/comfyui/workflows/build": (studio, { body }) => studio.flows.build(body),
+  "POST /api/comfyui/workflows/change": (studio, { body }) => studio.flows.change(body),
+  "POST /api/comfyui/workflows/compare": (studio, { body }) => studio.flows.compare(body),
+  "GET /api/comfyui/workflows/shared": (studio, { query }) => studio.flows.shared(first(query, "fresh") === "1"),
+  "GET /api/comfyui/workflows/own": (studio) => studio.flows.own(),
+  "POST /api/comfyui/workflows/own": (studio, { body }) => studio.flows.save(body),
+  "GET /api/comfyui/workflows/own/:id": (studio, { params }) => studio.flows.open(params.id!),
+  "DELETE /api/comfyui/workflows/own/:id": async (studio, { params }) => { studio.flows.shelf.remove(params.id!); return { ok: true }; },
   // thinking and workflows
   "POST /api/comfyui/plan": (studio, { body }) => studio.work.plan(body),
   "POST /api/comfyui/edit": (studio, { body }) => studio.work.edit(body),
@@ -113,6 +143,7 @@ export const ROUTES: Readonly<Record<string, Handler>> = {
   },
   "DELETE /api/comfyui/jobs/:id": async (studio, { params }) => { await studio.work.cancel(params.id!).catch(() => undefined); studio.store.remove(params.id!); studio.changed(); return { ok: true }; },
   "GET /api/comfyui/jobs/:id/preview": async (studio, { params }) => { const preview = studio.jobs.preview(params.id!); return preview ? media({ bytes: preview.bytes, type: preview.mime }) : [404, { error: "还没有预览", errorEn: "There is no preview yet", code: "no_preview" }]; },
+  "GET /api/comfyui/jobs/:id/look": async (studio, { params }) => media(await studio.work.firstLook(params.id!)),
   "GET /api/comfyui/jobs/:id/outputs/:index": async (studio, { params }) => media(await studio.work.output(params.id!, Number(params.index))),
   "POST /api/comfyui/jobs/:id/outputs/:index/use": (studio, { params }) => studio.work.useOutput(params.id!, Number(params.index)),
   // pictures in

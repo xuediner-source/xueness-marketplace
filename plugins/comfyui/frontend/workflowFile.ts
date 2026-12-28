@@ -1,6 +1,4 @@
 /** Workflows from files: JSON, or the copy ComfyUI hides in the pictures it saves. */
-import type { Graph } from "./api";
-
 const latin = new TextDecoder("latin1"), utf8 = new TextDecoder();
 
 /** Text blocks of a PNG (tEXt, and iTXt without compression). */
@@ -34,10 +32,6 @@ export class NoWorkflow extends Error {
   payload = { error: "这个文件里没有工作流。ComfyUI 保存的原图才带着它，聊天软件转发过的通常已经去掉了", errorEn: "This file carries no workflow. Only ComfyUI's original pictures do; copies sent through chat apps have usually lost it" };
   constructor() { super("这个文件里没有工作流。ComfyUI 保存的原图才带着它，聊天软件转发过的通常已经去掉了"); }
 }
-
-/** Stands in for a prompt that has not been written yet, so a recipe's workflow can be shown. */
-export const NO_WORDS = " ·";
-export const withoutStandIn = (graph: Graph): Graph => Object.fromEntries(Object.entries(graph).map(([id, node]) => [id, { ...node, inputs: Object.fromEntries(Object.entries(node.inputs).map(([key, value]) => [key, value === NO_WORDS ? "" : value])) }]));
 
 export async function readWorkflowFile(file: File): Promise<unknown> {
   const parse = (text: string): unknown => { try { return JSON.parse(text.replace(/^\uFEFF/u, "")); } catch { throw new NoWorkflow(); } };

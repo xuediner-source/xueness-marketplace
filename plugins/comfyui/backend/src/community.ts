@@ -7,6 +7,8 @@ import { Kept, type Answer, type Told } from "./kept.ts";
 import type { Base, SourceId } from "./lora-types.ts";
 import type { Store } from "./store.ts";
 import { readTemplates, type Template } from "./templates.ts";
+import { isShared, readShared, SHARED, type SharedFlows } from "./shared-flows.ts";
+import { ownIdeas, readIdeas, type Ideas } from "./suggest.ts";
 import { ComfyError, isDict, type Dict } from "./types.ts";
 
 type Language = "zh" | "en";
@@ -46,6 +48,8 @@ async function hubBases(fetcher: typeof fetch, signal: AbortSignal): Promise<Ans
 
 /** The library's own repository, and a mirror of it for places where GitHub is slow or blocked. */
 const LIBRARIES = ["https://raw.githubusercontent.com/Comfy-Org/workflow_templates/main/templates/", "https://cdn.jsdelivr.net/gh/Comfy-Org/workflow_templates@main/templates/"] as const;
+/** The studio's own list of workflows worth trying, as it is in its repository now. */
+const IDEAS = ["https://raw.githubusercontent.com/xuediner-source/xueness-marketplace/main/plugins/comfyui/backend/assets/workflows.json", "https://cdn.jsdelivr.net/gh/xuediner-source/xueness-marketplace@main/plugins/comfyui/backend/assets/workflows.json"] as const;
 const isTemplates = (value: unknown): value is Template[] => Array.isArray(value) && value.length > 0 && value.every((row) => isDict(row) && typeof row.name === "string" && typeof row.task === "string" && Array.isArray(row.models));
 
 export class Community {
@@ -53,6 +57,8 @@ export class Community {
   private readonly civitai: Kept<Base[]>;
   private readonly hub: Kept<Base[]>;
   private readonly lists: Readonly<Record<Language, Kept<Template[]>>>;
+  private readonly shared: Kept<SharedFlows>;
+  private readonly worth: Kept<Dict>;
 
   constructor(store: Store, fetcher: typeof fetch) {
     this.fetcher = fetcher;
@@ -66,6 +72,12 @@ export class Community {
       return { value, tag: found.tag };
     }, isTemplates);
     this.lists = { zh: list("zh"), en: list("en") };
+    this.shared = new Kept(store, "workflows", HOURS, async (signal) => ({ value: readShared((await json(fetcher, SHARED, signal))!.body) }), isShared);
+    this.worth = new Kept(store, "ideas", HOURS, async (signal) => {
+      let failure: unknown;
+      for (const url of IDEAS) try { const { body } = (await json(this.fetcher, url, AbortSignal.any([signal, AbortSignal.timeout(8000)])))!; if (isDict(body) && readIdeas(body)) return { value: body }; } catch (error) { failure = error; }
+      throw failure ?? new Error("nothing usable");
+    }, (value): value is Dict => readIdeas(value) !== null);
   }
   /** One after the other, so that the mirror is only used when it is needed. */
   private async page(file: string, signal: AbortSignal, tag = ""): Promise<{ body: unknown; tag: string } | null> {
@@ -78,6 +90,15 @@ export class Community {
   bases(source: SourceId, again = false): Promise<Told<Base[]> | null> { return (source === "civitai" ? this.civitai : this.hub).get(again); }
   /** The library's list as it is online; only pictures and video, and only what runs without a paid service. */
   templates(language: Language, again = false): Promise<Told<Template[]> | null> { return this.lists[language].get(again); }
+
+  /** Workflows shared on Civitai this month. */
+  workflows(again = false): Promise<Told<SharedFlows> | null> { return this.shared.get(again); }
+  /** The newer of the list that came along and the one online. Nobody waits for the site: what it says counts from the next look on. */
+  ideas(): Ideas {
+    const own = ownIdeas(), last = this.worth.known(), newer = last && readIdeas(last);
+    void this.worth.get().catch(() => null);
+    return newer && newer.revision > own.revision ? newer : own;
+  }
 
   /** One workflow of the library as it is online. */
   async template(name: string): Promise<unknown> {

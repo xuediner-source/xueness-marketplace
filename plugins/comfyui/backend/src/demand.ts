@@ -39,7 +39,7 @@ const SHARED_PART = 0.75;
 const BORROWED = 3;
 const MEGAPIXEL = 1024 * 1024, SMALL_CLIP = 832 * 480;
 /** Long clips are enlarged a stretch at a time, as long as fits; a short one has to. */
-const STRETCH = 9;
+export const STRETCH = 9;
 
 /** Billions of numbers in a model file, from its size and the precision its name gives. */
 function billions(id: FileId): number {
@@ -55,19 +55,31 @@ function canvas(recipe: Recipe, params: Params): { pixels: number; rounds: numbe
 }
 const passes = (recipe: Recipe, params: Params): number => recipe.passes?.(params) ?? (recipe.params.steps ? params.steps * (recipe.params.cfg && params.cfg > 1 ? 2 : 1) : 1);
 
+/** Room to work in (GB) and tokens to look at, for so many pixels and frames at once. `seen`: pictures looked at the whole time, the canvas among them. */
+function canvasLoad(family: string, pixels: number, frames: number, batch: number, seen: number): { work: number; tokens: number } {
+  const { memory } = facts(family), stretches = Math.floor((frames - 1) / memory.time) + 1;
+  return { work: pixels / memory.space ** 2 * stretches * batch * seen * 0.02 * memory.factor * 1.048576 / 1000, tokens: pixels / memory.patch ** 2 * (memory.space === 1 ? 1 : stretches) * seen };
+}
+/** Every token looks at every other one, which makes long clips much slower than their size says. */
+const effortOf = (size: number, tokens: number, passes: number, rounds: number): number => size * tokens * (1 + tokens / 16_000) * passes * rounds / 1000;
+
+/** The same estimate for one sampling stage of any workflow; `tiles` of `pixels` each are drawn one after another. */
+export function stageDemand(family: string, file: FileId, encoders: readonly FileId[], { pixels, frames, batch, passes, tiles, seen }: { pixels: number; frames: number; batch: number; passes: number; tiles: number; seen: number }): Demand {
+  const main = MODEL_FILES[file]!.bytes / GB, encoder = encoders.reduce((sum, id) => sum + MODEL_FILES[id]!.bytes / GB, 0), { work, tokens } = canvasLoad(family, pixels, frames, batch, seen);
+  return { main, text: encoder, work, whole: main + work + RESERVE, least: work + RESERVE + Math.min(2, main * 0.1), ram: Math.max(main, encoder) + 3, effort: effortOf(Math.max(0.1, billions(file)), tokens, passes, tiles) };
+}
+
 export function demandOf(recipe: Recipe, params: Params = defaults(recipe), files: readonly FileId[] = recipeFiles(recipe, params)): Demand {
-  const { memory } = facts(recipe.family), rows = files.map((id) => MODEL_FILES[id]!), size = (folders: readonly string[]): number[] => rows.filter((row) => folders.includes(row.folder)).map((row) => row.bytes / GB);
+  const rows = files.map((id) => MODEL_FILES[id]!), size = (folders: readonly string[]): number[] => rows.filter((row) => folders.includes(row.folder)).map((row) => row.bytes / GB);
   // Models that take turns are swapped, so the larger one counts.
   const main = Math.max(0, ...size(["diffusion_models", "checkpoints"])), encoder = size(["text_encoders"]).reduce((sum, each) => sum + each, 0);
-  const { pixels, rounds, frames } = canvas(recipe, params), stretches = Math.floor((frames - 1) / memory.time) + 1;
+  const { pixels, rounds, frames } = canvas(recipe, params);
   // An edit looks at the given pictures the whole time, so they count like the canvas.
   const seen = recipe.task === "edit" ? 1 + Math.max(1, params.images.length) : 1;
-  const work = pixels / memory.space ** 2 * stretches * params.batch * seen * 0.02 * memory.factor * 1.048576 / 1000;
-  const tokens = pixels / memory.patch ** 2 * (memory.space === 1 ? 1 : stretches) * seen, drawing = files.filter((id) => ["diffusion_models", "checkpoints"].includes(MODEL_FILES[id]!.folder));
+  const { work, tokens } = canvasLoad(recipe.family, pixels, frames, params.batch, seen), drawing = files.filter((id) => ["diffusion_models", "checkpoints"].includes(MODEL_FILES[id]!.folder));
   return {
     main, text: encoder, work, whole: main + work + RESERVE, least: work + RESERVE + Math.min(2, main * 0.1), ram: Math.max(main, encoder) + 3,
-    // Every token looks at every other one, which makes long clips much slower than their size says.
-    effort: Math.max(0.1, ...drawing.map(billions)) * tokens * (1 + tokens / 16_000) * passes(recipe, params) * rounds / 1000,
+    effort: effortOf(Math.max(0.1, ...drawing.map(billions)), tokens, passes(recipe, params), rounds),
   };
 }
 

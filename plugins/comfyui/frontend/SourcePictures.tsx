@@ -9,9 +9,9 @@ import { Button, IconButton, Notice, useAction } from "./ui";
 
 const PICTURES = "image/png,image/jpeg,image/webp", VIDEOS = "video/mp4,video/quicktime,video/webm";
 
-export function SourcePictures({ recipe, task }: { recipe: Recipe | null; task: Task }) {
+export function SourcePictures({ recipe, task, slots }: { recipe: Recipe | null; task: Task; /** How many a workflow of the user's own takes. */ slots?: { pictures: number; video: boolean } }) {
   const { l } = useTr(), { status } = useStudio(), { params, task: chosen } = useMemory(), act = useAction(), input = useRef<HTMLInputElement>(null), last = useRef<HTMLInputElement>(null), [over, setOver] = useState(false), [painting, setPainting] = useState(false);
-  const images = params.images ?? [], takesVideo = recipe?.takes.video === true, most = chosen === null ? 4 : recipe?.pictures?.max ?? 0, on = status.engine.state === "running", room = takesVideo ? 1 : most;
+  const images = params.images ?? [], takesVideo = slots ? slots.video : recipe?.takes.video === true, most = slots ? slots.pictures : chosen === null ? 4 : recipe?.pictures?.max ?? 0, on = status.engine.state === "running", room = takesVideo ? 1 : most;
 
   const add = (files: readonly File[]): void => {
     const wanted = files.filter((file) => takesVideo ? file.type.startsWith("video/") : file.type.startsWith("image/")).slice(0, room);
@@ -46,7 +46,7 @@ export function SourcePictures({ recipe, task }: { recipe: Recipe | null; task: 
     {recipe?.takes.lastImage && images[0] && (params.lastImage ? <figure><img src={inputUrl(params.lastImage)} alt={l("最后一帧", "Last frame")} /><figcaption>{l("最后一帧", "Last frame")}</figcaption><IconButton label={l("拿掉最后一帧", "Remove the last frame")} onClick={() => remember((now) => ({ params: { ...now.params, lastImage: "" } }))}><X size={13} aria-hidden="true" /></IconButton></figure>
       : <Button kind="quiet" icon={<ImagePlus size={14} aria-hidden="true" />} disabled={!on} onClick={() => last.current?.click()}>{l("加上最后一帧", "Add a last frame")}</Button>)}
     {(takesVideo ? !params.video : images.length < room) && <button type="button" className="xn-cu-sources__add" disabled={!on} onClick={() => input.current?.click()}>
-      {takesVideo ? <Video size={16} aria-hidden="true" /> : <ImagePlus size={16} aria-hidden="true" />}<span>{act.busy ? l("正在放进去…", "Adding…") : takesVideo ? l("放一段视频", "Add a video") : images.length ? l("再加一张", "Add another") : task === "t2i" && chosen === null ? l("放图片（可不放）", "Add a picture (optional)") : l("放一张图片", "Add a picture")}</span><small>{l("拖进来、粘贴，或点这里选", "Drop, paste or click")}</small>
+      {takesVideo ? <Video size={16} aria-hidden="true" /> : <ImagePlus size={16} aria-hidden="true" />}<span>{act.busy ? l("正在放进去…", "Adding…") : takesVideo ? l("放一段视频", "Add a video") : images.length ? l("再加一张", "Add another") : task === "t2i" && chosen === null && !slots ? l("放图片（可不放）", "Add a picture (optional)") : l("放一张图片", "Add a picture")}</span><small>{l("拖进来、粘贴，或点这里选", "Drop, paste or click")}</small>
     </button>}
     <input ref={input} type="file" hidden accept={takesVideo ? VIDEOS : PICTURES} multiple={room > 1} onChange={(event) => { add([...event.target.files ?? []]); event.target.value = ""; }} />
     <input ref={last} type="file" hidden accept={PICTURES} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void act.run("upload", async (signal) => { const { name } = await upload(file, signal); remember((now) => ({ params: { ...now.params, lastImage: name } })); }); }} />

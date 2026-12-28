@@ -34,6 +34,8 @@ export class Kept<T> {
     }
     return this.saved;
   }
+  /** What was read last, without asking anybody. */
+  known(): T | null { return this.last()?.value ?? null; }
   /** Null only when the site has never answered. `again`: ask now, however new the list is. */
   async get(again = false): Promise<Told<T> | null> {
     const last = this.last();

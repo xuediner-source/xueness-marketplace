@@ -37,6 +37,8 @@ export interface LoraCard {
   files: { key: string; name: string }[];
   /** Said by the source or read from its words. Adult ones never reach the list. */
   flags: { adult: boolean; person: boolean; minor: boolean };
+  /** How the site rates its sample pictures, where it does. Mature: its page has some for grown-ups; those of this version are not explicit. */
+  rating?: "everyone" | "mature";
   /** The source's own malware scan. */
   scan: "clean" | "danger" | "unknown";
   /** The source only hands the file to signed-in accounts. */

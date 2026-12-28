@@ -262,7 +262,7 @@ export class LoraMarket {
       this.studio.requireEnabled();
       const known = this.studio.textModels().find((row) => row.providerId === model.providerId && (model.model === null || row.model === model.model));
       review.model = known ? known.name || known.model : model.model ?? model.providerId;
-      const verdict = await judge({ card, facts, target: target.name, findings, measured, language }, (messages, most) => this.studio.ask(messages, most, model));
+      const verdict = await judge({ card, facts, target: target.name, findings, measured, language }, (messages, most, about) => this.studio.ask(messages, most, model, about));
       review.outcome = verdict.outcome;
       if (verdict.outcome === "none") review.cause = verdict.cause; else { review.summary = verdict.summary; review.reasons = verdict.reasons; }
       if (review.outcome === "reject") this.notes.reject(ids, null, model);
