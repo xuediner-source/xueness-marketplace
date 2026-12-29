@@ -29,9 +29,19 @@ const APPS: readonly (readonly string[])[] = [
   ["命令提示符", "Command Prompt", "cmd"], ["终端", "Terminal", "Windows Terminal"], ["Word", "Microsoft Word", "文字处理"], ["Excel", "Microsoft Excel", "表格软件"], ["PowerPoint", "Microsoft PowerPoint", "幻灯片", "ppt"], ["Outlook", "Outlook (classic)", "Outlook (new)"], ["Visual Studio Code", "vscode", "vs code", "vs"],
   ["微信", "WeChat", "Weixin"], ["企业微信", "WXWork", "WeCom"], ["QQ", "腾讯QQ"], ["钉钉", "DingTalk"], ["飞书", "Feishu", "Lark"], ["腾讯会议", "Tencent Meeting", "VooV Meeting", "WeMeet"], ["网易云音乐", "NetEase Cloud Music", "CloudMusic", "网易云"], ["QQ音乐", "QQMusic"], ["酷狗音乐", "KuGou"], ["WPS Office", "wps"], ["百度网盘", "BaiduNetdisk"], ["迅雷", "Thunder"], ["Microsoft Teams", "teams"], ["Telegram", "Telegram Desktop", "电报"],
 ];
+/** The same on a Mac: its own programs by both names, and what stands there for the ones only Windows has. */
+const MAC_APPS: readonly { names: readonly string[]; also?: readonly string[] }[] = [
+  { names: ["文本编辑", "TextEdit"], also: ["记事本", "Notepad", "写字板"] }, { names: ["备忘录", "Notes"], also: ["笔记"] }, { names: ["访达", "Finder"], also: ["文件资源管理器", "File Explorer", "资源管理器", "我的电脑", "此电脑", "文件管理器"] },
+  { names: ["系统设置", "System Settings"], also: ["设置", "Settings", "电脑设置", "控制面板", "Control Panel", "系统偏好设置"] }, { names: ["活动监视器", "Activity Monitor"], also: ["任务管理器", "Task Manager"] }, { names: ["终端", "Terminal"], also: ["命令提示符", "Command Prompt", "cmd"] },
+  { names: ["App Store"], also: ["应用商店", "Microsoft Store"] }, { names: ["截屏", "Screenshot"], also: ["截图工具", "Snipping Tool", "截图"] }, { names: ["便笺", "Stickies"], also: ["便签", "Sticky Notes"] }, { names: ["QuickTime Player"], also: ["媒体播放器", "Media Player"] },
+  { names: ["语音备忘录", "Voice Memos"], also: ["录音机", "Sound Recorder", "Voice Recorder"] }, { names: ["计算器", "Calculator"] }, { names: ["照片", "Photos"], also: ["相册"] }, { names: ["预览", "Preview"] }, { names: ["提醒事项", "Reminders"], also: ["提醒"] }, { names: ["邮件", "Mail"], also: ["邮箱"] },
+  { names: ["信息", "Messages"], also: ["短信"] }, { names: ["音乐", "Music"] }, { names: ["日历", "Calendar"] }, { names: ["时钟", "Clock"], also: ["闹钟"] }, { names: ["地图", "Maps"] }, { names: ["天气", "Weather"] }, { names: ["通讯录", "Contacts"] }, { names: ["快捷指令", "Shortcuts"] },
+];
 const plain = (text: string): string => strip(text).toLowerCase().normalize("NFKC").replace(/\s+/g, " ").replace(/^(?:一个|一下|那个|这个|我的)/u, "").replace(/(?:的)?(?:官网|网站|网页版?|首页|主页|app|应用|软件|程序)$/u, "") || strip(text).toLowerCase();
 const siteOf = new Map(SITES.flatMap(([link, names]) => names.map((name) => [plain(name), link] as const))), appOf = new Map<string, readonly string[]>();
 for (const names of APPS) for (const name of names) if (!appOf.has(plain(name))) appOf.set(plain(name), names);
+
+const macAppOf = new Map(MAC_APPS.flatMap(({ names, also = [] }) => [...names, ...also].map((name) => [plain(name), names] as const)));
 
 export const isAnyBrowser = (name: string): boolean => BROWSER.has(strip(name).toLowerCase().normalize("NFKC"));
 export const siteLink = (name: string): string | null => siteOf.get(plain(name)) ?? null;
@@ -47,7 +57,7 @@ export function targetsOf(name: string, { platform, browser }: { platform: strin
   const site = siteLink(said);
   if (site && (!APP_TOO.has(plain(said)) || /网页|网站|官网|首页|主页/u.test(said))) return [{ name: site, kind: "link" }];
   add(said, "app");
-  for (const known of appOf.get(plain(said)) ?? []) add(known, "app");
+  for (const known of (platform === "darwin" ? macAppOf.get(plain(said)) : undefined) ?? appOf.get(plain(said)) ?? []) add(known, "app");
   if (site) add(site, "link");
   return out;
 }

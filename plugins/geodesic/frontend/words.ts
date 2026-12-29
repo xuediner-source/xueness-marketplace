@@ -13,11 +13,11 @@ const KEYS: Record<string, [string, string]> = {
   space: ["空格", "Space"], tab: ["Tab", "Tab"], up: ["↑", "↑"], down: ["↓", "↓"], left: ["←", "←"], right: ["→", "→"], pageup: ["上一页键", "Page Up"], pagedown: ["下一页键", "Page Down"], home: ["Home", "Home"], end: ["End", "End"],
 };
 const ALIASES: Record<string, string> = { ctrl: "control", alt: "option", win: "cmd", enter: "return", esc: "escape", backspace: "delete", del: "forwarddelete" };
+const MAC_KEYS: Record<string, string> = { cmd: "⌘", option: "⌥", control: "⌃", delete: "⌫" };
 export function keyNames(combo: string, l: L, mac = false): string {
   return combo.split("+").map((part) => {
     const name = ALIASES[part.trim().toLowerCase()] ?? part.trim().toLowerCase();
-    if (mac && name === "cmd") return "⌘";
-    if (mac && name === "option") return "⌥";
+    if (mac && MAC_KEYS[name]) return MAC_KEYS[name];
     return KEYS[name] ? l(...KEYS[name]) : name.length === 1 ? name.toUpperCase() : name.replace(/^f(\d+)$/, "F$1");
   }).join(" + ");
 }
