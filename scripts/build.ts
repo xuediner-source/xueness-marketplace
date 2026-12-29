@@ -8,7 +8,9 @@
  *               checked against the manifests here.
  * --only        comma-separated or repeated plugin id(s) to rebuild; preserves
  *               existing pins.json entries for all other plugins so local builds
- *               succeed even without other plugins' upstream vendor binaries.
+ *               succeed even without other plugins' upstream vendor binaries. With --sign, the
+ *               index keeps what it lists of all other plugins, no more and no less: releasing
+ *               one plugin never publishes another one's waiting package.
  * --write-core  copy the new pins into the checkout's kernel
  *               (ts/packages/kernel/src/optional-packages.json), which is what
  *               makes a core build trust these exact packages.
@@ -233,9 +235,11 @@ async function writeSignedIndex(current: Record<string, IndexEntry>): Promise<vo
     return Array.isArray(rows) && rows.includes(version);
   };
   const artifacts: IndexEntry[] = [];
+  const releasing = [...only ?? []].map((id) => `${String(readJson(join(REPO, "plugins", id, "backend/manifest.json")).installPackage)}-`);
   for (const name of readdirSync(packages).filter((item) => item.endsWith(".json.gz")).sort()) {
     const url = URL_BASE + name, kept = known.get(url);
     if (kept) { artifacts.push(kept); continue; }
+    if (only && !releasing.some((prefix) => name.startsWith(prefix))) { process.stdout.write(`not listed, not named in --only: ${name}\n`); continue; }
     const pin = fresh.get(url);
     if (pin) { artifacts.push({ ...pin, minHost: minHost(pin.id) }); continue; }
     // A released package this index has not listed yet: read it once.

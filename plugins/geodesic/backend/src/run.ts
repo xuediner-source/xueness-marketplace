@@ -10,7 +10,7 @@ import { type Command, describeCommand, type Element, elementName, GUIDE_VERBS, 
 import { explain, Gate, isBrowserApp, type Scene, type Verdict } from "./gate.ts";
 import { isAnyBrowser, type Target, targetsOf } from "./names.ts";
 import { MAX_LINES_PER_TURN, type Mode, systemPrompt, turnMessage } from "./prompt.ts";
-import { elementsAt, fingerprint, focusOf, readScreen, tableOf, whereabouts, withPicture } from "./screen.ts";
+import { elementsAt, fingerprint, focusOf, readScreen, tableOf, unseenPage, whereabouts, withPicture } from "./screen.ts";
 import { MAX_OUTPUT, type Sight, spaceOf } from "./sight.ts";
 import { type Desktop, type Dict, GeodesicError, type HostPorts, isDict, type ModelChoice, type Picture, programOf, type Screen } from "./types.ts";
 
@@ -205,11 +205,18 @@ export class Run {
     }
     this.dirty = false; this.big = false; this.caret = null;
     // A window that cannot be pictured is still worked by the names of its controls.
-    const picture = this.how !== "names" ? await desktop.picture({ windowId: screen.window.id }, signal).catch((error: unknown) => { if (signal.aborted) throw error; return null; }) : null;
+    const picture = this.how !== "names" ? await desktop.picture({ windowId: screen.window.id }, signal).catch((error: unknown) => { if (signal.aborted) throw error; this.blinded(error); return null; }) : null;
     this.screen = withPicture(screen, picture);
     this.timing = { look: Math.round(performance.now() - started), firstLine: null, reply: null };
     this.ports.changed();
     return this.screen;
+  }
+  /** macOS gives no pictures without its permission. The person is told, once, and the work goes on by the names of the controls. */
+  private blinded(error: unknown): void {
+    if (codeOf(error) !== "os_cua_screen_permission" || this.how === "names") return;
+    this.how = "names";
+    this.row({ kind: "problem", text: "没有屏幕录制权限，看不到画面，先只按控件的名字来做。要让它看画面：到「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」允许 Xueness，再重新打开 Xueness。",
+      detail: "Screen recording is not allowed, so there is no picture; it goes on by the names of the controls. To let it see: allow Xueness under System Settings > Privacy & Security > Screen & System Audio Recording, then reopen Xueness." });
   }
   /** Reads the window again. The model still points in the picture it was given. */
   private async look(): Promise<Screen> {
@@ -264,7 +271,7 @@ export class Run {
   private scene(command: Command, screen: Screen): Scene {
     const { args, verb } = command, at = (x: number, y: number): Element[] => elementsAt(screen, x * screen.scaleX, y * screen.scaleY);
     const targets = args.element ? [args.element as Element] : verb === "drag" ? [...at(args.x1, args.y1), ...at(args.x2, args.y2)] : typeof args.x === "number" ? at(args.x, args.y) : this.pointer && (verb === "release" || verb === "hold") ? at(...this.pointer) : [];
-    return { request: [this.options.request, ...this.said].join("\n"), app: screen.window.exe || screen.window.app, windows: this.ports.desktop.platform !== "darwin", screen: screen.elements, targets, focus: this.caret ?? focusOf(screen) };
+    return { request: [this.options.request, ...this.said].join("\n"), app: screen.window.exe || screen.window.app, windows: this.ports.desktop.platform !== "darwin", screen: screen.elements, targets, focus: this.caret ?? focusOf(screen), ...(unseenPage(screen, this.ports.desktop.platform) ? { unseen: true } : {}) };
   }
 
   /** One line. False ends the turn. */

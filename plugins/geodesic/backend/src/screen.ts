@@ -1,5 +1,6 @@
 /** Reads the window in front: its picture, its controls with numbers, and which of them lies at a point. */
 import { inBox, isPassword, kindOf } from "./asks.ts";
+import { isBrowserApp } from "./gate.ts";
 import { type Element, type Elements, elementName, elementRole, quote } from "./lines.ts";
 import { head } from "./pytext.ts";
 import { type Desktop, GeodesicError, type Look, type Node, type Picture, type Screen, type Win } from "./types.ts";
@@ -140,8 +141,15 @@ export function elementsAt(screen: Screen, x: number, y: number): Element[] {
   }
   // Without boxes only a point right at the middle of something is known to be on it.
   const near = screen.elements.filter((el) => el.point && Math.abs(el.point.x - x) <= 6 && Math.abs(el.point.y - y) <= 6);
-  return near.length === 1 ? near : [];
+  if (near.length === 1) return near;
+  // A reader that gives nothing but middles (macOS before Xueness 0.2.15): whatever the point may be on counts, so that a
+  // press a little off the middle of "Pay" is still a press on "Pay".
+  return screen.elements.some((el) => el.box) ? [] : screen.elements.filter((el) => el.point && kindOf(el) !== "text" && Math.abs(el.point.x - x) <= REACH_X && Math.abs(el.point.y - y) <= REACH_Y);
 }
+/** Half of a wide button, and of a tall one. */
+const REACH_X = 120, REACH_Y = 24;
+/** A browser whose page nobody could read, only its own bars: nothing is known of what a point in it is on. */
+export const unseenPage = (screen: Pick<Screen, "window" | "elements">, platform: string): boolean => platform === "darwin" && isBrowserApp(screen.window.exe || screen.window.app) && !screen.elements.some((el) => el.page);
 export const focusOf = (screen: Screen): Element | null => {
   const all = screen.elements.filter((el) => el.focused), inner = all.filter((el) => !["window", "pane", "group"].includes(elementRole(el)));
   return inner.at(-1) ?? null;

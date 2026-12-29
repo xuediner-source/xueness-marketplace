@@ -34,6 +34,8 @@ export interface Scene {
   focus: Element | null;
   /** The whole screen could not be read, or is older than the last thing that changed it. */
   blind?: boolean;
+  /** A page is open and none of it could be read: whatever is pressed there may be anything. */
+  unseen?: boolean;
 }
 
 const CHORDS = ["cmd", "control", "option"], MODIFIERS = new Set([...CHORDS, "shift", "fn"]);
@@ -144,6 +146,8 @@ export class Gate {
       return ALLOW;
     }
     if (scene.blind || !el) return ask("unknown-focus");
+    // Older hosts on macOS do not say that a field is one for a password. Without a name either, nobody knows what it is.
+    if (!scene.windows && !el.box && kindOf(el) === "field" && !elementNames(el).length) return ask("unknown-focus", describeElement(el));
     const power = elementPower(el, scene.screen, scene.app, scene.windows);
     if (power) return this.power(power, el, scene);
     if (kindOf(el) === "press" && /\s/.test(text)) return ask("unknown-focus", describeElement(el));
@@ -200,7 +204,7 @@ export class Gate {
   private press(verb: string, scene: Scene): Verdict {
     const draws = verb === "drag" || verb === "hold" || verb === "release";
     if (draws && aboutSigning(scene.request)) return ask("signature");
-    if (!scene.targets.length || scene.blind) return scene.blind || risky(scene.request) ? ask("unknown-target") : ALLOW;
+    if (!scene.targets.length || scene.blind) return scene.blind || scene.unseen || risky(scene.request) ? ask("unknown-target") : ALLOW;
     if (draws && scene.targets.some((el) => elementNames(el).some((name) => namesBin(name, true)))) return ask("deletes", describeElement(scene.targets.at(-1)!));
     return this.lands(scene.targets, scene, ["click", "double", "el_press"].includes(verb));
   }
@@ -214,7 +218,7 @@ export class Gate {
       if (emptiesBinAt(el, scene.screen, scene.app, scene.request)) return ask("deletes", describeElement(el));
       const what = riskyTarget(el, scene.screen);
       if (what) return ask("risky", what);
-      if (!elementNames(el).length && risky(scene.request)) return ask("unknown-target", describeElement(el));
+      if (!elementNames(el).length && (risky(scene.request) || scene.unseen)) return ask("unknown-target", describeElement(el));
     }
     return ALLOW;
   }
