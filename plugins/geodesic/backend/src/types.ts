@@ -35,7 +35,9 @@ export interface Desktop {
   problem(): { code: string; message: string } | null;
   windows(signal?: AbortSignal): Promise<Win[]>;
   look(windowId: string, signal?: AbortSignal): Promise<Look>;
-  picture(options: { windowId: string; region?: { x: number; y: number; width: number; height: number } }, signal?: AbortSignal): Promise<Picture>;
+  /** The screens there are; absent on a host that only shows windows. */
+  displays?(signal?: AbortSignal): Promise<Display[]>;
+  picture(options: { windowId?: string; displayId?: string; region?: { x: number; y: number; width: number; height: number } }, signal?: AbortSignal): Promise<Picture>;
   input(action: Dict, signal?: AbortSignal): Promise<Dict>;
   open(app: string, signal?: AbortSignal): Promise<{ name: string; windows: Win[] }>;
   /** Opens an https or mailto link, or one of the person's folders, with the program that belongs to it. */
@@ -67,6 +69,9 @@ export interface HostPorts {
 }
 export interface GeodesicOptions extends HostPorts { stateDir: string; enabled(): boolean; installed(): boolean }
 
+/** A screen, in the same points as the frames of the windows. */
+export interface Display { id: string; bounds: { x: number; y: number; w: number; h: number }; primary?: boolean }
+
 /** What the model is shown this turn, and what the gate looks things up in. */
 export interface Screen {
   window: Win;
@@ -76,6 +81,10 @@ export interface Screen {
   truncated: boolean;
   /** Size of the picture, and how many points of the window one of its pixels is. */
   width: number; height: number; scaleX: number; scaleY: number;
+  /** Where the picture's corner lies, in points of the window: not at its own corner when the picture shows the whole screen. */
+  originX: number; originY: number;
+  /** The screen the picture shows all of; null for a picture of the window alone. */
+  display: Display | null;
   picture: Picture | null;
   others: readonly Win[];
   at: number;

@@ -10,9 +10,9 @@ import { type Command, describeCommand, type Element, elementName, GUIDE_VERBS, 
 import { explain, Gate, isBrowserApp, type Scene, type Verdict } from "./gate.ts";
 import { isAnyBrowser, type Target, targetsOf } from "./names.ts";
 import { MAX_LINES_PER_TURN, type Mode, systemPrompt, turnMessage } from "./prompt.ts";
-import { elementsAt, fingerprint, focusOf, readScreen, tableOf, unseenPage, whereabouts, withPicture } from "./screen.ts";
+import { displayOf, elementsAt, fingerprint, focusOf, readScreen, seenWindows, tableOf, toPicture, toWindow, unseenPage, whereabouts, windowAt, withPicture } from "./screen.ts";
 import { MAX_OUTPUT, type Sight, spaceOf } from "./sight.ts";
-import { type Desktop, type Dict, GeodesicError, type HostPorts, isDict, type ModelChoice, type Picture, programOf, type Screen } from "./types.ts";
+import { type Desktop, type Dict, type Display, GeodesicError, type HostPorts, isDict, type ModelChoice, type Picture, programOf, type Screen, type Win } from "./types.ts";
 
 export type LineState = "running" | "done" | "failed" | "asking" | "refused" | "declined" | "skipped";
 export interface LogRow { id: number; at: number; kind: "line" | "say" | "answer" | "you" | "problem"; text: string; what?: string; state?: LineState; why?: Verdict["why"]; detail?: string; turn: number }
@@ -31,7 +31,7 @@ export interface RunPorts {
   primed: Set<string>;
   confirm(question: Question, signal: AbortSignal): Promise<boolean>;
 }
-export interface RunOptions { request: string; mode: Mode; model: ModelChoice | null; /** How this model is shown the window; for a new one that takes a request of its own. */ sight(signal: AbortSignal): Promise<Sight>; maxTurns: number; /** The bot that asked for it, not the person. */ by?: string; window: string | null; before: readonly string[]; instant?: readonly string[] }
+export interface RunOptions { request: string; mode: Mode; model: ModelChoice | null; /** How this model is shown the window; for a new one that takes a request of its own. */ sight(signal: AbortSignal): Promise<Sight>; maxTurns: number; /** The bot that asked for it, not the person. */ by?: string; window: string | null; /** The model sees the whole screen and may go from window to window. */ whole?: boolean; before: readonly string[]; instant?: readonly string[] }
 
 const SETTLE_MS = 90, STILL_MS = 160, STILL_TRIES = 12, MAX_LINES = MAX_LINES_PER_TURN + 4, MAX_STUCK = 2, MAX_STUCK_MOVING = 4, MAX_EMPTY = 2, MAX_REFUSED = 3, MAX_SAME_PLACE = 6, HOLD_MS = 20_000;
 /** Carried out again only when something else has changed meanwhile. A button may be meant to be pressed twice, so it gets one more try. */
@@ -205,11 +205,19 @@ export class Run {
     }
     this.dirty = false; this.big = false; this.caret = null;
     // A window that cannot be pictured is still worked by the names of its controls.
-    const picture = this.how !== "names" ? await desktop.picture({ windowId: screen.window.id }, signal).catch((error: unknown) => { if (signal.aborted) throw error; this.blinded(error); return null; }) : null;
-    this.screen = withPicture(screen, picture);
+    const failed = (error: unknown): null => { if (signal.aborted) throw error; this.blinded(error); return null; };
+    let display = this.how !== "names" ? await this.display(screen.window.id ? screen.window : null) : null, picture = display ? await desktop.picture({ displayId: display.id }, signal).catch(failed) : null;
+    if (!picture) { display = null; picture = this.how !== "names" && screen.window.id ? await desktop.picture({ windowId: screen.window.id }, signal).catch(failed) : null; }
+    this.screen = withPicture(screen, picture, display);
     this.timing = { look: Math.round(performance.now() - started), firstLine: null, reply: null };
     this.ports.changed();
     return this.screen;
+  }
+  /** The screen the work is on; null where only the window is looked at. */
+  private async display(window: Win | null): Promise<Display | null> {
+    const { desktop } = this.ports;
+    if (!this.options.whole || !desktop.displays) return null;
+    try { return displayOf(await desktop.displays(this.control.signal), window); } catch (error) { if (this.stopped) throw error; return null; }
   }
   /** macOS gives no pictures without its permission. The person is told, once, and the work goes on by the names of the controls. */
   private blinded(error: unknown): void {
@@ -220,7 +228,7 @@ export class Run {
   }
   /** Reads the window again. The model still points in the picture it was given. */
   private async look(): Promise<Screen> {
-    const { signal } = this.control, read = (wanted: string | null): Promise<Screen> => readScreen(this.ports.desktop, { wanted, follow: this.follow, signal });
+    const { signal } = this.control, read = (wanted: string | null): Promise<Screen> => readScreen(this.ports.desktop, { wanted, follow: this.follow, signal, ...(this.options.whole ? { empty: () => this.display(null) } : {}) });
     let screen: Screen;
     try { screen = await read(this.wanted); } catch (error) {
       // The window closed or changed under us: whatever is in front now is where things go on.
@@ -228,7 +236,8 @@ export class Run {
       this.wanted = null; screen = await read(null);
     }
     this.wanted = screen.dialogOf ?? screen.window.id;
-    this.screen = this.screen?.window.id === screen.window.id ? withPicture(screen, this.screen.picture) : screen;
+    const old = this.screen;
+    this.screen = old && (old.display || old.window.id === screen.window.id) ? withPicture(screen, old.picture, old.display) : screen;
     return this.screen;
   }
 
@@ -242,7 +251,7 @@ export class Run {
     let ended = false, wake: () => void = () => {}, broken: unknown = null;
     const signal = AbortSignal.any([this.control.signal, stop.signal, cut.signal]);
     cut.signal.addEventListener("abort", () => wake(), { once: true });
-    const asking = this.ports.ask!(model, [{ role: "system", content: systemPrompt({ mode, platform: this.ports.desktop.platform, space, picture: shown }) }, message], { signal, maxOutputTokens: MAX_OUTPUT, onText: (text) => { queue.push(...parser.feed(text)); wake(); } })
+    const asking = this.ports.ask!(model, [{ role: "system", content: systemPrompt({ mode, platform: this.ports.desktop.platform, space, picture: shown, whole: screen.display !== null }) }, message], { signal, maxOutputTokens: MAX_OUTPUT, onText: (text) => { queue.push(...parser.feed(text)); wake(); } })
       .then(() => { queue.push(...parser.flush()); }, (error: unknown) => { if (!stop.signal.aborted && !cut.signal.aborted) broken = error; }).finally(() => { ended = true; this.timing.reply = Math.round(performance.now() - started); wake(); });
     let lines = 0, acted = 0, spoke = "", looked = false;
     try {
@@ -269,7 +278,7 @@ export class Run {
   }
 
   private scene(command: Command, screen: Screen): Scene {
-    const { args, verb } = command, at = (x: number, y: number): Element[] => elementsAt(screen, x * screen.scaleX, y * screen.scaleY);
+    const { args, verb } = command, at = (x: number, y: number): Element[] => { const point = toWindow(screen, x, y); return elementsAt(screen, point.x, point.y); };
     const targets = args.element ? [args.element as Element] : verb === "drag" ? [...at(args.x1, args.y1), ...at(args.x2, args.y2)] : typeof args.x === "number" ? at(args.x, args.y) : this.pointer && (verb === "release" || verb === "hold") ? at(...this.pointer) : [];
     return { request: [this.options.request, ...this.said].join("\n"), app: screen.window.exe || screen.window.app, windows: this.ports.desktop.platform !== "darwin", screen: screen.elements, targets, focus: this.caret ?? focusOf(screen), ...(unseenPage(screen, this.ports.desktop.platform) ? { unseen: true } : {}) };
   }
@@ -300,7 +309,9 @@ export class Run {
     const { x, y, w, h } = command.args, screen = this.screen!;
     if (this.how === "names" || !screen.picture) { this.feedback.push("inspect needs a screenshot"); return true; }
     const region = { x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)), width: Math.max(1, Math.round(Math.min(w, screen.width - x))), height: Math.max(1, Math.round(Math.min(h, screen.height - y))) };
-    const seen: Picture | null = await this.ports.desktop.picture({ windowId: screen.window.id, region }, this.control.signal).catch(() => null);
+    // The part is cut out of the window or the screen itself, in its own points.
+    const part = { x: Math.round(region.x * screen.scaleX), y: Math.round(region.y * screen.scaleY), width: Math.max(1, Math.round(region.width * screen.scaleX)), height: Math.max(1, Math.round(region.height * screen.scaleY)) };
+    const seen: Picture | null = await this.ports.desktop.picture({ ...(screen.display ? { displayId: screen.display.id } : { windowId: screen.window.id }), region: part }, this.control.signal).catch(() => null);
     this.row({ kind: "line", text: command.raw, state: seen ? "done" : "failed" });
     if (seen) this.zoom = { base64: seen.pngBase64, what: `x ${region.x} to ${region.x + region.width}, y ${region.y} to ${region.y + region.height}` }; else this.feedback.push("that region could not be read");
     return false;
@@ -310,8 +321,9 @@ export class Run {
     if (command.verb === "clear") this.marks.length = 0;
     else {
       const el = command.args.element as Element | undefined, { element: _element, table: _table, ...args } = command.args;
+      const onto = (x: number, y: number, w: number, h: number): { onto: { x: number; y: number; w: number; h: number } } => { const from = toPicture(this.screen!, x, y), to = toPicture(this.screen!, x + w, y + h); return { onto: { x: from.x, y: from.y, w: to.x - from.x, h: to.y - from.y } }; }, point = el?.point ? toPicture(this.screen!, el.point.x, el.point.y) : null;
       // A mark on an element is drawn where the element is.
-      this.marks.push({ verb: command.verb.replace(/^el_/, ""), args: { ...args, ...(el?.box ? { onto: { x: el.box.x / this.screen!.scaleX, y: el.box.y / this.screen!.scaleY, w: el.box.w / this.screen!.scaleX, h: el.box.h / this.screen!.scaleY } } : el?.point ? { onto: { x: el.point.x / this.screen!.scaleX - 12, y: el.point.y / this.screen!.scaleY - 12, w: 24, h: 24 } } : {}) } });
+      this.marks.push({ verb: command.verb.replace(/^el_/, ""), args: { ...args, ...(el?.box ? onto(el.box.x, el.box.y, el.box.w, el.box.h) : point ? { onto: { x: point.x - 12, y: point.y - 12, w: 24, h: 24 } } : {}) } });
       if (this.marks.length > 24) this.marks.shift();
     }
     this.ports.changed();
@@ -328,9 +340,12 @@ export class Run {
       const pictured = screen.window.id;
       screen = await this.look();
       const el = command.args.element as Element | undefined;
-      if (screen.window.id !== pictured && ("x" in command.args || "x1" in command.args)) return this.lost(command);
+      if (screen.window.id !== pictured && !screen.display && ("x" in command.args || "x1" in command.args)) return this.lost(command);
       if (el) { const now = sameElement(el, screen); if (!now) return this.lost(command); command.args.element = now; }
     }
+    const there = await this.reach(command, screen);
+    if (!there) return false;
+    screen = there;
     const key = command.verb === "open" ? `open ${String(command.args.text).trim().toLowerCase()}` : `${command.verb} ${describeCommand(command)}`, idle = this.idle.get(key);
     if (idle && (idle.print === ALWAYS || !this.dirty && idle.print === fingerprint(screen) && idle.times >= STEADY[command.verb]!)) return this.again(command, key, idle.print === ALWAYS);
     const targets = command.verb === "open" ? await this.targets(command) : [], said = String(command.args.text ?? "");
@@ -345,6 +360,23 @@ export class Run {
       if (row.state === "done" && targets.length && String(command.args.text).toLowerCase() !== said.trim().toLowerCase()) { row.detail = `as:${command.args.text as string}`; this.ran.push(`${this.ran.pop()!} (it is ${quote(String(command.args.text))})`); }
       return went === "on";
     }
+  }
+  /**
+   * On a picture of the whole screen a point may lie in another window. The work goes on there: its controls are read before
+   * the line is judged, so that a press on "Pay" is one in every window. Null: no window is there.
+   */
+  private async reach(command: Command, screen: Screen): Promise<Screen | null> {
+    const { args } = command, x = args.x ?? args.x1, y = args.y ?? args.y1;
+    if (!screen.display || args.element || typeof x !== "number" || typeof y !== "number" || this.gate.mouse) return screen;
+    const point = toWindow(screen, x, y), { bounds } = screen.window, windows = seenWindows(await this.ports.desktop.windows(this.control.signal)), under = windowAt(windows, point.x + bounds.x, point.y + bounds.y);
+    if (under?.id === screen.window.id && screen.window.id) return screen;
+    if (!under) {
+      this.failed = true; this.row({ kind: "line", text: command.raw, state: "refused", detail: "no-window" });
+      this.feedback.push(`not run: ${command.raw}: no window is there. The taskbar, the Dock and the desktop take no clicks; open or switch to an app with open "Name"`);
+      return null;
+    }
+    this.wanted = under.id; this.follow = false;
+    return this.look();
   }
   /** What a name said for `open` may mean here. */
   private async targets(command: Command): Promise<Target[]> {

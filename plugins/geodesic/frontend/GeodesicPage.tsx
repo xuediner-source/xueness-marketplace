@@ -1,6 +1,6 @@
 /** Geodesic's page: the window being worked, what is done in it, the question that needs an answer, and the line to say what is wanted. */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowUp, Mic, Settings2, Square } from "lucide-react";
+import { ArrowUp, Mic, Settings2, Square, X } from "lucide-react";
 import { EmptyState } from "@xueness/host";
 import { api, said, useView, type Mode, type Model, type Settings, type Sight, type View, type Win } from "./api";
 import { Course } from "./Course";
@@ -34,9 +34,14 @@ function sightWords({ sight, tested }: View, l: L): string {
   const why = { person: l("你选的", "you chose this"), known: l("这类模型就是这样写坐标的", "this family of models writes places that way"), blind: l("这个模型看不了图", "this model takes no pictures"), test: l(`试过：五个色块指中 ${tested?.hits ?? 0} 个`, `tried: it hit ${tested?.hits ?? 0} of five squares`) }[sight.by];
   return l(`现在：${how}。${why}。`, `Now: ${how}. ${why[0]!.toUpperCase()}${why.slice(1)}.`);
 }
-function Options({ view, l, save, retry, onOpenModels }: { view: View; l: L; save(patch: Partial<Settings> & { sight?: Sight | null }): void; retry(): Promise<void>; onOpenModels?: () => void }) {
+function Options({ view, l, windows, window, look, choose, save, retry, onOpenModels }: { view: View; l: L; windows: readonly Win[]; window: string; look(): void; choose(window: string): void; save(patch: Partial<Settings> & { sight?: Sight | null }): void; retry(): Promise<void>; onOpenModels?: () => void }) {
   const { settings, model, models, sight } = view, blind = sight?.how === "names", [trying, setTrying] = useState(false);
+  const all = view.canSeeAll === true && settings.scope !== "window" && !blind;
   return <div className="xn-geo-options" id="xn-geo-options">
+    <label><span>{l("看哪里", "Where it looks")}</span><select value={window || (all ? "screen" : "window")} onFocus={look} onChange={(event) => { const next = event.target.value; if (next === "screen" || next === "window") { choose(""); save({ scope: next }); } else choose(next); }}>
+      {view.canSeeAll === true && <option value="screen" disabled={blind}>{l("整个屏幕", "The whole screen")}</option>}<option value="window">{l("只看眼前的窗口", "Only the window in front")}</option>
+      {windows.length > 0 && <optgroup label={l("只看这一个窗口", "Only this window")}>{windows.map((row) => <option key={row.id} value={row.id}>{row.title || row.app}</option>)}</optgroup>}</select></label>
+    <p>{all && !window ? l("屏幕上看得到的东西都会发给模型，开着的聊天和邮件也在里面。它可以从一个窗口做到另一个窗口。", "Everything that can be seen on the screen goes to the model, open chats and mail included. It can go from one window to another.") : l("只有这个窗口会发给模型，它也只在这里动手；打开别的程序时会跟过去。", "Only this window goes to the model, and it works only there; it follows when another app is opened.")}</p>
     <label><span>{l("用哪个模型", "Model")}</span><select value={model ? keyOf(model) : ""} onChange={(event) => { const [providerId, name] = JSON.parse(event.target.value) as [string, string | null]; save({ model: { providerId, model: name } }); }}>
       {models.map((row) => <option key={keyOf(row)} value={keyOf(row)}>{row.name}{row.image === false ? l("（看不了图）", " (no pictures)") : ""}</option>)}</select></label>
     <label><span>{l("怎么给它看窗口", "How it is shown the window")}</span><select value={sight?.by === "person" ? sight.how : ""} disabled={!model || model.image === false} onChange={(event) => save({ sight: (event.target.value || null) as Sight | null })}>
@@ -77,7 +82,7 @@ export function GeodesicPage({ onOpenModels, onOpenPlugins, liveVoice }: Geodesi
   /** Said aloud: it goes out as it is, also while something is under way. What could not be sent is kept in the line. */
   const spoken = (words: string): void => { setTrouble(null); api.run(words, mode, window || null).then(accept, (cause: unknown) => { setText((old) => [old.trim(), words].filter(Boolean).join(" ")); fail(cause); }); };
   const save = (patch: Partial<Settings> & { sight?: Sight | null }): void => { api.settings(patch).then(accept, fail); };
-  const examples: [string, Mode][] = [[l("在这个网页里找到联系方式，念给我听", "Find the contact details on this page and tell me"), "do"], [l("把这个窗口里的表格按日期排好", "Sort the table in this window by date"), "do"], [l("向下滚动", "Scroll down"), "do"], [l("怎么把这个文档另存为 PDF？", "How do I save this document as a PDF?"), "show"]];
+  const examples: [string, Mode][] = [[l("打开浏览器，找到这家店的联系方式", "Open the browser and find this shop's contact details"), "do"], [l("把这个窗口里的表格按日期排好", "Sort the table in this window by date"), "do"], [l("向下滚动", "Scroll down"), "do"], [l("怎么把这个文档另存为 PDF？", "How do I save this document as a PDF?"), "show"]];
   return <div className="xn-geo">
     <div className="xn-geo-main">
       {view.problem && <div className="xn-geo-notice" role="status"><p>{problemWords(view.problem.code, view.problem.message, l)}</p>{view.problem.code === "os_cua_off" && onOpenPlugins && <button type="button" className="xn-geo-btn" onClick={onOpenPlugins}>{l("去插件管理", "Open the plugin manager")}</button>}</div>}
@@ -87,19 +92,21 @@ export function GeodesicPage({ onOpenModels, onOpenPlugins, liveVoice }: Geodesi
         <Stage run={run} l={l} />
         {run || view.past.length > 0 ? <Course run={run} past={view.past} l={l} mac={mac} onAgain={(request) => { setText(request); box.current?.focus(); }} /> : null}
       </div>
-      {!run && <div className="xn-geo-hello"><h2>{l("要在眼前的窗口里做什么？", "What should be done in the window in front of you?")}</h2>
-        <p>{l("说一句话，它就在那个窗口里点、按、输入。付款、发送、删除、登录之前一定先问你，密码由你自己输。", "Say it in a sentence and it clicks, presses and types there. It asks before every payment, sending, deletion and sign-in, and you type passwords yourself.")}{view.shortcut && l(` 在别的窗口里按 ${view.shortcut} 就能叫出这里。`, ` ${view.shortcut} brings this page up from any window.`)}</p>
+      {!run && <div className="xn-geo-hello"><h2>{l("要在屏幕上做什么？", "What should be done on your screen?")}</h2>
+        <p>{l("说一句话，它就替你点、按、输入，不用先选窗口。付款、发送、删除、登录之前一定先问你，密码由你自己输。", "Say it in a sentence and it clicks, presses and types for you; no window has to be chosen first. It asks before every payment, sending, deletion and sign-in, and you type passwords yourself.")}</p>
+        {view.shortcut && !view.canSeeAll && <p>{l(`在别的窗口里按 ${view.shortcut} 就能叫出这里。`, `${view.shortcut} brings this page up from any window.`)}</p>}
+        {view.shortcut && view.canSeeAll && <p>{l(`在任何地方都能叫它：按住 ${view.shortcut} 说话，松开就做；点一下，就一直听着，再点一下才停。`, `Call it from anywhere: hold ${view.shortcut} and speak, let go and it is done; press it once and it keeps listening until you press it again.`)}</p>}
         <ul>{examples.map(([example, kind]) => <li key={example}><button type="button" onClick={() => { setText(example); setMode(kind); box.current?.focus(); }}>{example}</button></li>)}</ul></div>}
     </div>
     <div className="xn-geo-foot">
       {run?.question && <Asked key={run.question.id} view={view} l={l} accept={accept} fail={fail} />}
-      {options && <Options view={view} l={l} save={save} retry={() => api.sight().then(accept, fail)} {...(onOpenModels ? { onOpenModels } : {})} />}
+      {options && <Options view={view} l={l} windows={windows} window={window} look={look} choose={setWindow} save={save} retry={() => api.sight().then(accept, fail)} {...(onOpenModels ? { onOpenModels } : {})} />}
       <form className="xn-geo-bar" onSubmit={send} data-busy={busy || undefined}>
         <textarea ref={box} rows={1} value={text} maxLength={4000} disabled={!!view.problem} aria-label={busy ? l("补充一句", "Add a word") : l("要做什么", "What to do")} placeholder={busy ? l("补充一句，它会照着改", "Add a word; it takes it from there") : mode === "show" ? l("问一个操作上的问题", "Ask how something is done") : l("说要做什么", "Say what to do")}
           onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isTrusted && event.key !== "Process" && event.key !== "Unidentified") dictating.current = false; if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) send(event); }} />
         <div className="xn-geo-bar__row">
           <div className="xn-geo-choice" role="radiogroup" aria-label={l("怎么帮", "How to help")}>{([["do", l("替我做", "Do it")], ["show", l("教我", "Teach me")]] as const).map(([id, name]) => <button key={id} type="button" role="radio" aria-checked={mode === id} disabled={busy} onClick={() => setMode(id)}>{name}</button>)}</div>
-          <select className="xn-geo-window" value={window} disabled={busy || !!view.problem} aria-label={l("在哪个窗口", "In which window")} onFocus={look} onChange={(event) => setWindow(event.target.value)}><option value="">{l("眼前的窗口", "The window in front")}</option>{windows.map((row) => <option key={row.id} value={row.id}>{row.title || row.app}</option>)}</select>
+          {window && <button type="button" className="xn-geo-only" disabled={busy} title={l("不再只看这一个窗口", "No longer only this window")} onClick={() => setWindow("")}><span>{l("只看：", "Only: ")}{(({ title, app }) => title || app)(windows.find((row) => row.id === window) ?? { title: "", app: "" })}</span><X size={13} aria-hidden="true" /></button>}
           <span className="xn-geo-bar__gap" />
           <button type="button" className="xn-geo-icon" aria-expanded={options} aria-controls="xn-geo-options" title={view.model ? l(`模型：${view.model.name}`, `Model: ${view.model.name}`) : l("设置", "Settings")} aria-label={l("设置", "Settings")} onClick={() => setOptions(!options)}><Settings2 size={16} aria-hidden="true" /></button>
           {liveVoice ? !view.problem && liveVoice({ label: l("实时语音：打开以后直接说，不用再点", "Live voice: switch it on and just speak"), disabled: !ready, onText: spoken, ...(view.platform === "win32" ? { instead: { label: l("先用 Windows 听写", "Use Windows dictation"), run: dictate } } : {}), ...(busy ? { onSpeaking: (on: boolean) => { api.listen(on).then(accept, () => undefined); } } : {}) }) : view.platform === "win32" && !view.problem && <button type="button" className="xn-geo-icon" title={l("用 Windows 的语音输入说出来", "Say it with Windows voice typing")} aria-label={l("语音输入", "Voice typing")} onClick={dictate}><Mic size={16} aria-hidden="true" /></button>}

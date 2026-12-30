@@ -10,16 +10,16 @@ export interface LogRow { id: number; at: number; kind: "line" | "say" | "answer
 export interface Question { id: number; line: string; why?: string; what: string; app: string; window: string; at: number }
 export interface Box { x: number; y: number; w: number; h: number }
 export interface Mark { verb: string; args: Record<string, unknown> & { onto?: Box } }
-export interface Shot { window: { id: string; title: string; app: string }; dialog: boolean; width: number; height: number; elements: number; picture: boolean; at: number }
+export interface Shot { window: { id: string; title: string; app: string }; dialog: boolean; /** The picture is of the whole screen. */ whole?: boolean; width: number; height: number; elements: number; picture: boolean; at: number }
 export interface Run {
   request: string; mode: Mode; phase: Phase; turn: number; maxTurns: number; startedAt: number; log: LogRow[]; question: Question | null; outcome: { ending: Ending; text: string; line?: string; times?: number; refused?: boolean; missing?: boolean; circling?: boolean } | null; by: string | null; listening: boolean;
   marks: Mark[]; timing: { look: number; firstLine: number | null; reply: number | null }; screen: Shot | null;
 }
 export interface Model { providerId: string; model: string | null; name: string; source?: string; image: boolean | null }
 export type Sight = "names" | "pixels" | "grid";
-export interface Settings { model: { providerId: string; model: string | null } | null; pictures: "auto" | "on" | "off"; maxTurns: number; welcomed: boolean }
+export interface Settings { model: { providerId: string; model: string | null } | null; pictures: "auto" | "on" | "off"; maxTurns: number; /** Everything on the screen, or only the window in front. */ scope?: "screen" | "window"; welcomed: boolean }
 export interface Past { id: string; at: number; request: string; mode: Mode; ending: Ending; text: string; turns: number; seconds: number; by?: string }
-export interface View { sight: { how: Sight; by: "person" | "test" | "known" | "blind" } | null; tested: { how: Sight; hits: number; at: number } | null; revision: number; settings: Settings; problem: { code: string; message: string } | null; platform: string; shortcut: string | null; canAsk: boolean; models: Model[]; model: Model | null; run: Run | null; past: Past[] }
+export interface View { sight: { how: Sight; by: "person" | "test" | "known" | "blind" } | null; tested: { how: Sight; hits: number; at: number } | null; revision: number; settings: Settings; problem: { code: string; message: string } | null; platform: string; shortcut: string | null; canAsk: boolean; /** This app can show the whole screen. */ canSeeAll?: boolean; models: Model[]; model: Model | null; run: Run | null; past: Past[] }
 export interface Win { id: string; title: string; app: string; focused: boolean }
 
 const BASE = "/api/geodesic/";

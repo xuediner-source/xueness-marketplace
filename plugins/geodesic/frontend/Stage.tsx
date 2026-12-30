@@ -40,7 +40,7 @@ export function Stage({ run, l }: { run: Run | null; l: L }) {
   return <figure className="xn-geo-stage">
     <figcaption><strong title={shot.window.title}>{shot.window.title || shot.window.app}</strong><span>{shot.window.app}{shot.dialog ? l(" · 对话框", " · a dialog") : ""}</span>{busy && <em role="status">{phaseWords(run.phase, l)}</em>}</figcaption>
     <div className="xn-geo-stage__view" data-busy={busy || undefined}>
-      {shot.picture && broken !== shot.at ? <img src={api.picture(shot)} width={shot.width} height={shot.height} alt={l("正在操作的窗口", "The window being worked")} draggable={false} onError={() => setBroken(shot.at)} />
+      {shot.picture && broken !== shot.at ? <img src={api.picture(shot)} width={shot.width} height={shot.height} alt={shot.whole ? l("正在操作的屏幕", "The screen being worked") : l("正在操作的窗口", "The window being worked")} draggable={false} onError={() => setBroken(shot.at)} />
         : <div className="xn-geo-stage__blind"><Figure stops={run.turn} of={Math.max(6, run.turn)} moving={busy} /><p>{l(`这个窗口没有画面可看，正按里面 ${shot.elements} 个控件的名字操作。`, `There is no picture of this window; it is worked by the names of its ${shot.elements} controls.`)}</p></div>}
       {shot.picture && run.marks.length > 0 && <svg className="xn-geo-stage__marks" viewBox={`0 0 ${shot.width} ${shot.height}`} aria-hidden="true">{run.marks.map((mark, i) => <Shape key={i} mark={mark} size={size} />)}</svg>}
     </div>
