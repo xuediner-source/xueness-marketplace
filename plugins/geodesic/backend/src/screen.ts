@@ -3,7 +3,7 @@ import { inBox, isPassword, kindOf } from "./asks.ts";
 import { isBrowserApp } from "./gate.ts";
 import { type Element, type Elements, elementName, elementRole, quote } from "./lines.ts";
 import { head } from "./pytext.ts";
-import { type Desktop, GeodesicError, type Look, type Node, type Picture, type Screen, type Win } from "./types.ts";
+import { type Desktop, type Display, GeodesicError, type Look, type Node, type Picture, type Screen, type Win } from "./types.ts";
 
 const DIALOG_ROLES = new Set(["window", "dialog", "sheet", "alert", "popover"]);
 const DIALOG_CHARS = 300;
@@ -72,7 +72,7 @@ const isBox = ({ window, nodes }: Look): boolean => nodes.length <= 40 && window
 export function screenOf(look: Look, picture: Picture | null, windows: readonly Win[], owner: Win | null = null): Screen {
   const { window } = look;
   return withPicture({
-    window, dialogOf: owner?.id ?? null, elements: elementsOf(look, owner || isBox(look) ? window.title.trim() || "dialog" : ""), truncated: look.truncated, width: 1, height: 1, scaleX: 1, scaleY: 1,
+    window, dialogOf: owner?.id ?? null, elements: elementsOf(look, owner || isBox(look) ? window.title.trim() || "dialog" : ""), truncated: look.truncated, width: 1, height: 1, scaleX: 1, scaleY: 1, originX: 0, originY: 0, display: null,
     picture: null, others: windows.filter((win) => win.id !== window.id && !win.minimized), at: Date.now(),
   }, picture);
 }
@@ -83,16 +83,38 @@ export function chooseWindow(windows: readonly Win[], wanted: string | null): Wi
   return open.find((win) => win.id === wanted) ?? open.find((win) => win.focused) ?? open[0] ?? null;
 }
 
-/** The same screen with its picture; the model points in the picture's pixels. */
-export function withPicture(screen: Screen, picture: Picture | null): Screen {
-  const seen = useful(picture), { bounds } = screen.window, width = seen?.width ?? Math.max(1, bounds.w), height = seen?.height ?? Math.max(1, bounds.h);
-  return { ...screen, width, height, scaleX: (seen?.bounds?.w ?? bounds.w) / width, scaleY: (seen?.bounds?.h ?? bounds.h) / height, picture: seen };
+/** Windows of the system that nobody sees: the input method of Windows lies over the whole screen, in front of everything. */
+const UNSEEN = new Set(["textinputhost", "windowsinputexperience"]);
+export const seenWindows = (windows: readonly Win[]): Win[] => windows.filter((win) => !UNSEEN.has((win.exe || win.app).replace(/\.exe$/i, "").replace(/\s+/g, "").toLowerCase()));
+/** The window at a point of the screen; the list goes from the front to the back. */
+export const windowAt = (windows: readonly Win[], x: number, y: number): Win | null => windows.find(({ minimized, bounds: b }) => !minimized && x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h) ?? null;
+/** The screen that shows most of the window. */
+export function displayOf(displays: readonly Display[], window: Win | null): Display | null {
+  const share = ({ bounds: d }: Display): number => { if (!window) return 0; const b = window.bounds; return Math.max(0, Math.min(b.x + b.w, d.x + d.w) - Math.max(b.x, d.x)) * Math.max(0, Math.min(b.y + b.h, d.y + d.h) - Math.max(b.y, d.y)); };
+  const best = [...displays].sort((a, b) => share(b) - share(a))[0];
+  return best && share(best) > 0 ? best : displays.find((one) => one.primary) ?? displays[0] ?? null;
+}
+/** A place in the picture, in points of the window, and back. */
+export const toWindow = (screen: Screen, x: number, y: number): { x: number; y: number } => ({ x: x * screen.scaleX + screen.originX, y: y * screen.scaleY + screen.originY });
+export const toPicture = (screen: Screen, x: number, y: number): { x: number; y: number } => ({ x: (x - screen.originX) / screen.scaleX, y: (y - screen.originY) / screen.scaleY });
+
+/** The same screen with its picture; the model points in the picture's pixels. `display`: the picture shows all of that screen. */
+export function withPicture(screen: Screen, picture: Picture | null, display: Display | null = null): Screen {
+  const seen = useful(picture), { bounds } = screen.window;
+  if (seen && display) {
+    const shown = seen.bounds ?? display.bounds;
+    return { ...screen, width: seen.width, height: seen.height, scaleX: shown.w / seen.width, scaleY: shown.h / seen.height, originX: shown.x - bounds.x, originY: shown.y - bounds.y, display, picture: seen };
+  }
+  const width = seen?.width ?? Math.max(1, bounds.w), height = seen?.height ?? Math.max(1, bounds.h);
+  return { ...screen, width, height, scaleX: (seen?.bounds?.w ?? bounds.w) / width, scaleY: (seen?.bounds?.h ?? bounds.h) / height, originX: 0, originY: 0, display: null, picture: seen };
 }
 
-export interface ReadOptions { wanted?: string | null; /** Whatever came to the front is where things go on: a link's new window, the dialog of another program. */ follow?: boolean; signal?: AbortSignal }
-export async function readScreen(desktop: Desktop, { wanted = null, follow = false, signal }: ReadOptions): Promise<Screen> {
-  const windows = await desktop.windows(signal), front = windows.find((win) => win.focused && !win.minimized)?.id ?? null;
+export interface ReadOptions { wanted?: string | null; /** Whatever came to the front is where things go on: a link's new window, the dialog of another program. */ follow?: boolean; /** Nothing is open: this screen is looked at all the same. */ empty?: () => Promise<Display | null>; signal?: AbortSignal }
+export async function readScreen(desktop: Desktop, { wanted = null, follow = false, empty, signal }: ReadOptions): Promise<Screen> {
+  const windows = seenWindows(await desktop.windows(signal)), front = windows.find((win) => win.focused && !win.minimized)?.id ?? null;
   const window = chooseWindow(windows, follow ? front ?? wanted : wanted ?? front);
+  const bare = window ? null : await empty?.();
+  if (bare) return screenOf({ window: { id: "", title: "", app: "the desktop", bounds: bare.bounds, focused: false }, nodes: [], truncated: false }, null, windows);
   if (!window) throw new GeodesicError(409, "no_window", "没有打开的窗口可以操作", "There is no open window to work in");
   let look = await desktop.look(window.id, signal), owner: Win | null = null;
   if (look.dialog && look.dialog.id !== window.id) { owner = look.window; look = await desktop.look(look.dialog.id, signal); }

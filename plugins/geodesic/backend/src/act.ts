@@ -2,6 +2,7 @@
 import { elementName, describeElement, type Command, type Element } from "./lines.ts";
 import { plannerLink } from "./links.ts";
 import type { Gate } from "./gate.ts";
+import { toWindow } from "./screen.ts";
 import { type Desktop, type Dict, GeodesicError, type Screen } from "./types.ts";
 
 const KEY: Readonly<Record<string, string>> = { return: "enter", delete: "backspace", forwarddelete: "delete", escape: "escape", capslock: "" };
@@ -29,8 +30,9 @@ export interface Done { /** The next look goes to this window. */ window?: strin
 const words = (outcome: Dict): Dict => (typeof outcome.after === "object" && outcome.after !== null ? outcome.after : {}) as Dict;
 
 export async function perform(desktop: Desktop, command: Command, screen: Screen, gate: Gate, signal: AbortSignal): Promise<Done> {
-  const { verb, args } = command, windowId = screen.window.id, at = (x: number, y: number): { x: number; y: number } => ({ x: Math.max(0, Math.round(x * screen.scaleX)), y: Math.max(0, Math.round(y * screen.scaleY)) });
+  const { verb, args } = command, windowId = screen.window.id, at = (x: number, y: number): { x: number; y: number } => { const point = toWindow(screen, x, y); return { x: Math.max(0, Math.round(point.x)), y: Math.max(0, Math.round(point.y)) }; };
   const send = async (action: Dict): Promise<Dict> => {
+    if (!windowId) return fail("no_window", "没有打开的窗口", "No window is open here; open an app first");
     await desktop.enter("act");
     try { return await desktop.input({ windowId, ...action }, signal); } finally { desktop.leave("act"); }
   };

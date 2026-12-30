@@ -17,7 +17,7 @@ Xueness does not ship these plugins. When a user chooses one in the marketplace,
 | [返回模型监测](plugins/model_monitor) `model_monitor` | 被动比较请求的型号与响应中报告的型号，不额外发送探测请求；两个型号画成上下两条光谱，不同的部分亮出来 |
 | [酒馆](plugins/tavern) `tavern` | SillyTavern 兼容的角色卡、世界书、预设与人设；专用面板，对话以角色扮演模式运行 |
 | [ComfyUI 画室](plugins/comfyui) `comfyui` | 在自己的电脑上画图、做视频：文本模型写提示词、选工作流、连节点，本机的 ComfyUI 生成。按显卡为每种任务推荐模型，带节点图、队列、作品、官方模板和教程。LoRA 市场实时连着 Civitai、Hugging Face 和魔搭，不限题材（含成人/NSFW），安装前只查病毒与代码注入，模型也能自主搜索安装；可以用自己的图片练 LoRA（交给本机的 ai-toolkit 或 ComfyUI），也能把一张图反推成提示词。提示词按本地图像模型转写处理、不自行淡化或加审查负面词；可选「MOSS 一采 → 释放显存 → Krea 2 二采」两段接力。随包的模型目录只是起点，由 `plugins/comfyui/scripts/build-catalog.ts` 生成。ComfyUI 是独立程序，不含其代码 |
-| [测地线](plugins/geodesic) `geodesic` | 说一句话，它就在你眼前的窗口里点、按、输入，浏览器里也行，或者在画面上教你点哪里。付款、发送、删除、登录之前一定先问，从不输入密码。可以直接说话吩咐，中途改口。以 freefall（MIT）为基础移植，由 Xueness 自己维护 |
+| [测地线](plugins/geodesic) `geodesic` | 说一句话，它就在你的屏幕上点、按、输入，浏览器里也行，或者在画面上教你点哪里。看整个屏幕和屏幕下方的说话条要 0.2.14 之后的 Xueness，旧版里它只看眼前的窗口。付款、发送、删除、登录之前一定先问，从不输入密码。可以直接说话吩咐，中途改口。以 freefall（MIT）为基础移植，由 Xueness 自己维护 |
 | [系综](plugins/ensemble) `ensemble` | 自己的一组机器人，每个管一件事，各有说明、记忆、技能、定时任务和权限，在普通的 Xueness 对话里工作，要你同意的事会停下来等；打开开关以后可以请测地线替你操作屏幕。以 OpenBot（MIT）公开的部分为基础移植，由 Xueness 自己维护 |
 
 ## 目录 · Layout

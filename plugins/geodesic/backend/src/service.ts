@@ -6,7 +6,7 @@ import { InstantError, match, plan } from "./instant.ts";
 import type { Mode } from "./prompt.ts";
 import { type Outcome, type Question, Run } from "./run.ts";
 import { known, type Seen, type Sight, test as testSight, type Tested } from "./sight.ts";
-import { chooseWindow } from "./screen.ts";
+import { chooseWindow, seenWindows } from "./screen.ts";
 import { type Desktop, type Dict, GeodesicError, type GeodesicOptions, isDict, type ModelChoice, type ModelRow, programOf } from "./types.ts";
 
 export interface Settings {
@@ -18,11 +18,13 @@ export interface Settings {
   /** What a model hit when it was tested. */
   tests: Record<string, Tested>;
   maxTurns: number;
+  /** Everything on the screen, or only the window in front. */
+  scope: "screen" | "window";
   /** The first-use words were read. */
   welcomed: boolean;
 }
 export interface Past { id: string; at: number; request: string; mode: Mode; ending: Outcome["ending"]; text: string; turns: number; seconds: number; /** The bot that asked for it. */ by?: string }
-const DEFAULTS: Settings = { model: null, pictures: "auto", sights: {}, tests: {}, maxTurns: 30, welcomed: false }, HOWS: readonly Sight[] = ["names", "pixels", "grid"], MOST_KEPT = 60;
+const DEFAULTS: Settings = { model: null, pictures: "auto", sights: {}, tests: {}, maxTurns: 30, scope: "screen", welcomed: false }, HOWS: readonly Sight[] = ["names", "pixels", "grid"], MOST_KEPT = 60;
 export const keyOf = (model: ModelChoice): string => `${model.providerId}/${model.model ?? ""}`;
 const KEEP = 60, WAIT_MS = 5 * 60_000, LIVE_MS = 20_000, MAX_REQUEST = 4000;
 
@@ -35,7 +37,7 @@ const table = <T>(value: unknown, whole: (row: unknown) => boolean): Record<stri
 function readSettings(value: unknown): Settings {
   const row = isDict(value) ? value : {}, turns = Number(row.maxTurns);
   return { model: readChoice(row.model), pictures: row.pictures === "on" || row.pictures === "off" ? row.pictures : "auto",
-    sights: table<Sight>(row.sights, (how) => HOWS.includes(how as Sight)), tests: table<Tested>(row.tests, (entry) => isDict(entry) && HOWS.includes(entry.how as Sight) && typeof entry.hits === "number" && typeof entry.at === "number"), maxTurns: Number.isInteger(turns) && turns >= 3 && turns <= 100 ? turns : DEFAULTS.maxTurns, welcomed: row.welcomed === true };
+    sights: table<Sight>(row.sights, (how) => HOWS.includes(how as Sight)), tests: table<Tested>(row.tests, (entry) => isDict(entry) && HOWS.includes(entry.how as Sight) && typeof entry.hits === "number" && typeof entry.at === "number"), maxTurns: Number.isInteger(turns) && turns >= 3 && turns <= 100 ? turns : DEFAULTS.maxTurns, scope: row.scope === "window" ? "window" : "screen", welcomed: row.welcomed === true };
 }
 function readPast(value: unknown): Past[] {
   return (Array.isArray(value) ? value : []).filter((row): row is Past => isDict(row) && typeof row.id === "string" && typeof row.request === "string" && typeof row.at === "number" && typeof row.ending === "string").slice(-KEEP);
@@ -108,9 +110,9 @@ export class Geodesic {
   view(): Dict {
     const { problem, desktop } = this.desk(), run = this.run, chosen = this.chosen(), models = this.models();
     return {
-      revision: this.revision, settings: this.settings, problem, platform: desktop?.platform ?? process.platform, shortcut: desktop?.shortcut?.() ?? null, canAsk: !!this.options.ask, models, model: chosen, sight: chosen ? this.sightOf(chosen) : null, tested: chosen ? this.settings.tests[keyOf(chosen)] ?? null : null,
+      revision: this.revision, settings: this.settings, problem, platform: desktop?.platform ?? process.platform, shortcut: desktop?.shortcut?.() ?? null, canAsk: !!this.options.ask, canSeeAll: !!desktop?.displays, models, model: chosen, sight: chosen ? this.sightOf(chosen) : null, tested: chosen ? this.settings.tests[keyOf(chosen)] ?? null : null,
       run: run ? { request: run.options.request, by: run.options.by ?? null, mode: run.options.mode, phase: run.phase, listening: run.listening, turn: run.turn, maxTurns: run.options.maxTurns, startedAt: run.startedAt, log: run.log, question: run.question, outcome: run.outcome, marks: run.marks, timing: run.timing,
-        screen: run.screen ? { window: { id: run.screen.window.id, title: run.screen.window.title, app: programOf(run.screen.window) }, dialog: !!run.screen.dialogOf, width: run.screen.width, height: run.screen.height, elements: run.screen.elements.length, picture: !!run.screen.picture, at: run.screen.at } : null } : null,
+        screen: run.screen ? { window: { id: run.screen.window.id, title: run.screen.window.title, app: programOf(run.screen.window) }, dialog: !!run.screen.dialogOf, whole: !!run.screen.display, width: run.screen.width, height: run.screen.height, elements: run.screen.elements.length, picture: !!run.screen.picture, at: run.screen.at } : null } : null,
       past: [...this.past].reverse(),
     };
   }
@@ -134,7 +136,7 @@ export class Geodesic {
   async windows(): Promise<Dict> {
     const { desktop, problem } = this.desk();
     if (!this.warm) { this.warm = true; warmGate(); }
-    return { windows: desktop && !problem ? (await desktop.windows()).filter((win) => !win.minimized).map((win) => ({ id: win.id, title: win.title, app: programOf(win), focused: win.focused })) : [] };
+    return { windows: desktop && !problem ? seenWindows(await desktop.windows()).filter((win) => !win.minimized).map((win) => ({ id: win.id, title: win.title, app: programOf(win), focused: win.focused })) : [] };
   }
 
   get busy(): boolean { return !!this.run && !this.run.outcome; }
@@ -168,12 +170,12 @@ export class Geodesic {
     }
     const { desktop, problem } = this.desk();
     if (!desktop || problem) throw new GeodesicError(409, problem?.code ?? "no_desktop", "这里控制不了电脑", problem?.message ?? "This computer cannot be worked from here");
-    const chosen = this.chosen(), window = typeof body.window === "string" && body.window.length <= 256 ? body.window : null, windows = await desktop.windows().catch(() => []), front = chooseWindow(windows, window);
+    const chosen = this.chosen(), window = typeof body.window === "string" && body.window.length <= 256 ? body.window : null, windows = seenWindows(await desktop.windows().catch(() => [])), front = chooseWindow(windows, window);
     const instant = mode === "do" ? this.instantLines(request, desktop, front) : undefined;
     if (!instant && (!this.options.ask || !chosen)) throw new GeodesicError(503, "no_model", "还没有可以用的模型，先在设置里加一个", "There is no model to use yet; add one in Settings");
     const before = this.past.slice(-3).filter((row) => Date.now() - row.at < 30 * 60_000).map((row) => `the user asked "${row.request.slice(0, 200)}" and it ended ${row.ending}${row.text ? `: ${row.text.slice(0, 300)}` : ""}`);
     const run = new Run({ desktop, ...(this.options.ask && chosen ? { ask: this.options.ask } : {}), changed: this.changed, primed: this.primed, confirm: (question, signal) => this.confirm(question, signal) },
-      { request, mode, model: chosen ? { providerId: chosen.providerId, model: chosen.model } : null, sight: async (signal) => !chosen ? "names" : this.sightOf(chosen)?.how ?? await this.tryOut(chosen, signal), ...(by ? { by } : {}), maxTurns: this.settings.maxTurns, window, before, ...(instant ? { instant } : {}) });
+      { request, mode, model: chosen ? { providerId: chosen.providerId, model: chosen.model } : null, sight: async (signal) => !chosen ? "names" : this.sightOf(chosen)?.how ?? await this.tryOut(chosen, signal), ...(by ? { by } : {}), maxTurns: this.settings.maxTurns, window, whole: this.settings.scope === "screen" && !window && !!desktop.displays, before, ...(instant ? { instant } : {}) });
     this.run = run; this.changed();
     void run.go().then((outcome) => {
       const scroll = [...run.log].reverse().find((row) => row.kind === "line" && row.state === "done" && row.text.startsWith("scroll ")), parts = scroll?.text.split(" ").map(Number);
