@@ -59,6 +59,7 @@
 .xn-geo-answer code { padding: 1px 5px; border-radius: 4px; background: var(--bg-subtle); font-family: var(--font-mono); font-size: 12px; }
 .xn-geo-end { color: var(--fg-subtle); font-weight: 600; }
 .xn-geo-end:is([data-ending="failed"], [data-ending="stuck"], [data-ending="limit"]) { color: var(--warn-fg, inherit); }
+.xn-geo-end small{display:block;margin-top:4px;font-weight:400;opacity:.72}
 .xn-geo-timing { color: var(--fg-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .xn-geo-past { margin-top: 6px; }
 .xn-geo-past > summary { width: fit-content; color: var(--fg-muted); font-size: 12.5px; cursor: pointer; }

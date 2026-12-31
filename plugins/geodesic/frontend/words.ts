@@ -35,6 +35,7 @@ export function lineWords(row: Pick<LogRow, "text" | "what">, l: L, mac = false)
   switch (verb) {
     case "press": return tail.startsWith("#") ? on ? l(`按${on}`, `Press ${on}`) : l("按一个没有名字的按钮", "Press an unnamed control") : l(`按 ${keyNames(tail, l, mac)}`, `Press ${keyNames(tail, l, mac)}`);
     case "focus": return l(`把光标放到${on || "一个输入框"}`, `Put the cursor in ${on || "a field"}`);
+    case "fill": return l(`把${on || "这一栏"}填成「${text}」`, `Fill ${on || "the field"} with "${text}"`);
     case "type": return tail.startsWith("#") && on ? l(`在${on}里输入「${text}」`, `Type "${text}" into ${on}`) : l(`输入「${text}」`, `Type "${text}"`);
     case "click": return / right/.test(tail) ? l(`右键点${on || "画面上的一处"}`, `Right-click ${on || "a place in the picture"}`) : l(`点${on || "画面上的一处"}`, `Click ${on || "a place in the picture"}`);
     case "double": return l(`双击${on || "画面上的一处"}`, `Double-click ${on || "a place in the picture"}`);
@@ -71,6 +72,7 @@ function besides(row: LogRow, l: L): string | null {
   if (detail.startsWith("as:")) { const name = detail.slice(3); return l(`其实是 ${name}`, `it is ${name}`); }
   if (detail === "unchanged") return l("做了，画面没变", "done, and nothing changed");
   if (detail === "same") return l("和刚才同一条命令，画面没变，没再做", "the same command as before and nothing had changed, so not again");
+  if (detail === "os_cua_element_changed") return l("名字刚变了，没按", "its name has just changed, so not pressed");
   if (detail === "missing") return row.state === "skipped" ? l("刚才就打不开，没再试", "it did not open before, so not again") : l("这台电脑上没有叫这个名字的", "nothing on this computer has that name");
   return detail === "said" ? l("你说了别的话，没做", "you said something else, so not done") : null;
 }

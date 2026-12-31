@@ -59,7 +59,9 @@ export interface Desktop {
 export interface ModelRow { providerId: string; model: string | null; name: string; source?: string; /** It takes pictures; null when nobody has said. */ image: boolean | null }
 export interface ModelChoice { providerId: string; model: string | null }
 export interface Message { role: "system" | "user" | "assistant"; content: string; /** PNG pictures, base64. */ images?: string[] }
-export interface AskOptions { signal: AbortSignal; maxOutputTokens: number; onText(text: string): void }
+export interface AskOptions { signal: AbortSignal; maxOutputTokens: number; /** Where the model lets one choose how long it thinks: rather short. */ quick?: boolean; onText(text: string): void }
+/** What is done this moment, for the notice on the screen; `x` and `y` are a place of the screen. */
+export interface Step { verb: "look" | "think" | "press" | "type" | "key" | "open" | "scroll" | "drag" | "wait"; name?: string; x?: number; y?: number }
 
 export interface HostPorts {
   desktop(): Desktop | null;

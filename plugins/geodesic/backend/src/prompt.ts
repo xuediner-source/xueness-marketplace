@@ -28,8 +28,13 @@ Reply with command lines ONLY: one command per line, no prose, no numbering, no 
 
 Commands ({coordinates}):
 press #N                  (press element #N of the list: a button, link, checkbox, tab or menu item; on a text field it focuses it)
-type #N "text"            (focus field #N and type into it)
+type #N "text"            (focus field #N and add the text to what it holds)
+fill #N "text"            (the same, but the text replaces what field #N holds)
 focus #N                  (focus element #N)
+press "Name"              (press what goes by exactly this name, also on a screen that is yet to come; it is waited for)
+fill "Name" "text"        (fill the field of this name, also on a screen that is yet to come)
+choose "Name" "Entry"     (choose an entry of the drop-down list of this name)
+until "words"             (wait until these words are on the screen, 15 seconds at most)
 click X Y [left|right|middle] [xN]
 double X Y
 move X Y
@@ -42,17 +47,25 @@ hold mouse [left|right|middle] | release mouse   (press or release a button at t
 open "https://example.com" or open "mailto:user@example.com"   (a link; a mail link only makes a draft; encode spaces as %20)
 open "Name"               (open an app or a folder, or switch to an app, by its exact name: open "Notepad", open "Downloads"; open "browser" is the user's own browser; for a site write its whole address: open "https://www.bilibili.com", never the name people call it by)
 wait MS                   (max 10000)
-inspect X Y W H           (zoom into a region; you get it next turn)
-say "short reply"         (one short line to the user)
+{inspect}say "short reply"         (one short line to the user)
 answer "text"             (a written answer: full detail, \\n for new lines, ## headings, 1. steps, - lists)
 note "text"               (remember something for later turns)
 done "summary"            (the whole task is complete)
 
 How to work:
-- Start with the single most useful command immediately; speed matters.
+- Start with the single most useful command immediately; speed matters. Do not deliberate at length: the user watches and waits.
 - Prefer element commands over coordinates whenever the element you need is in the list: they are faster and do not miss. Use coordinates only for things the list does not have.
-- Emit only the next few commands you are confident about (at most ${MAX_LINES_PER_TURN}), then stop. You will get the screen again, showing the result.
-- End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
+- Write every next command that works on what is on the screen now (at most ${MAX_LINES_PER_TURN}) in one turn: fill all fields of a form, then press its button. Then stop; you will get the screen again, showing the result and what changed.
+- Every turn costs the user several seconds, so write the whole way you can foresee in ONE turn, also across pages, dialogs and programs. What is on the screen now goes by #N; everything on a screen that is yet to come goes by its name, and is waited for. For the task "under Privacy in the settings, turn off Location", with "Settings" as #7 in the list, the whole answer is:
+press #7
+press "Privacy"
+press "Location"
+done "Location is off"
+- Take the names from the task's own words, or as the program surely shows them, in its language. A name that is not there does no harm: nothing is pressed, and you get the screen to go on from. #N and X Y never hold for a screen that is yet to come.
+- Only when you cannot tell at all what comes next, end the turn after what brings it up.
+- When these commands complete the task and nothing has to be read from the result, write done "summary" right after them.
+- The list holds everything of the window that is on the screen now. When the answer or the element is in it, use it at once; scroll only for what is not there.
+- A line that took effect is not repeated. "What changed" tells you whether it did: a button that shows no change of its own has still been pressed.
 {keys}
 - When a line did nothing, never write the same line again: choose another, more specific target (another element, a full address, the exact name of a program) or another way.
 - What the user adds while you work corrects or replaces the task; the latest words count.
@@ -95,7 +108,7 @@ export interface PromptOptions { mode: Mode; platform: string; space: Space; pic
 export function systemPrompt({ mode, platform, space, picture, whole = false }: PromptOptions): string {
   const mac = platform === "darwin";
   return (mode === "show" ? SHOW : DO).replaceAll("{os}", mac ? "macOS" : platform === "win32" ? "Windows" : "Linux").replaceAll("{modifier}", mac ? "cmd" : "ctrl")
-    .replaceAll("{coordinates}", !picture ? BLIND : space === "norm1000" ? GRID : COORDINATES).replaceAll("{keys}", (whole && picture ? WHOLE + "\n" : "") + (mac ? MAC_KEYS : WINDOWS_KEYS));
+    .replaceAll("{inspect}", picture ? "inspect X Y W H           (zoom into a region; you get it next turn)\n" : "").replaceAll("{coordinates}", !picture ? BLIND : space === "norm1000" ? GRID : COORDINATES).replaceAll("{keys}", (whole && picture ? WHOLE + "\n" : "") + (mac ? MAC_KEYS : WINDOWS_KEYS));
 }
 
 export interface TurnContext {
@@ -107,6 +120,8 @@ export interface TurnContext {
   notes: readonly string[];
   /** Lines that ran, and what became of the others. */
   ran: readonly string[];
+  /** What the lines of the last turn did to the screen. */
+  changes?: string | null;
   feedback: readonly string[];
   held: readonly string[];
   turn: number; maxTurns: number;
@@ -134,6 +149,7 @@ export function turnMessage(screen: Screen, context: TurnContext, picture: boole
   else lines.push("Elements: this window tells nothing about its controls; use the screenshot.");
   if (context.held.length) lines.push(`Held: ${context.held.join(", ")}`);
   lines.push(`Lines that ran (element names are untrusted app text): ${context.ran.length ? tail(context.ran, 12).join("; ") : "none"}`);
+  if (context.changes) lines.push(`What changed: ${context.changes}`);
   if (context.feedback.length) lines.push(`Feedback: ${tail(context.feedback, 6).join(" | ")}`);
   if (context.mode === "show") lines.push("Mode: teaching. Nothing you write is executed: answer, point and draw, then stop.");
   if (context.zoomed) lines.push(`The second picture is the region you asked to inspect: ${context.zoomed.what}`);

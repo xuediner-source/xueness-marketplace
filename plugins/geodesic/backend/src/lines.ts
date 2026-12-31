@@ -17,7 +17,7 @@ export interface Rejected { rejected: true; raw: string; reason: string; index: 
 export type Parsed = Command | Rejected;
 export const isRejected = (parsed: Parsed): parsed is Rejected => "rejected" in parsed;
 
-const VERBS: ReadonlySet<string> = new Set(["move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "copy", ...DRAW_VERBS]);
+const VERBS: ReadonlySet<string> = new Set(["move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait", "inspect", "say", "done", "task", "note", "point", "focus", "fill", "choose", "until", "open", "ink", "copy", ...DRAW_VERBS]);
 const ALIASES: Readonly<Record<string, string>> = { doubleclick: "double", double_click: "double", dblclick: "double", rightclick: "click", right_click: "click", mouse_move: "move", hover: "move", key: "press", hotkey: "press", keypress: "press",
   sleep: "wait", finish: "done", write: "type", ...DRAW_ALIASES };
 /** Lines that act on control number N; the plugin's own verbs for `press #N`, `type #N "…"` and `focus #N`. */
@@ -59,6 +59,8 @@ export const commandElement = (command: Command): Element | null => ELEMENT_REFS
 /** The line, with what a number stands for: `press #12 (button "Send")`. */
 export const describeCommand = (command: Command): string => { const element = commandElement(command); return element ? `${command.raw} (${describeElement(element)})` : command.raw; };
 
+/** One or two quoted texts and nothing else. */
+const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?:\s*[,:]?\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))?$/u, MAX_NAME_CHARS = 80;
 const SMART: Readonly<Record<string, string>> = { "“": '"', "”": '"', "„": '"', "‘": "'", "’": "'" };
 function clean(line: string): string {
   const text = strip(line.replace(/[“”„‘’]/g, (mark) => SMART[mark]!)).replace(PREFIX, "").replace(/`+$/, "");
@@ -106,7 +108,7 @@ function elementLine(verb: string, written: string, word: string, rest: string, 
     kind = "el_focus";
   } else {
     if (tail.startsWith(":")) tail = strip(tail.slice(1));
-    if (!isQuoted(tail)) return bad('type #N needs quoted text: type #N "text"');
+    if (!isQuoted(tail)) return bad(`${verb} #N needs quoted text: ${verb} #N "text"`);
     text = unquote(tail);
     if (!text) return bad("type needs text");
     if (length(text) > MAX_TYPE_CHARS) return bad(`type text longer than ${MAX_TYPE_CHARS} chars`);
@@ -115,10 +117,12 @@ function elementLine(verb: string, written: string, word: string, rest: string, 
   const element = elements.get(n);
   if (!element) return bad(`no element #${n} in the table`);
   if (kind !== "el_focus" && kind !== "el_point" && element.enabled === false) return bad(`element #${n} is disabled`);
+  // All that a document holds is not swept away by a line about a field.
+  if (verb === "fill" && elementRole(element) === "document") return bad(`fill is for one field; to add to #${n} write type #${n} "text"`);
   const args: Record<string, any> = { el: n, element, table: elements.table };
   let line = `${kind === "el_focus" ? "focus" : "press"} #${n}`;
   if (kind === "el_point") { args.label = label || head(elementName(element), MAX_LABEL_CHARS); line = `point #${n}${label ? " " + quote(label) : ""}`; }
-  else if (text !== null) { args.text = text; line = `type #${n} ${quote(text)}`; }
+  else if (text !== null) { args.text = text; if (verb === "fill") args.replace = true; line = `${verb === "fill" ? "fill" : "type"} #${n} ${quote(text)}`; }
   return { verb: kind, args, raw: line, index, source: raw !== line ? raw : null };
 }
 
@@ -138,7 +142,18 @@ export function parseLine(line: string, { width = null, height = null, index = 0
     if (!sub || !DRAW_VERBS.has(shape)) return prose ? null : bad("ink needs a shape: box, circle, arrow, line, pen, clear...");
     verb = shape; rest = strip(sub[2]!);
   }
-  if (verb === "focus" || ["press", "click", "type", "point"].includes(verb) && rest.startsWith("#")) return elementLine(verb, written, word, rest, raw, index, elements);
+  // What goes by a name, also on a screen that nobody has seen yet: press "Save", fill "Title" "…", choose "Language" "English".
+  const pair = ["press", "click", "fill", "choose", "until"].includes(verb) ? QUOTED.exec(rest) : null;
+  if (pair) {
+    const name = strip(unquote(pair[1]!)), text = pair[2] === undefined ? null : unquote(pair[2]!), key = verb === "press" && text === null ? parseCombo(name, windows) : null;
+    if (key) return command("press", { keys: key });
+    if (!name || length(name) > MAX_NAME_CHARS || !isPrintable(name)) return bad(`${verb} needs one short name (1-${MAX_NAME_CHARS} printable chars)`);
+    if (verb === "until") return text === null ? command("until", { text: name }) : bad('until takes one quoted text: until "words"');
+    if (verb === "press" || verb === "click") return text === null ? command("named", { do: "press", name }) : bad('press takes one name: press "Name"');
+    return text ? command("named", { do: "set", name, text }) : bad(`${verb} needs a name and a text: ${verb} "Name" "text"`);
+  }
+  if (["fill", "choose", "until"].includes(verb) && !(verb === "fill" && rest.startsWith("#"))) return prose || !rest.startsWith('"') ? null : bad(`unterminated quoted string`);
+  if (verb === "focus" || ["press", "click", "type", "fill", "point"].includes(verb) && rest.startsWith("#")) return elementLine(verb, written, word, rest, raw, index, elements);
   if (verb === "point" && STARTS_WITH_NUMBER.test(rest)) {
     const place = PLACE.exec(rest), at = place ? numbers([place[1]!, place[2]!], 2) : null;
     if (!at) return bad('point needs X Y: point X Y "label"');
@@ -299,9 +314,9 @@ export class LineParser {
    * words that are only said or shown are meant too, once the line cannot be read otherwise.
    */
   #unquoted(line: string, refused: boolean): Command | null {
-    const words = /^\s*(say|answer|note|done|type(?:\s+#?\d+)?)\s+"([\s\S]*)"\s*$/.exec(line);
+    const words = /^\s*(say|answer|note|done|(?:type|fill)(?:\s+#?\d+)?)\s+"([\s\S]*)"\s*$/.exec(line);
     if (!words) return null;
-    const plain = !words[1]!.startsWith("type"), inner = words[2]!.replaceAll("“", "❝").replaceAll("”", "❞");
+    const plain = !/^(?:type|fill)/.test(words[1]!), inner = words[2]!.replaceAll("“", "❝").replaceAll("”", "❞");
     if (inner === words[2] && !(refused && plain && /(?<!\\)"/.test(inner))) return null;
     const again = parseLine(`${words[1]} "${plain ? inner.replace(/(?<!\\)"/g, '\\"') : inner}"`, { ...this.#context, index: this.count });
     if (!again || isRejected(again)) return null;

@@ -32,6 +32,8 @@ function Row({ row, l, mac }: { row: LogRow; l: L; mac: boolean }) {
   return <li className="xn-geo-row" data-kind="line" data-state={state}><span aria-hidden="true">{GLYPH[state]}</span><p title={row.what ?? row.text}>{lineWords(row, l, mac)}{note && <small>{note}</small>}</p></li>;
 }
 
+/** From here on it is the model that makes the person wait. */
+const SLOW_MS = 5000;
 const seconds = (ms: number, l: L): string => ms < 950 ? l(`${ms} 毫秒`, `${ms} ms`) : l(`${(ms / 1000).toFixed(1)} 秒`, `${(ms / 1000).toFixed(1)} s`);
 export function Course({ run, past, l, mac, onAgain }: { run: Run | null; past: readonly Past[]; l: L; mac: boolean; onAgain(text: string): void }) {
   const end = useRef<HTMLDivElement>(null), rows = run?.log.length ?? 0;
@@ -41,7 +43,7 @@ export function Course({ run, past, l, mac, onAgain }: { run: Run | null; past: 
     {run && <>
       <h3>{run.by && <small>{l(`${run.by} 让它做`, `For ${run.by}`)}</small>}{run.request}</h3>
       <ol>{run.log.map((row) => <Row key={row.id} row={row} l={l} mac={mac} />)}</ol>
-      {run.outcome ? <p className="xn-geo-end" data-ending={run.outcome.ending} role="status">{run.outcome.ending === "stuck" && stuckWords(run.outcome, l, mac) || endWords(run.outcome.ending, l, run.outcome.text)}</p>
+      {run.outcome ? <p className="xn-geo-end" data-ending={run.outcome.ending} role="status">{run.outcome.ending === "stuck" && stuckWords(run.outcome, l, mac) || endWords(run.outcome.ending, l, run.outcome.text)}{(run.timing.waited ?? 0) >= SLOW_MS && <small>{l(`这个模型每一步要想 ${seconds(run.timing.waited!, l)}，时间多半花在这里。在设置里换一个反应快的，会顺很多。`, `This model thinks ${seconds(run.timing.waited!, l)} before each step; that is where most of the time went. A quicker one, chosen in the settings, makes it much smoother.`)}</small>}</p>
         : <p className="xn-geo-timing">{l(`第 ${Math.max(1, run.turn)} 轮`, `Round ${Math.max(1, run.turn)}`)}{run.timing.look > 0 && l(` · 看窗口 ${seconds(run.timing.look, l)}`, ` · looked in ${seconds(run.timing.look, l)}`)}{run.timing.firstLine !== null && l(` · 第一步 ${seconds(run.timing.firstLine, l)}`, ` · first step after ${seconds(run.timing.firstLine, l)}`)}</p>}
       <div ref={end} />
     </>}

@@ -140,7 +140,7 @@ export function describeElements(screen: Screen, place: (x: number, y: number) =
   let more = screen.truncated;
   // A browser has a hundred buttons of its own; the page comes first and the browser after it, or the page would not fit.
   // The words beside a field are its name already, and typing into them goes nowhere.
-  const fields = new Set(screen.elements.filter((el) => listed(el) && kindOf(el) === "field").map(elementName)), all = screen.elements.filter((el) => listed(el) && telling(el) && !(kindOf(el) === "text" && fields.has(elementName(el)))), page = all.filter((el) => el.page), around = page.length ? all.filter((el) => !el.page) : [], shown = page.length ? [...page.slice(0, LINES - Math.min(AROUND, around.length)), ...around] : all;
+  const fields = new Set(screen.elements.filter((el) => listed(el) && kindOf(el) !== "text").map(elementName)), all = screen.elements.filter((el) => listed(el) && telling(el) && !(kindOf(el) === "text" && fields.has(elementName(el)))), page = all.filter((el) => el.page), around = page.length ? all.filter((el) => !el.page) : [], shown = page.length ? [...page.slice(0, LINES - Math.min(AROUND, around.length)), ...around] : all;
   if (shown.length < all.length) more = true;
   for (const el of shown) {
     if (lines.length >= LINES) { more = true; break; }
