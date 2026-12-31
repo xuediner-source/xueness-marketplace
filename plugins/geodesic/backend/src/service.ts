@@ -3,11 +3,13 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { warmGate } from "./gate.ts";
 import { InstantError, match, plan } from "./instant.ts";
+import { wishesOf } from "./named.ts";
+import { isProgram } from "./names.ts";
 import type { Mode } from "./prompt.ts";
 import { type Outcome, type Question, Run } from "./run.ts";
 import { known, type Seen, type Sight, test as testSight, type Tested } from "./sight.ts";
 import { chooseWindow, seenWindows } from "./screen.ts";
-import { type Desktop, type Dict, GeodesicError, type GeodesicOptions, isDict, type ModelChoice, type ModelRow, programOf } from "./types.ts";
+import { type Desktop, type Dict, GeodesicError, type GeodesicOptions, isDict, type ModelChoice, type ModelRow, programOf, type Step } from "./types.ts";
 
 export interface Settings {
   model: ModelChoice | null;
@@ -20,13 +22,15 @@ export interface Settings {
   maxTurns: number;
   /** Everything on the screen, or only the window in front. */
   scope: "screen" | "window";
+  /** "quick": the model thinks as short as it lets one choose; "model": as it does by itself. */
+  thinking: "quick" | "model";
   /** The first-use words were read. */
   welcomed: boolean;
 }
 export interface Past { id: string; at: number; request: string; mode: Mode; ending: Outcome["ending"]; text: string; turns: number; seconds: number; /** The bot that asked for it. */ by?: string }
-const DEFAULTS: Settings = { model: null, pictures: "auto", sights: {}, tests: {}, maxTurns: 30, scope: "screen", welcomed: false }, HOWS: readonly Sight[] = ["names", "pixels", "grid"], MOST_KEPT = 60;
+const DEFAULTS: Settings = { model: null, pictures: "auto", sights: {}, tests: {}, maxTurns: 30, scope: "screen", thinking: "quick", welcomed: false }, HOWS: readonly Sight[] = ["names", "pixels", "grid"], MOST_KEPT = 60;
 export const keyOf = (model: ModelChoice): string => `${model.providerId}/${model.model ?? ""}`;
-const KEEP = 60, WAIT_MS = 5 * 60_000, LIVE_MS = 20_000, MAX_REQUEST = 4000;
+const KEEP = 60, WARM_MS = 4 * 60_000, WAIT_MS = 5 * 60_000, LIVE_MS = 20_000, MAX_REQUEST = 4000;
 
 export function readChoice(value: unknown): ModelChoice | null {
   if (!isDict(value) || typeof value.providerId !== "string" || !/^[A-Za-z0-9._-]{1,80}$/u.test(value.providerId)) return null;
@@ -37,7 +41,7 @@ const table = <T>(value: unknown, whole: (row: unknown) => boolean): Record<stri
 function readSettings(value: unknown): Settings {
   const row = isDict(value) ? value : {}, turns = Number(row.maxTurns);
   return { model: readChoice(row.model), pictures: row.pictures === "on" || row.pictures === "off" ? row.pictures : "auto",
-    sights: table<Sight>(row.sights, (how) => HOWS.includes(how as Sight)), tests: table<Tested>(row.tests, (entry) => isDict(entry) && HOWS.includes(entry.how as Sight) && typeof entry.hits === "number" && typeof entry.at === "number"), maxTurns: Number.isInteger(turns) && turns >= 3 && turns <= 100 ? turns : DEFAULTS.maxTurns, scope: row.scope === "window" ? "window" : "screen", welcomed: row.welcomed === true };
+    sights: table<Sight>(row.sights, (how) => HOWS.includes(how as Sight)), tests: table<Tested>(row.tests, (entry) => isDict(entry) && HOWS.includes(entry.how as Sight) && typeof entry.hits === "number" && typeof entry.at === "number"), maxTurns: Number.isInteger(turns) && turns >= 3 && turns <= 100 ? turns : DEFAULTS.maxTurns, scope: row.scope === "window" ? "window" : "screen", thinking: row.thinking === "model" ? "model" : "quick", welcomed: row.welcomed === true };
 }
 function readPast(value: unknown): Past[] {
   return (Array.isArray(value) ? value : []).filter((row): row is Past => isDict(row) && typeof row.id === "string" && typeof row.request === "string" && typeof row.at === "number" && typeof row.ending === "string").slice(-KEEP);
@@ -53,7 +57,7 @@ export class Geodesic {
   private revision = 1;
   private readonly waiting = new Set<() => void>();
   private closed = false;
-  private warm = false;
+  private warm = -Infinity;
   /** Browser windows whose controls were read before: the first time a browser is asked, it answers before it has them all. */
   private readonly primed = new Set<string>();
   readonly options: GeodesicOptions;
@@ -133,15 +137,35 @@ export class Geodesic {
     this.settings = readSettings(next);
     this.save(); this.changed();
   }
+  /**
+   * The rules are compiled and the helper is started before the first request needs them: together that is a second or two,
+   * which the person would otherwise wait for after their first words. Nothing but the list of windows is read, and it is
+   * thrown away. Again after a while, because an idle helper ends itself.
+   */
+  prepare(): void {
+    if (!this.options.enabled() || Date.now() - this.warm < WARM_MS) return;
+    this.warm = Date.now(); warmGate();
+    const { desktop, problem } = this.desk();
+    if (desktop && !problem && !this.busy) void desktop.windows().catch(() => undefined);
+  }
+  /**
+   * Somebody has begun to speak, so in a moment there will be something to do. The first time it is asked, a browser needs a
+   * second until it tells of its page; that second passes while they speak. What is read here stays here and is thrown away.
+   */
+  private async prime(): Promise<void> {
+    const { desktop, problem } = this.desk();
+    if (!desktop || problem || this.busy) return;
+    try { const front = chooseWindow(seenWindows(await desktop.windows()), null); if (front && !this.busy && !this.primed.has(front.id)) { await desktop.look(front.id); } } catch { /* it is read again when there is something to do */ }
+  }
   async windows(): Promise<Dict> {
     const { desktop, problem } = this.desk();
-    if (!this.warm) { this.warm = true; warmGate(); }
+    this.prepare();
     return { windows: desktop && !problem ? seenWindows(await desktop.windows()).filter((win) => !win.minimized).map((win) => ({ id: win.id, title: win.title, app: programOf(win), focused: win.focused })) : [] };
   }
 
   get busy(): boolean { return !!this.run && !this.run.outcome; }
   /** The person began to speak, or stopped without a word: the hands rest meanwhile. */
-  listen(on: unknown): void { if (this.busy) { this.run!.listen(on === true); this.changed(); } }
+  listen(on: unknown): void { if (on === true) { this.prepare(); void this.prime(); } if (this.busy) { this.run!.listen(on === true); this.changed(); } }
   /**
    * A bot of the person's asks for something and waits for how it ends. It is one request at a time: whoever comes second is
    * told so. Every question of the gate goes to the person, as always.
@@ -172,10 +196,12 @@ export class Geodesic {
     if (!desktop || problem) throw new GeodesicError(409, problem?.code ?? "no_desktop", "这里控制不了电脑", problem?.message ?? "This computer cannot be worked from here");
     const chosen = this.chosen(), window = typeof body.window === "string" && body.window.length <= 256 ? body.window : null, windows = seenWindows(await desktop.windows().catch(() => [])), front = chooseWindow(windows, window);
     const instant = mode === "do" ? this.instantLines(request, desktop, front) : undefined;
-    if (!instant && (!this.options.ask || !chosen)) throw new GeodesicError(503, "no_model", "还没有可以用的模型，先在设置里加一个", "There is no model to use yet; add one in Settings");
+    // "打开设置" is a program or the button in front of the person; the screen is asked first, except for names that are always programs.
+    const opens = /^open "((?:[^"\\]|\\.)*)"$/.exec(instant?.[0] ?? "")?.[1], { wishes, rest } = mode === "do" && (!instant || opens && !/^https?:/.test(opens) && !isProgram(opens)) ? wishesOf(request) : { wishes: [], rest: "" };
+    if (!instant && !wishes.length && (!this.options.ask || !chosen)) throw new GeodesicError(503, "no_model", "还没有可以用的模型，先在设置里加一个", "There is no model to use yet; add one in Settings");
     const before = this.past.slice(-3).filter((row) => Date.now() - row.at < 30 * 60_000).map((row) => `the user asked "${row.request.slice(0, 200)}" and it ended ${row.ending}${row.text ? `: ${row.text.slice(0, 300)}` : ""}`);
     const run = new Run({ desktop, ...(this.options.ask && chosen ? { ask: this.options.ask } : {}), changed: this.changed, primed: this.primed, confirm: (question, signal) => this.confirm(question, signal) },
-      { request, mode, model: chosen ? { providerId: chosen.providerId, model: chosen.model } : null, sight: async (signal) => !chosen ? "names" : this.sightOf(chosen)?.how ?? await this.tryOut(chosen, signal), ...(by ? { by } : {}), maxTurns: this.settings.maxTurns, window, whole: this.settings.scope === "screen" && !window && !!desktop.displays, before, ...(instant ? { instant } : {}) });
+      { request, mode, model: chosen ? { providerId: chosen.providerId, model: chosen.model } : null, sight: async (signal) => !chosen ? "names" : this.sightOf(chosen)?.how ?? await this.tryOut(chosen, signal), ...(by ? { by } : {}), maxTurns: this.settings.maxTurns, quick: this.settings.thinking === "quick", window, whole: this.settings.scope === "screen" && !window && !!desktop.displays, before, ...(instant ? { instant } : {}), ...(wishes.length ? { wishes, rest } : {}) });
     this.run = run; this.changed();
     void run.go().then((outcome) => {
       const scroll = [...run.log].reverse().find((row) => row.kind === "line" && row.state === "done" && row.text.startsWith("scroll ")), parts = scroll?.text.split(" ").map(Number);
@@ -209,6 +235,7 @@ export class Geodesic {
   }
   get title(): string { return this.run?.options.request ?? ""; }
   get by(): string | null { return this.run?.options.by ?? null; }
+  get step(): Step | null { return this.run?.step ?? null; }
   get asking(): Question | null { return this.answer ? this.run?.question ?? null : null; }
   stop(): void { this.run?.stop(); }
   async dictate(): Promise<void> {

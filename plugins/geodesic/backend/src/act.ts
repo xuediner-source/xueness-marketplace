@@ -56,7 +56,14 @@ export async function perform(desktop: Desktop, command: Command, screen: Screen
       const el = args.element as Element;
       return after(await send(el.rid ? { type: "perform_action", rid: el.rid, action: "focus" } : { type: "click", ...target(el) }));
     }
-    case "el_type": return typing(args.text, args.element);
+    case "el_type": {
+      const el = args.element as Element;
+      if (!args.replace || !String(el.value ?? "").trim()) return typing(args.text, el);
+      // Everything in the field is marked, and what is typed takes its place.
+      if (!el.rid && el.point) await send({ type: "click", ...target(el) });
+      await send({ type: "key", key: "a", modifiers: [desktop.platform === "darwin" ? "cmd" : "ctrl"], ...(el.rid ? { rid: el.rid } : {}) });
+      return typing(args.text, null);
+    }
     case "type": {
       if (!gate.held.size) return typing(args.text, null);
       for (const char of args.text as string) await send({ type: "key", key: char === " " ? "space" : char === "\n" ? "enter" : char === "\t" ? "tab" : char, ...modifiersOf(gate) });

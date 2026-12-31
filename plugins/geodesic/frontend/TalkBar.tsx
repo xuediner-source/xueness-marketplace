@@ -85,7 +85,7 @@ export function TalkBar({ shell, ear }: TalkBarProps) {
   }, [accept, ear, fail, shell]);
   const speaking = useCallback((begun: boolean): void => {
     setTouched(Date.now());
-    if (latest.current?.run && !latest.current.run.outcome) api.listen(begun).then(accept, () => undefined);
+    if (begun || latest.current?.run && !latest.current.run.outcome) api.listen(begun).then(accept, () => undefined);
     if (begun) { setNote(null); return; }
     if (closing.current) { closing.current = false; ear.stop(); setNote("?"); }
   }, [accept, ear]);

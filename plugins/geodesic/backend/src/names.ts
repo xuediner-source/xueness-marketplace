@@ -43,6 +43,10 @@ for (const names of APPS) for (const name of names) if (!appOf.has(plain(name)))
 
 const macAppOf = new Map(MAC_APPS.flatMap(({ names, also = [] }) => [...names, ...also].map((name) => [plain(name), names] as const)));
 
+/** Names of programs that are just as well the name of a button or a page in the window in front. */
+const COMMON = new Set(["设置", "settings", "日历", "calendar", "照片", "photos", "相册", "地图", "maps", "天气", "weather", "时钟", "clock", "闹钟", "相机", "camera", "音乐", "music", "信息", "messages", "短信", "邮件", "mail", "邮箱", "备忘录", "notes", "笔记", "提醒", "提醒事项", "reminders", "通讯录", "contacts", "预览", "preview", "终端", "terminal", "截图"]);
+/** "打开微信" means the program, whatever stands on the screen; "打开设置" may mean the button in front of the person. */
+export const isProgram = (name: string): boolean => { const said = plain(name); return isAnyBrowser(name) || siteOf.has(said) || (appOf.has(said) || macAppOf.has(said)) && !COMMON.has(said); };
 export const isAnyBrowser = (name: string): boolean => BROWSER.has(strip(name).toLowerCase().normalize("NFKC"));
 export const siteLink = (name: string): string | null => siteOf.get(plain(name)) ?? null;
 
