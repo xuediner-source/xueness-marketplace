@@ -7,17 +7,17 @@ import { definePlugin, type BundledPlugin } from "@xueness/kernel";
 import manifest from "../manifest.json" with { type: "json" };
 import { createHttp } from "./http.ts";
 import { Geodesic } from "./service.ts";
-import type { GeodesicOptions } from "./types.ts";
+import type { GeodesicOptions, Step } from "./types.ts";
 
 export function createGeodesic(options: GeodesicOptions) {
   const geodesic = new Geodesic(options);
   return {
     http: createHttp(geodesic),
     /** For the notice on the screen: what is under way and what the person is asked. */
-    working: (): { title: string; by?: string; question: { id: number; why?: string; what: string } | null } | null => {
+    working: (): { title: string; by?: string; step?: Step; question: { id: number; why?: string; what: string } | null } | null => {
       if (!geodesic.busy) return null;
       const asking = geodesic.asking;
-      return { title: geodesic.title, ...(geodesic.by ? { by: geodesic.by } : {}), question: asking ? { id: asking.id, ...(asking.why ? { why: asking.why } : {}), what: asking.what || asking.line } : null };
+      return { title: geodesic.title, ...(geodesic.by ? { by: geodesic.by } : {}), ...(geodesic.step ? { step: geodesic.step } : {}), question: asking ? { id: asking.id, ...(asking.why ? { why: asking.why } : {}), what: asking.what || asking.line } : null };
     },
     /** For a bot that may use it: does this and says how it ended. */
     async work(text: string, by: string, signal: AbortSignal): Promise<{ ending: string; text: string }> { const { ending, text: end, line } = await geodesic.work(text, by, signal); return { ending, text: end || geodesic.words || (line ?? "") }; },

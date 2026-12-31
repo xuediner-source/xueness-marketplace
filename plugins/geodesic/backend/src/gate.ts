@@ -57,14 +57,22 @@ const CLOSE_TASK = /^\s*(?:(?:please|请|請)[,，\s]*)?(?:(?:close|ferme[rz]?|s
 
 const ADDRESS_IDS = new Set(["web_browser_address_and_search_field", "urlbar-input", "view_1012"]);
 const ADDRESS_NAMES = new Set(["address and search bar", "search or enter address", "search with google or enter address", "smart search field", "地址和搜索栏", "地址栏和搜索栏", "地址与搜索栏", "搜索或输入网址", "搜索或输入 web 地址", "網址與搜尋列", "位址與搜尋列", "搜尋或輸入網址"]);
+/** The browser's own line for an address. */
+export const isAddressBar = (el: Element): boolean => ADDRESS_IDS.has(String(el.id ?? "").trim().toLowerCase()) || elementNames(el).some((name) => ADDRESS_NAMES.has(name.toLowerCase()));
+/** "Enter your search term", "输入关键字搜索": it says so somewhere in a short name, and nothing about anybody who would read it. */
+const SAYS_SEARCH = /\bsearch(?:es|ing)?\b|搜索|搜尋|搜一搜|检索|檢索/iu;
 const SEARCH_NAME = /^\s*(?:search|find|filter|搜索|搜尋|查找|筛选|篩選)\b|^(?:搜索|搜尋|查找|筛选|篩選)/iu;
 /** Where Return searches or loads and does not send: an address bar by its exact name, or a search field that says so. */
 export function searches(el: Element): boolean {
   const role = elementRole(el);
   if (role === "searchfield") return true;
   if (!["edit", "textfield", "combobox", "field"].includes(role)) return false;
-  return ADDRESS_IDS.has(String(el.id ?? "").trim().toLowerCase()) || elementNames(el).some((name) => ADDRESS_NAMES.has(name.toLowerCase()) || SEARCH_NAME.test(name) && !risky(name));
+  return ADDRESS_IDS.has(String(el.id ?? "").trim().toLowerCase()) || elementNames(el).some((name) => ADDRESS_NAMES.has(name.toLowerCase()) || (SEARCH_NAME.test(name) || name.length <= 60 && SAYS_SEARCH.test(name) && !CHATTY.test(name)) && !risky(name));
 }
+/** The person's own word for it, and what a button is called that hands words to somebody. */
+const LOOK_FOR = /搜|查找|查一下|找一下|找找|\bsearch\b|\blook\s+up\b|\bfind\b/iu, HANDS_ON = /^(?:发送|發送|送出|传送|傳送|发表|發表|发布|發佈|回复|回覆|评论|評論|留言|提交|send|post|reply|comment|submit|tweet|publish)$/iu;
+/** Something on the screen hands what is written to somebody. */
+export const sendsWords = (screen: readonly Element[]): boolean => screen.some((el) => ["press", "nav"].includes(kindOf(el)) && elementNames(el).some((name) => HANDS_ON.test(name.trim())));
 const SCRIPT = /^\s*(?:javascript|data|file|vbscript)\s*:/iu;
 const CONTROL = /\p{Cc}/u, FORMAT = /\p{Cf}/gu;
 /** One plain line and then a single Return. */
@@ -190,7 +198,16 @@ export class Gate {
     if (TERMINAL.test(elementRole(focus)) || elementNames(focus).some((name) => TERMINAL.test(name))) return ask("return-runs", describeElement(focus));
     const asked = alwaysAsks(focus, scene.screen, scene.request);
     if (asked) return ask(asked.category, asked.what);
-    return searches(focus) || writes(focus, scene.app) && !CHORDS.some((key) => keys.has(key)) ? ALLOW : ask("return-sends", describeElement(focus));
+    return searches(focus) || writes(focus, scene.app) && !CHORDS.some((key) => keys.has(key)) || !CHORDS.some((key) => keys.has(key)) && this.looksFor(focus, scene) ? ALLOW : ask("return-sends", describeElement(focus));
+  }
+  /**
+   * Many search fields have no name at all. The person said to search, and for exactly these words; the field is one line of a
+   * page, and nothing on that page sends words to somebody: then Return searches.
+   */
+  private looksFor(el: Element, scene: Scene): boolean {
+    const line = this.line.trim().toLowerCase();
+    return !!line && !this.over && LOOK_FOR.test(scene.request) && scene.request.toLowerCase().includes(line) && el.page === true && ["edit", "combobox", "textfield"].includes(elementRole(el))
+      && ![...elementNames(el), el.ancestor, el.dialog].some((text) => typeof text === "string" && CHATTY.test(text)) && !sendsWords(scene.screen);
   }
 
   private closesTab(keys: Set<string>, scene: Scene): boolean {
