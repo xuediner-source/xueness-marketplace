@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { EmptyState } from "@xueness/host";
 import { getConsole, getModels, getStatus, getUsage, restartMagpie, saveSettings, startMagpie, stopMagpie, type Model, type SettingsPatch, type Status, type UsageReport } from "./api";
 import { branchesOf } from "./dispersion";
+import { useFlights } from "./flights";
 import { GatewayHero } from "./GatewayHero";
 import { useTr } from "./i18n";
 import { ProgramCard, twoReaders, waitingVersion } from "./ProgramCard";
@@ -83,6 +84,7 @@ export function MagpiePanel({ embedded, onModelsChanged, onSelectModel }: Magpie
     if (live.current) void readModels();
   }, [refresh, readModels]);
   const branches = useMemo(() => branchesOf(models.data ?? [], usage), [models.data, usage]);
+  const { photons, open } = useFlights(run, models.data, branches);
   const pick = (key: string | null) => { setOnly(key); setView("models"); };
   const act = (task: (signal: AbortSignal) => Promise<Status>, pending?: Status["state"]) => {
     if (pending) setStatus(s => s && { ...s, state: pending, error: null });
@@ -122,7 +124,7 @@ export function MagpiePanel({ embedded, onModelsChanged, onSelectModel }: Magpie
       <h2>{t("Magpie 模型网关")}</h2>
       <p>{t("原版 magpie 本机网关。在这里启动它、使用它自己的控制台，并把它的模型用在 Xueness 的会话里。")}</p>
     </header>}
-    <GatewayHero status={status} busy={action.busy} error={action.error} branches={branches} usage={usage} active={only} onPick={pick}
+    <GatewayHero status={status} busy={action.busy} error={action.error} branches={branches} photons={photons} open={open} usage={usage} active={only} onPick={pick}
       onStart={() => act(startMagpie, "starting")} onStop={() => act(stopMagpie, "stopping")} onRestart={() => act(restartMagpie, "starting")} onConsole={openExternal} />
     <div className="xn-mp-tabs" role="tablist" aria-label={t("Magpie 模型网关")} onKeyDown={viewKeys}>
       {VIEWS.map(item => <button key={item.id} id={`xn-mp-tab-${item.id}`} type="button" role="tab" className="xn-mp-tab"

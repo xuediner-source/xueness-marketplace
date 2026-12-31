@@ -92,6 +92,21 @@
 .xn-mp-prism[data-state="stopping"] .xn-mp-prism__pulse { animation-direction: reverse; }
 .xn-mp-prism__ray { transition: opacity .2s ease; animation: xn-mp-light .42s var(--ease-out-expo, ease-out) backwards; animation-delay: calc(var(--i) * 34ms); }
 .xn-mp-prism__ray[data-dim] { opacity: .22; }
+/* A request under way: white until the glass, then the colour of its line; it breathes while the provider answers. The time is FLY_MS. */
+.xn-mp-photon { offset-rotate: auto; offset-distance: var(--stop); color: var(--line); }
+.xn-mp-prism .xn-mp-photon circle, .xn-mp-prism .xn-mp-photon path { transition: none; }
+.xn-mp-photon__body { fill: #fff; stroke: currentColor; stroke-width: 2.2; }
+.xn-mp-prism .xn-mp-photon__tail { stroke: currentColor; stroke-width: 1.6; opacity: 0; }
+.xn-mp-photon__wait { fill: none; stroke: currentColor; stroke-width: 1; opacity: 0; }
+.xn-mp-photon[data-state="out"] { animation: xn-mp-out 1.15s cubic-bezier(.42, .05, .58, .95) both; }
+.xn-mp-photon[data-state="back"] { animation: xn-mp-back 1.15s cubic-bezier(.42, .05, .58, .95) both; }
+.xn-mp-photon[data-state="out"] .xn-mp-photon__tail { animation: xn-mp-tail 1.15s linear both; }
+.xn-mp-photon[data-state="back"] .xn-mp-photon__tail { transform: scaleX(-1); animation: xn-mp-tail 1.15s linear both; }
+.xn-mp-photon[data-state="there"] .xn-mp-photon__wait { animation: xn-mp-wait 1.6s ease-out infinite; }
+@keyframes xn-mp-out { from { offset-distance: var(--start); color: #eef1f7; } 34% { color: #eef1f7; } 48% { color: var(--line); } to { offset-distance: var(--stop); color: var(--line); } }
+@keyframes xn-mp-back { from { offset-distance: var(--stop); color: var(--line); } 52% { color: var(--line); } 66% { color: #eef1f7; } 92% { opacity: 1; } to { offset-distance: 0%; color: #eef1f7; opacity: 0; } }
+@keyframes xn-mp-tail { 12%, 80% { opacity: .5; } to { opacity: 0; } }
+@keyframes xn-mp-wait { from { opacity: .8; transform: scale(.7); } to { opacity: 0; transform: scale(2.1); } }
 @keyframes xn-mp-arrive { from { stroke-dashoffset: 26; } to { stroke-dashoffset: -374; } }
 @keyframes xn-mp-light { from { opacity: 0; } }
 .xn-mp-prism__names { position: absolute; right: 0; display: grid; grid-auto-rows: 28px; }
@@ -169,4 +184,6 @@ button.xn-mp-prism__name:is(:hover, [aria-pressed="true"]) { background: rgb(255
 
 @media (prefers-reduced-motion: reduce) { .xn-mp *, .xn-mp { transition: none !important; animation: none !important; } }
 }
-html[data-xn-motion="reduced"] .xn-mp :is(.xn-mp-prism__pulse, .xn-mp-prism__ray) { animation: none; }
+html[data-xn-motion="reduced"] .xn-mp :is(.xn-mp-prism__pulse, .xn-mp-prism__ray, .xn-mp-photon, .xn-mp-photon *) { animation: none; }
+html[data-xn-motion="reduced"] .xn-mp-photon[data-state="back"] { display: none; }
+@media (prefers-reduced-motion: reduce) { .xn-mp :is(.xn-mp-photon, .xn-mp-photon *) { animation: none; } .xn-mp-photon[data-state="back"] { display: none; } }

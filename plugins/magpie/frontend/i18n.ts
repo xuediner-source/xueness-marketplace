@@ -58,6 +58,7 @@ const EN: Record<string, string> = {
 const FORMATS: Record<string, string> = {
   "magpie {0}": "magpie {0}", "本机已安装的 magpie {0}": "The installed magpie {0}", "Xueness 自带的 magpie {0}": "Xueness's own magpie {0}",
   "重启以换上 {0}": "Restart to use {0}", "更新到 {0}": "Update to {0}", "{0} 已是最新": "{0} is up to date", "{0} 个模型": "{0} models",
+  "{0} 个请求在路上": "{0} requests under way",
   "今天 {0} 次": "{0} today", "今天 {0} 次请求": "{0} requests today", "{0} tokens": "{0} tokens", "上下文 {0}": "{0} context",
   "{0} 等待重启后换上": "{0} is waiting for a restart", "可以更新到 {0}": "{0} is available",
 };

@@ -8,6 +8,7 @@ Xueness 的可下载官方插件。它不改写 magpie：包里是 [yetone/magpi
 - 请求以 `magpie-xueness` 为密钥，magpie 的用量页会把它们记在 `xueness` 名下。
 - magpie 的模型与路由组经它的 OpenAI 兼容网关进入 Xueness 的会话模型选择，并在「模型设置」里以只读的「Magpie 模型网关」分组列出（可设为当前运行所用模型，或跳到本插件管理）。
 - 界面（`frontend/`）只做适配，不另做一套管理界面。顶部把网关画成一只棱镜：请求从左边进来，按供应商分成几条线，标着模型数和今天的请求；用量只在 magpie 已经运行时读取，不会为了显示数字去启动它。启动、停止、网关地址与最近输出也在这里。下面三个视图：
+  - magpie 正在处理的请求是棱镜里的光子：白光进去，按供应商变成那条线的颜色，等回答时停在线的尽头，答完再回来（对应 magpie 自己页面上飞去飞回的喜鹊）。每一颗都是 `GET /flights` 给出的真实请求，面板不在眼前时不去问；
   - 「在 Xueness 中使用」列出模型与路由组，点一条线只看那一家，可设为会话所用模型；
   - 「Magpie 控制台」把 magpie 原版网页控制台内嵌进来（供应商、密钥、登录账号、路由组、额度与用量都在那里管理，也可在系统浏览器中打开）；
   - 「程序与更新」选择用哪一份 magpie，开关「跟随官方稳定版」与「账号发现」，也可以立即检查更新。
@@ -73,6 +74,7 @@ type Provider = {
   models: number | null;                                                       // count magpie lists
   balance: string | null;                                                      // e.g. "$12.30", when magpie reports it
 };
+type Flight = { id: string; agent: string | null; model: string | null; provider: string | null; phase: string | null; ms: number };   // provider is null until magpie has chosen one
 type Preset = { id: string; name: string; protocol: string | null; baseUrl: string | null; needsKey: boolean };
 ```
 
@@ -127,6 +129,7 @@ type Group = { id: string; name: string; mode: GroupMode; enabled: boolean; memb
 |---|---|
 | `GET /models` *(starts)* | `{models: Model[]}` — also refreshes the list the composer shows |
 | `GET /usage?period=today\|week\|month` *(starts)* | `UsageReport` |
+| `GET /flights` | `{supported: boolean, flights: Flight[]}`: the requests magpie is working on, from its own `/v1/magpie/concurrency`. Never starts it, asks no provider. `supported` is false for a magpie that cannot say it |
 
 ```ts
 type Model = { id: string; name: string; provider: string | null; group: boolean; contextWindow: number | null;

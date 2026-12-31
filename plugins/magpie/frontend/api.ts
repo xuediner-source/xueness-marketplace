@@ -39,5 +39,9 @@ export type UsageTotals = { requests: number; inputTokens: number; outputTokens:
 export type UsageReport = { period: string; totals: UsageTotals; byModel: (UsageTotals & { model: string })[] };
 /** Today's requests, for how strong each provider's line is. Starts magpie when it is stopped, so ask only a running one. */
 export const getUsage = (s?: Signal) => get<UsageReport>(`${BASE}/usage?period=today`, s);
+/** One request under way. `provider` is null until magpie has chosen one. */
+export type Flight = { id: string; agent: string | null; model: string | null; provider: string | null; phase: string | null; ms: number };
+/** Asks no provider and never starts magpie. `supported` is false for a magpie that cannot say it. */
+export const getFlights = (s?: Signal) => get<{ supported: boolean; flights: Flight[] }>(`${BASE}/flights`, s);
 /** The models magpie offers; also refreshes the list the composer shows. */
 export const getModels = (s?: Signal) => get<{ models: Model[] }>(`${BASE}/models`, s);

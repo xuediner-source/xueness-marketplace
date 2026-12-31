@@ -2,6 +2,7 @@
 import { ExternalLink, Play, RotateCw, Square } from "lucide-react";
 import type { Status, UsageReport } from "./api";
 import { compact, type Branch } from "./dispersion";
+import type { Photon } from "./flights";
 import { PrismFigure } from "./PrismFigure";
 import { useTr } from "./i18n";
 import { Alert, CopyButton } from "./ui";
@@ -9,12 +10,12 @@ import { Alert, CopyButton } from "./ui";
 const LABEL = { stopped: "已停止", starting: "启动中", running: "运行中", stopping: "停止中", failed: "失败" } as const;
 
 export type HeroProps = {
-  status: Status; busy: boolean; error: string | null; branches: readonly Branch[]; usage: UsageReport | null;
+  status: Status; busy: boolean; error: string | null; branches: readonly Branch[]; photons: readonly Photon[]; open: number; usage: UsageReport | null;
   active: string | null; onPick(key: string | null): void;
   onStart(): void; onStop(): void; onRestart(): void; onConsole(): void;
 };
 
-export function GatewayHero({ status, busy, error, branches, usage, active, onPick, onStart, onStop, onRestart, onConsole }: HeroProps) {
+export function GatewayHero({ status, busy, error, branches, photons, open, usage, active, onPick, onStart, onStop, onRestart, onConsole }: HeroProps) {
   const { t, tf } = useTr();
   const moving = status.state === "starting" || status.state === "stopping", running = status.state === "running";
   const version = status.version ?? status.update?.programVersion ?? status.bundledVersion;
@@ -36,10 +37,10 @@ export function GatewayHero({ status, busy, error, branches, usage, active, onPi
           : <button type="button" className="xn-mp-btn xn-mp-btn--lit" disabled={busy || moving} onClick={onStart}><Play size={13} aria-hidden="true" />{status.state === "failed" ? t("重试启动") : t("启动")}</button>}
       </div>}
     </div>
-    <PrismFigure state={status.state} branches={branches} active={active} onPick={onPick} />
+    <PrismFigure state={status.state} branches={branches} photons={photons} active={active} onPick={onPick} />
     <div className="xn-mp-hero__foot">
       <span className="xn-mp-hero__address"><small>{t("网关地址")}</small><code>{status.gatewayUrl}</code><CopyButton text={status.gatewayUrl} label={t("复制网关地址")} /></span>
-      {today && <small className="xn-mp-hero__today">{today}</small>}
+      {(open > 0 || today) && <small className="xn-mp-hero__today">{[open > 0 ? tf("{0} 个请求在路上", [open]) : "", today].filter(Boolean).join(" · ")}</small>}
     </div>
     {error && <Alert text={error} />}
     {status.state === "failed" && <>

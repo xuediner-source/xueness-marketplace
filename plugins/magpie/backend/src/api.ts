@@ -180,6 +180,14 @@ export function normalizeUsage(raw: Dict, period: string): Dict {
   };
 }
 
+/** Which requests are under way (`/v1/magpie/concurrency`): who asked, for what, where it went. It holds no prompt, answer or key. */
+export function normalizeFlights(raw: Dict): Dict[] {
+  return dicts(raw["active"]).slice(0, 64).flatMap((row) => {
+    const id = str(row["id"]) ?? (num(row["id"]) === null ? null : String(num(row["id"])));
+    return id === null ? [] : [{ id, agent: str(row["agent"]), model: str(row["model"]), provider: str(row["provider"]), phase: str(row["phase"]), ms: Math.max(0, num(row["ms"]) ?? 0) }];
+  });
+}
+
 function groupSlug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9.]+/gu, "-").replace(/^-+|-+$/gu, "");
 }
@@ -485,6 +493,14 @@ export function createMagpie(options: MagpieOptions) {
     },
     models: async () => ({ models: await readModels(true) }),
     usage: async (period: Period) => normalizeUsage(await gateway(`/v1/magpie/usage?period=${UPSTREAM_PERIOD[period]}`), period),
+    flights: async () => {
+      if (source() !== "system" && supervisor.status().state !== "running") return { supported: true, flights: [] };
+      try { return { supported: true, flights: normalizeFlights(dict(await gatewayGet(endpoint(), "/v1/magpie/concurrency", 2000))) }; } catch (error) {
+        // A magpie from before it could say so.
+        if (error instanceof MagpieError && error.upstream !== null && [404, 405].includes(error.upstream)) return { supported: false, flights: [] };
+        throw error;
+      }
+    },
   };
 
   const profiles = createProfiles(store, { layout, available, gateway: { ensure, get gatewayUrl() { return gatewayUrl(); } } });

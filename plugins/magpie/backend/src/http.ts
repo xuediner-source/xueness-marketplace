@@ -38,6 +38,7 @@ export const MAGPIE_ROUTES = [
   "DELETE /api/magpie/groups/:id",
   "GET /api/magpie/models",
   "GET /api/magpie/usage",
+  "GET /api/magpie/flights",
 ];
 
 export const PROVIDER_ACTIONS = ["enable", "disable", "delete", "test", "refresh-models"] as const;
@@ -85,6 +86,8 @@ export interface MagpieService {
   deleteGroup(id: string): Promise<Dict>;
   models(): Promise<Dict>;
   usage(period: Period): Promise<Dict>;
+  /** The requests magpie is working on. */
+  flights(): Promise<Dict>;
 }
 
 export interface MagpieHttpOptions {
@@ -264,6 +267,7 @@ const HANDLERS: Record<string, Handler> = {
     const period = typeof raw === "string" && raw !== "" ? raw : "today";
     return s.usage(oneOf(period, PERIODS, "period"));
   },
+  "GET /api/magpie/flights": (s) => s.flights(),
 };
 
 function failure(error: unknown): Reply {
